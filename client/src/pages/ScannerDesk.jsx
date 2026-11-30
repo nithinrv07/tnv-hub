@@ -74,26 +74,25 @@ function ScanResultCard({ result }) {
         </p>
       )}
 
+      {/* Events are open to anyone, so every participant is identified by the
+          ID printed on their pass; TNV membership is shown as a badge */}
       <div className="mt-3 rounded-xl bg-white px-4 py-3 shadow-xs ring-1 ring-black/5">
-        <p className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-500">Volunteer ID</p>
-        <p className="mt-0.5 break-all font-mono text-2xl font-extrabold text-neutral-900 sm:text-3xl">
-          {volunteerId || (isMember ? 'Member' : 'Guest')}
+        <p className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-500">Participant ID</p>
+        <p className="mt-0.5 break-all font-mono text-xl font-extrabold text-neutral-900 sm:text-2xl">
+          {att.ticket_id}
         </p>
-        {!volunteerId && (
-          <p className="mt-0.5 text-xs text-neutral-500">
-            {isMember ? 'Registered TNV member; ID not on this ticket.' : 'Not a TNV member: registered as a guest.'}
-          </p>
-        )}
+        <p className="mt-0.5 text-xs text-neutral-500">Matches the "Ticket" code on their pass.</p>
       </div>
 
       <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2">
-        <div className="sm:col-span-2">
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
           <dt className="sr-only">Name</dt>
           <dd className="font-display text-xl font-bold text-neutral-900">{att.name}</dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="inline text-neutral-500">Ticket: </dt>
-          <dd className="inline break-all font-mono text-xs text-neutral-800">{att.ticket_id}</dd>
+          {isMember && (
+            <dd className="rounded-full bg-brand-green px-2.5 py-0.5 text-[0.6875rem] font-bold text-white">
+              TNV member{volunteerId ? ` · ${volunteerId}` : ''}
+            </dd>
+          )}
         </div>
         {att.phone && (
           <div>
@@ -687,7 +686,7 @@ export default function ScannerDesk() {
                         : 'Tap to open camera & scan pass'}
                 </p>
                 <p className="text-xs text-neutral-500 max-w-xs mx-auto">
-                  Point the camera at the attendee's QR pass and take a photo. Their volunteer ID shows here straight after.
+                  Point the camera at the attendee's QR pass and take a photo. Their participant ID shows here straight after.
                 </p>
               </div>
               <div className="mt-4 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-green text-white text-sm font-bold shadow-sm group-hover:bg-brand-green-dark transition-colors">
