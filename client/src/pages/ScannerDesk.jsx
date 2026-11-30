@@ -35,6 +35,89 @@ function playChime(success = true) {
   }
 }
 
+// Big card shown after each scan: volunteer ID first, then who it is
+function ScanResultCard({ result }) {
+  const att = result.attendee;
+  const tone =
+    result.type === 'success'
+      ? { box: 'bg-emerald-50 border-emerald-400', head: 'text-emerald-800', icon: '✅', label: 'Checked in' }
+      : result.type === 'warning'
+        ? { box: 'bg-amber-50 border-amber-400', head: 'text-amber-800', icon: '⚠️', label: 'Already checked in' }
+        : { box: 'bg-red-50 border-red-400', head: 'text-red-800', icon: '❌', label: 'Not valid' };
+
+  if (!att) {
+    return (
+      <div className={`rounded-2xl border-2 p-4 ${tone.box}`}>
+        <p className={`flex items-center gap-2 font-display text-lg font-extrabold ${tone.head}`}>
+          <span>{tone.icon}</span> {tone.label}
+        </p>
+        <p className="mt-1 text-sm font-semibold text-red-900">{result.message}</p>
+        <p className="mt-1 text-[0.6875rem] font-mono text-neutral-500">{result.timestamp}</p>
+      </div>
+    );
+  }
+
+  const volunteerId = att.volunteer_tnv_id;
+  const isMember = Boolean(volunteerId || att.user_id);
+
+  return (
+    <div className={`rounded-2xl border-2 p-4 sm:p-5 ${tone.box}`}>
+      <div className="flex items-start justify-between gap-3">
+        <p className={`flex items-center gap-2 font-display text-lg font-extrabold ${tone.head}`}>
+          <span>{tone.icon}</span> {tone.label}
+        </p>
+        <span className="text-[0.6875rem] font-mono text-neutral-500">{result.timestamp}</span>
+      </div>
+      {result.type === 'warning' && att.checked_in_at && (
+        <p className="mt-0.5 text-xs font-semibold text-amber-900">
+          First checked in at {new Date(att.checked_in_at).toLocaleTimeString('en-IN')}
+        </p>
+      )}
+
+      <div className="mt-3 rounded-xl bg-white px-4 py-3 shadow-xs ring-1 ring-black/5">
+        <p className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-500">Volunteer ID</p>
+        <p className="mt-0.5 break-all font-mono text-2xl font-extrabold text-neutral-900 sm:text-3xl">
+          {volunteerId || (isMember ? 'Member' : 'Guest')}
+        </p>
+        {!volunteerId && (
+          <p className="mt-0.5 text-xs text-neutral-500">
+            {isMember ? 'Registered TNV member; ID not on this ticket.' : 'Not a TNV member: registered as a guest.'}
+          </p>
+        )}
+      </div>
+
+      <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <dt className="sr-only">Name</dt>
+          <dd className="font-display text-xl font-bold text-neutral-900">{att.name}</dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="inline text-neutral-500">Ticket: </dt>
+          <dd className="inline break-all font-mono text-xs text-neutral-800">{att.ticket_id}</dd>
+        </div>
+        {att.phone && (
+          <div>
+            <dt className="inline text-neutral-500">Mobile: </dt>
+            <dd className="inline text-neutral-800">{att.phone}</dd>
+          </div>
+        )}
+        {att.district && (
+          <div>
+            <dt className="inline text-neutral-500">District: </dt>
+            <dd className="inline text-neutral-800">{att.district}</dd>
+          </div>
+        )}
+        {!att.is_primary && att.primary_name && (
+          <div>
+            <dt className="inline text-neutral-500">Registered by: </dt>
+            <dd className="inline text-neutral-800">{att.primary_name}</dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}
+
 export default function ScannerDesk() {
   const location = useLocation();
 
@@ -79,6 +162,15 @@ export default function ScannerDesk() {
   const [displayCount, setDisplayCount] = useState(30);
 
   const inputRef = useRef(null);
+  // Scan result card, and how many people this device checked in this session
+  const resultRef = useRef(null);
+  const [sessionCount, setSessionCount] = useState(0);
+  const showResult = () =>
+    requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  const openCamera = () => {
+    setPhotoScanError('');
+    photoInputRef.current?.click();
+  };
 
   // Sync session
   const saveSession = (sess) => {
@@ -139,6 +231,10 @@ export default function ScannerDesk() {
             allAttendees.push({
               ...att,
               registration_id: reg.id,
+              // Only the person who registered is the TNV member; companions are guests
+              user_id: att.is_primary ? reg.user_id : null,
+              volunteer_tnv_id: att.tnv_id || (att.is_primary ? (reg.volunteer_tnv_id || reg.tnv_id) : null) || null,
+              district: reg.district,
               primary_name: reg.volunteer_name,
               primary_email: reg.volunteer_email,
               registered_phone: att.phone || reg.volunteer_phone
@@ -151,6 +247,10 @@ export default function ScannerDesk() {
             phone: reg.volunteer_phone,
             email: reg.volunteer_email,
             is_primary: true,
+            registration_id: reg.id,
+            user_id: reg.user_id,
+            volunteer_tnv_id: reg.volunteer_tnv_id || reg.tnv_id || null,
+            district: reg.district,
             checked_in: Boolean(reg.status === 'ATTENDED' || reg.checked_in)
           });
         }
@@ -172,13 +272,17 @@ export default function ScannerDesk() {
 
     setCheckingIn(true);
     setScanResult(null);
+    setPhotoScanError('');
 
     const res = await scannerCheckin(scannerSession.event.id, code, scannerSession.token);
     setCheckingIn(false);
     setTicketInput('');
 
     if (res.ok && res.data?.attendee) {
-      const att = res.data.attendee;
+      // Merge what the roster knows (volunteer ID, district, who registered)
+      const fromRoster = roster.find(a => a.ticket_id === res.data.attendee.ticket_id) || {};
+      const att = { ...fromRoster, ...res.data.attendee };
+      att.volunteer_tnv_id = res.data.attendee.tnv_id || res.data.attendee.volunteer_tnv_id || fromRoster.volunteer_tnv_id || null;
       const isAlready = res.data.already_checked_in;
       playChime(!isAlready);
 
@@ -192,6 +296,8 @@ export default function ScannerDesk() {
       };
       setScanResult(resultObj);
       setRecentScans(prev => [resultObj, ...prev.slice(0, 9)]);
+      if (!isAlready) setSessionCount(n => n + 1);
+      showResult();
 
       // Update local roster
       setRoster(prev => prev.map(a => a.ticket_id === att.ticket_id ? { ...a, checked_in: true, checked_in_at: att.checked_in_at } : a));
@@ -204,6 +310,7 @@ export default function ScannerDesk() {
       };
       setScanResult(errorObj);
       setRecentScans(prev => [errorObj, ...prev.slice(0, 9)]);
+      showResult();
     }
 
     if (focusInput && inputRef.current) {
@@ -268,6 +375,7 @@ export default function ScannerDesk() {
         handleCheckin(qr.data);
       } else {
         playChime(false);
+        showResult();
         setPhotoScanError('No QR code detected in the photo. Please ensure the QR code is clearly focused and well-lit, or use manual entry below.');
       }
     } catch (err) {
@@ -390,7 +498,7 @@ export default function ScannerDesk() {
               disabled={loggingIn}
               className="btn-primary w-full py-3 text-sm font-bold shadow-md inline-flex items-center justify-center gap-2"
             >
-              {loggingIn ? <Spinner className="w-4 h-4" /> : 'Sign In to Gate Scanner Desk &rarr;'}
+              {loggingIn ? <Spinner className="w-4 h-4" /> : 'Sign In to Gate Scanner Desk →'}
             </button>
           </form>
 
@@ -545,37 +653,52 @@ export default function ScannerDesk() {
               onChange={handlePhotoCapture}
             />
 
-            {/* Tap-to-Snap Target Container */}
+            {/* Result of the last scan: volunteer ID first, then who it is */}
+            <div ref={resultRef} className="scroll-mt-24 space-y-3" aria-live="polite">
+              {photoScanError && (
+                <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950">
+                  <p className="flex items-start gap-2 text-sm font-bold">
+                    <span className="text-lg leading-none">⚠️</span>
+                    <span>{photoScanError}</span>
+                  </p>
+                </div>
+              )}
+              {scanResult && !photoScanError && <ScanResultCard result={scanResult} />}
+            </div>
+
+            {/* One big button: scan the first pass, then the next person */}
             <button
               type="button"
-              disabled={isProcessingPhoto}
-              onClick={() => photoInputRef.current?.click()}
-              className="relative mx-auto block w-full max-w-sm rounded-3xl border-2 border-dashed border-brand-green/40 bg-emerald-50/40 p-5 sm:p-8 text-center cursor-pointer hover:bg-emerald-50/70 hover:border-brand-green transition-all shadow-inner group disabled:opacity-70"
+              disabled={isProcessingPhoto || checkingIn}
+              onClick={openCamera}
+              className="relative mx-auto block w-full max-w-sm rounded-3xl border-2 border-dashed border-brand-green/40 bg-emerald-50/40 p-5 sm:p-7 text-center cursor-pointer hover:bg-emerald-50/70 hover:border-brand-green transition-all shadow-inner group disabled:opacity-70"
             >
-              <div className="w-20 h-20 mx-auto rounded-3xl bg-white border border-brand-green/20 text-brand-green-dark flex items-center justify-center text-4xl shadow-md group-hover:scale-105 transition-transform">
-                {isProcessingPhoto ? <Spinner className="w-8 h-8 text-brand-green" /> : '📸'}
+              <div className="w-16 h-16 mx-auto rounded-3xl bg-white border border-brand-green/20 text-brand-green-dark flex items-center justify-center text-3xl shadow-md group-hover:scale-105 transition-transform">
+                {isProcessingPhoto || checkingIn ? <Spinner className="w-7 h-7 text-brand-green" /> : '📸'}
               </div>
-
-              <div className="mt-4 space-y-1">
-                <p className="text-sm font-bold text-neutral-800">
-                  {isProcessingPhoto ? 'Analyzing QR Code...' : 'Tap to Open Camera & Snap Pass'}
+              <div className="mt-3 space-y-1">
+                <p className="text-base font-bold text-neutral-800">
+                  {isProcessingPhoto
+                    ? 'Reading QR code…'
+                    : checkingIn
+                      ? 'Checking ticket…'
+                      : scanResult || photoScanError
+                        ? 'Scan next person'
+                        : 'Tap to open camera & scan pass'}
                 </p>
                 <p className="text-xs text-neutral-500 max-w-xs mx-auto">
-                  Opens your phone's camera app. Point at the attendee's QR ticket pass and snap a photo.
+                  Point the camera at the attendee's QR pass and take a photo. Their volunteer ID shows here straight after.
                 </p>
               </div>
-
-              <div className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-green text-white text-xs font-bold shadow-sm group-hover:bg-brand-green-dark transition-colors">
-                <span>{isProcessingPhoto ? 'Verifying...' : '📷 Snap & Verify Pass'}</span>
+              <div className="mt-4 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-green text-white text-sm font-bold shadow-sm group-hover:bg-brand-green-dark transition-colors">
+                {scanResult || photoScanError ? '📷 Scan next person' : '📷 Scan pass'}
               </div>
             </button>
 
-            {/* Photo Scan Error / Warning */}
-            {photoScanError && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-start gap-2">
-                <span className="text-base shrink-0">⚠️</span>
-                <span>{photoScanError}</span>
-              </div>
+            {sessionCount > 0 && (
+              <p className="text-center text-xs font-semibold text-brand-green-dark">
+                {sessionCount} {sessionCount === 1 ? 'person' : 'people'} checked in from this device
+              </p>
             )}
 
             {/* Manual Ticket Input / USB Scanner Fallback */}
@@ -609,36 +732,6 @@ export default function ScannerDesk() {
               </form>
             </div>
 
-            {/* Instant Verification Result Banner */}
-            {scanResult && (
-              <div className={`p-4 rounded-2xl border transition-all animate-fade-in ${
-                scanResult.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                  : scanResult.type === 'warning'
-                  ? 'bg-amber-50 border-amber-300 text-amber-950'
-                  : 'bg-red-50 border-red-300 text-red-950'
-              }`}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xl">
-                        {scanResult.type === 'success' ? '✅' : scanResult.type === 'warning' ? '⚠️' : '❌'}
-                      </span>
-                      <span className="font-bold text-sm sm:text-base">{scanResult.message}</span>
-                    </div>
-
-                    {scanResult.attendee && (
-                      <div className="text-xs pt-1 space-y-0.5 text-neutral-700">
-                        <div>Attendee: <strong className="text-neutral-900">{scanResult.attendee.name}</strong></div>
-                        <div>Ticket ID: <span className="font-mono">{scanResult.attendee.ticket_id}</span></div>
-                        <div>Mobile: <span>{scanResult.attendee.phone || '—'}</span></div>
-                      </div>
-                    )}
-                  </div>
-                  <span className="text-[0.6875rem] text-neutral-500 font-mono">{scanResult.timestamp}</span>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Recent Scans Strip */}
