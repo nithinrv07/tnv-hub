@@ -400,7 +400,7 @@ export default function TaskManager() {
     setDeleting(false);
     if (res.ok) {
       showToast('Task removed successfully.');
-      setTasks(prev => prev.filter(t => t.id !== deleteId));
+      setTasks(prev => prev.filter(t => t.id !== deleteId && t.task_id !== deleteId));
       setDeleteId(null);
     } else {
       setError(res.data?.error || 'Failed to delete task.');
@@ -844,7 +844,7 @@ export default function TaskManager() {
                     </span>
 
                     <button
-                      onClick={() => setDeleteId(t.id)}
+                      onClick={() => setDeleteId(t.id || t.task_id)}
                       className="text-xs font-semibold text-red-600 hover:text-red-800 hover:underline cursor-pointer"
                     >
                       Remove Task

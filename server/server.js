@@ -327,15 +327,21 @@ function sendJson(res, statusCode, data) {
 // Deep merge helper with attendee-level reconciliation for serverless concurrency
 function mergeListById(targetList, incomingList, deletedIdsSet) {
   if (!Array.isArray(incomingList)) return;
+  const isDeleted = (item) => {
+    if (!deletedIdsSet || !item) return false;
+    return Boolean(
+      (item.id && deletedIdsSet.has(item.id)) ||
+      (item.task_id && deletedIdsSet.has(item.task_id))
+    );
+  };
   const map = new Map();
   targetList.forEach(item => {
-    if (item && item.id && (!deletedIdsSet || !deletedIdsSet.has(item.id))) {
+    if (item && item.id && !isDeleted(item)) {
       map.set(item.id, item);
     }
   });
   incomingList.forEach(item => {
-    if (!item || !item.id) return;
-    if (deletedIdsSet && deletedIdsSet.has(item.id)) return;
+    if (!item || !item.id || isDeleted(item)) return;
     const existing = map.get(item.id);
     if (!existing) {
       map.set(item.id, item);
@@ -383,8 +389,17 @@ async function syncTasksFromStorage() {
       snap.deleted.forEach(id => deletedTaskIds.add(id));
     }
     const list = Array.isArray(snap) ? snap : (snap && Array.isArray(snap.items) ? snap.items : null);
-    if (list && list.length > 0) {
+    if (Array.isArray(list)) {
       mergeListById(inMemoryTasks, list, deletedTaskIds);
+    }
+    // Explicitly purge any tasks marked as deleted from inMemoryTasks
+    if (deletedTaskIds.size > 0) {
+      for (let i = inMemoryTasks.length - 1; i >= 0; i--) {
+        const t = inMemoryTasks[i];
+        if (t && (deletedTaskIds.has(t.id) || (t.task_id && deletedTaskIds.has(t.task_id)))) {
+          inMemoryTasks.splice(i, 1);
+        }
+      }
     }
   } catch (_e) {}
 }
@@ -2860,7 +2875,7 @@ async function handleRequest(req, res) {
     const creatorFilter = (parsedUrl.query.creator || '').toString().trim();
     const assigneeFilter = (parsedUrl.query.assignee || '').toString().trim();
 
-    let results = inMemoryTasks.slice();
+    let results = inMemoryTasks.filter(t => t && (!deletedTaskIds.has(t.id) && (!t.task_id || !deletedTaskIds.has(t.task_id))));
 
     // Helper to evaluate if a user belongs to task
     const isUserInTask = (t) => {
@@ -3156,8 +3171,13 @@ async function handleRequest(req, res) {
 
     await syncTasksFromStorage();
 
-    const taskIdx = inMemoryTasks.findIndex(t => t.id === taskId);
+    const taskIdx = inMemoryTasks.findIndex(t => t.id === taskId || t.task_id === taskId);
     if (taskIdx === -1) {
+      if (req.method === 'DELETE' && !subAction) {
+        deletedTaskIds.add(taskId);
+        await syncTasksToStorage();
+        return sendJson(res, 200, { ok: true, message: 'Task removed successfully', alreadyDeleted: true });
+      }
       return sendJson(res, 404, { ok: false, error: 'Task not found with ID: ' + taskId });
     }
 
@@ -3818,6 +3838,10 @@ async function handleRequest(req, res) {
 
       const removed = inMemoryTasks.splice(taskIdx, 1)[0];
       deletedTaskIds.add(taskId);
+      if (removed) {
+        if (removed.id) deletedTaskIds.add(removed.id);
+        if (removed.task_id) deletedTaskIds.add(removed.task_id);
+      }
       await syncTasksToStorage();
       return sendJson(res, 200, { ok: true, message: 'Task removed successfully', task: removed });
     }

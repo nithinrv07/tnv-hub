@@ -1121,7 +1121,7 @@ async function getSupabaseSnapshot(actionKind) {
         const rows = await res.json();
         if (rows && rows[0] && rows[0].detail) {
           const d = rows[0].detail;
-          liveData = (d && Array.isArray(d.items)) ? d.items : d;
+          liveData = (d && Array.isArray(d.items) && !d.deleted && !d.deletedEvents) ? d.items : d;
         }
       }
     } catch (_e) {}
