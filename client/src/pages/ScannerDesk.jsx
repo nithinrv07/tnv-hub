@@ -8,6 +8,7 @@ import {
   getEventParticipants
 } from '../lib/eventService.js';
 import Spinner from '../components/Spinner.jsx';
+import LiveQrScanner from '../components/LiveQrScanner.jsx';
 
 // Instant audio confirmation chime using Web Audio API
 function playChime(success = true) {
@@ -166,9 +167,26 @@ export default function ScannerDesk() {
   const [sessionCount, setSessionCount] = useState(0);
   const showResult = () =>
     requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  // Phone camera app (photo) fallback
   const openCamera = () => {
     setPhotoScanError('');
+    setLiveOn(false);
     photoInputRef.current?.click();
+  };
+
+  // Live scanner inside the page: one code at a time, then "Scan next person"
+  const [liveOn, setLiveOn] = useState(false);
+  const startLive = () => {
+    setPhotoScanError('');
+    setLiveOn(true);
+  };
+  const handleLiveResult = code => {
+    setLiveOn(false);
+    handleCheckin(code);
+  };
+  const handleLiveClose = reason => {
+    setLiveOn(false);
+    if (reason === 'idle') setPhotoScanError('Camera turned off after a minute without a QR code. Tap Scan pass to start again.');
   };
 
   // Sync session
@@ -613,33 +631,13 @@ export default function ScannerDesk() {
             </div>
           </div>
 
-          {/* Camera QR Scanner Card (Option 1: 100% Crash-Proof Native Camera App) */}
+          {/* Camera QR Scanner Card: live scanner in the page, camera app as fallback */}
           <div className="bg-white rounded-3xl border border-brand-green-tint p-6 space-y-5 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold font-display text-neutral-ink flex items-center gap-2">
-                  <span>📷 Camera QR Pass Scanner</span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold bg-emerald-100 text-emerald-800">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    Native Camera
-                  </span>
-                </h2>
-                <p className="text-xs text-neutral-muted mt-0.5">
-                  Uses your phone's official built-in camera to snap and verify attendee passes with 0% risk of crashing.
-                </p>
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  disabled={isProcessingPhoto}
-                  onClick={() => photoInputRef.current?.click()}
-                  className="btn-primary w-full sm:w-auto px-5 py-2.5 text-xs font-bold shadow-xs inline-flex items-center justify-center gap-2"
-                >
-                  {isProcessingPhoto ? <Spinner className="w-4 h-4 text-white" /> : <span className="text-sm">📸</span>}
-                  <span>{isProcessingPhoto ? 'Analyzing Ticket...' : 'Open Camera to Scan'}</span>
-                </button>
-              </div>
+            <div>
+              <h2 className="text-base font-bold font-display text-neutral-ink">📷 Scan QR passes</h2>
+              <p className="text-xs text-neutral-muted mt-0.5">
+                The camera opens here on the page. Hold the attendee's QR pass inside the frame; it reads on its own.
+              </p>
             </div>
 
             {/* Hidden file input with capture="environment" for OS Camera App */}
@@ -665,34 +663,45 @@ export default function ScannerDesk() {
               {scanResult && !photoScanError && <ScanResultCard result={scanResult} />}
             </div>
 
-            {/* One big button: scan the first pass, then the next person */}
-            <button
-              type="button"
-              disabled={isProcessingPhoto || checkingIn}
-              onClick={openCamera}
-              className="relative mx-auto block w-full max-w-sm rounded-3xl border-2 border-dashed border-brand-green/40 bg-emerald-50/40 p-5 sm:p-7 text-center cursor-pointer hover:bg-emerald-50/70 hover:border-brand-green transition-all shadow-inner group disabled:opacity-70"
-            >
-              <div className="w-16 h-16 mx-auto rounded-3xl bg-white border border-brand-green/20 text-brand-green-dark flex items-center justify-center text-3xl shadow-md group-hover:scale-105 transition-transform">
-                {isProcessingPhoto || checkingIn ? <Spinner className="w-7 h-7 text-brand-green" /> : '📸'}
-              </div>
-              <div className="mt-3 space-y-1">
-                <p className="text-base font-bold text-neutral-800">
+            {/* Live scanner, or one big button to start it (first pass, then next person) */}
+            {liveOn ? (
+              <LiveQrScanner onResult={handleLiveResult} onClose={handleLiveClose} />
+            ) : (
+              <button
+                type="button"
+                disabled={isProcessingPhoto || checkingIn}
+                onClick={startLive}
+                className="relative mx-auto block w-full max-w-sm rounded-3xl border-2 border-dashed border-brand-green/40 bg-emerald-50/40 p-5 sm:p-7 text-center cursor-pointer hover:bg-emerald-50/70 hover:border-brand-green transition-all shadow-inner group disabled:opacity-70"
+              >
+                <div className="w-16 h-16 mx-auto rounded-3xl bg-white border border-brand-green/20 text-brand-green-dark flex items-center justify-center text-3xl shadow-md group-hover:scale-105 transition-transform">
+                  {isProcessingPhoto || checkingIn ? <Spinner className="w-7 h-7 text-brand-green" /> : '📷'}
+                </div>
+                <p className="mt-3 text-base font-bold text-neutral-800">
                   {isProcessingPhoto
                     ? 'Reading QR code…'
                     : checkingIn
                       ? 'Checking ticket…'
                       : scanResult || photoScanError
                         ? 'Scan next person'
-                        : 'Tap to open camera & scan pass'}
+                        : 'Tap to start scanning'}
                 </p>
-                <p className="text-xs text-neutral-500 max-w-xs mx-auto">
-                  Point the camera at the attendee's QR pass and take a photo. Their participant ID shows here straight after.
-                </p>
-              </div>
-              <div className="mt-4 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-green text-white text-sm font-bold shadow-sm group-hover:bg-brand-green-dark transition-colors">
-                {scanResult || photoScanError ? '📷 Scan next person' : '📷 Scan pass'}
-              </div>
-            </button>
+                <div className="mt-4 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-green text-white text-sm font-bold shadow-sm group-hover:bg-brand-green-dark transition-colors">
+                  {scanResult || photoScanError ? '📷 Scan next person' : '📷 Scan pass'}
+                </div>
+              </button>
+            )}
+
+            <p className="text-center text-xs text-neutral-500">
+              Camera not working?{' '}
+              <button
+                type="button"
+                onClick={openCamera}
+                disabled={isProcessingPhoto || checkingIn}
+                className="font-semibold text-brand-green underline hover:text-brand-green-dark"
+              >
+                Take a photo with the camera app instead
+              </button>
+            </p>
 
             {sessionCount > 0 && (
               <p className="text-center text-xs font-semibold text-brand-green-dark">
