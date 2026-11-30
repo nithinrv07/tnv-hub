@@ -109,9 +109,140 @@ export async function getTasks(params = {}) {
 /**
  * Fetch registered volunteers for the task assignee dropdown
  */
-export async function getVolunteers() {
+export async function getVolunteers(searchQuery = '') {
   const token = getToken();
-  return await api('/api/tasks/volunteers', { token });
+  const query = searchQuery ? `?search=${encodeURIComponent(searchQuery)}` : '';
+  return await api(`/api/tasks/volunteers${query}`, { token });
+}
+
+/**
+ * Autocomplete search for volunteers by name, email, department, or TNV ID
+ */
+export async function searchVolunteers(query = '') {
+  const token = getToken();
+  return await api(`/api/tasks/volunteers?search=${encodeURIComponent(query)}`, { token });
+}
+
+/**
+ * Assign additional members to a task (Master Admin or Task Lead)
+ */
+export async function assignMembersToTask(taskId, assignees) {
+  const token = getToken();
+  return await api(`/api/tasks/${encodeURIComponent(taskId)}/assignees`, {
+    method: 'POST',
+    token,
+    body: { assignees: Array.isArray(assignees) ? assignees : [assignees] }
+  });
+}
+
+/**
+ * Update individual member's status for a subtask
+ */
+export async function updateSubtaskMemberStatus(taskId, subtaskId, status) {
+  const token = getToken();
+  return await api(`/api/tasks/${encodeURIComponent(taskId)}/subtasks/${encodeURIComponent(subtaskId)}/member-status`, {
+    method: 'PATCH',
+    token,
+    body: { status }
+  });
+}
+
+/**
+ * Calculates dynamic multi-tier warning state for a task
+ * - 1st Warning: at the time of pre-deadline
+ * - Yellow Warning: 2 days before deadline
+ * - Red Warning: 1 day before deadline
+ * - Overdue: after deadline
+ */
+export function getTaskWarningState(task) {
+  if (!task || task.status === 'COMPLETED') {
+    return {
+      level: 'NONE',
+      label: 'Completed',
+      badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+      borderClass: 'border-emerald-200/80',
+      cardClass: 'bg-emerald-50/20 border-emerald-200/80',
+      textClass: 'text-emerald-800',
+      message: 'Task completed successfully',
+      isPulsing: false
+    };
+  }
+
+  const now = Date.now();
+  const deadlineMs = task.deadline ? new Date(task.deadline).getTime() : 0;
+  const preDeadlineMs = task.pre_deadline ? new Date(task.pre_deadline).getTime() : 0;
+
+  if (deadlineMs && now >= deadlineMs) {
+    return {
+      level: 'OVERDUE',
+      label: 'Critical: Overdue',
+      badgeClass: 'bg-rose-100 text-rose-900 border-rose-300',
+      borderClass: 'border-rose-500',
+      cardClass: 'bg-rose-50/50 border-rose-500 ring-2 ring-rose-400/50 shadow-sm',
+      textClass: 'text-rose-900',
+      message: 'Deadline has passed! Immediate submission required.',
+      isPulsing: true
+    };
+  }
+
+  const msToDeadline = deadlineMs ? deadlineMs - now : Infinity;
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  const twoDaysMs = 48 * 60 * 60 * 1000;
+
+  // 1 Day before deadline: Red Warning
+  if (msToDeadline <= oneDayMs) {
+    const hoursLeft = Math.max(1, Math.round(msToDeadline / (1000 * 60 * 60)));
+    return {
+      level: 'RED_WARNING',
+      label: 'Red Warning (1 Day Left)',
+      badgeClass: 'bg-red-100 text-red-900 border-red-300 animate-pulse',
+      borderClass: 'border-red-500',
+      cardClass: 'bg-red-50/50 border-red-500 ring-2 ring-red-400 shadow-md',
+      textClass: 'text-red-900',
+      message: `Urgent! Only ${hoursLeft} hour${hoursLeft === 1 ? '' : 's'} remaining until final deadline.`,
+      isPulsing: true
+    };
+  }
+
+  // 2 Days before deadline: Yellow Warning
+  if (msToDeadline <= twoDaysMs) {
+    const hoursLeft = Math.round(msToDeadline / (1000 * 60 * 60));
+    return {
+      level: 'YELLOW_WARNING',
+      label: 'Yellow Warning (2 Days Left)',
+      badgeClass: 'bg-amber-100 text-amber-900 border-amber-300',
+      borderClass: 'border-amber-400',
+      cardClass: 'bg-amber-50/40 border-amber-400 ring-2 ring-amber-300/50 shadow-xs',
+      textClass: 'text-amber-900',
+      message: `Notice: Approximately ${hoursLeft} hours left before final deadline.`,
+      isPulsing: false
+    };
+  }
+
+  // At the time of pre-deadline: 1st Warning
+  if (preDeadlineMs && now >= preDeadlineMs) {
+    return {
+      level: 'FIRST_WARNING',
+      label: '1st Warning: Pre-Deadline Reached',
+      badgeClass: 'bg-orange-100 text-orange-900 border-orange-300',
+      borderClass: 'border-orange-400',
+      cardClass: 'bg-orange-50/30 border-orange-400 ring-1 ring-orange-300',
+      textClass: 'text-orange-900',
+      message: 'Pre-deadline reached. Immediate operational action advised.',
+      isPulsing: false
+    };
+  }
+
+  return {
+    level: 'ON_TRACK',
+    label: 'On Track',
+    badgeClass: 'bg-neutral-100 text-neutral-700 border-neutral-300',
+    borderClass: 'border-neutral-200',
+    cardClass: 'bg-white border-brand-green-tint',
+    textClass: 'text-neutral-700',
+    message: 'Work in progress within scheduled target.',
+    isPulsing: false
+  };
 }
 
 /**

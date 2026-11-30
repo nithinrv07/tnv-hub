@@ -2777,11 +2777,33 @@ async function handleRequest(req, res) {
   // Statuses: TODO -> IN_PROGRESS -> COMPLETED
   // ==========================================
 
+  // Helper to calculate dynamic warning level for tasks
+  function computeTaskWarning(task) {
+    if (task.status === 'COMPLETED') return 'NONE';
+    const now = Date.now();
+    const deadline = task.deadline ? new Date(task.deadline).getTime() : 0;
+    const preDeadline = task.pre_deadline ? new Date(task.pre_deadline).getTime() : 0;
+    if (deadline && now >= deadline) return 'OVERDUE';
+    const msToDeadline = deadline ? deadline - now : Infinity;
+    const oneDayMs = 24 * 60 * 60 * 1000;
+    const twoDaysMs = 48 * 60 * 60 * 1000;
+    if (msToDeadline <= oneDayMs) return 'RED_WARNING';
+    if (msToDeadline <= twoDaysMs) return 'YELLOW_WARNING';
+    if (preDeadline && now >= preDeadline) return 'FIRST_WARNING';
+    return 'NONE';
+  }
+
   // --- GET /api/tasks/volunteers (Registered volunteers for task assignment) ---
   if (req.method === 'GET' && pathname === '/api/tasks/volunteers') {
     const user = await getAuthUser(req);
-    if (!user || (user.role !== 'master_admin' && user.role !== 'admin')) {
-      return sendJson(res, 403, { ok: false, error: 'Access denied: Admin role required to view volunteers' });
+    if (!user) {
+      return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+    }
+    await syncTasksFromStorage();
+    const isAdmin = user.role === 'master_admin' || user.role === 'admin';
+    const isAnyLead = inMemoryTasks.some(t => Array.isArray(t.leads) && t.leads.some(l => l.id === user.id || l.username === user.username));
+    if (!isAdmin && !isAnyLead) {
+      return sendJson(res, 403, { ok: false, error: 'Access denied: Admin or Task Lead role required to view volunteers' });
     }
 
     let allProfiles = inMemoryProfiles.slice();
@@ -2792,7 +2814,9 @@ async function handleRequest(req, res) {
       } catch (_e) {}
     }
 
-    const volunteers = allProfiles
+    const searchQ = (parsedUrl.query.search || parsedUrl.query.q || '').toString().trim().toLowerCase();
+
+    let volunteers = allProfiles
       .filter(p => p && p.role !== 'master_admin' && p.role !== 'admin' && p.role !== 'dept_admin')
       .map(v => ({
         id: v.id,
@@ -2805,6 +2829,18 @@ async function handleRequest(req, res) {
         phone: v.phone || '',
         tnv_id: v.tnv_id || ''
       }));
+
+    if (searchQ) {
+      volunteers = volunteers.filter(v =>
+        (v.name && v.name.toLowerCase().includes(searchQ)) ||
+        (v.username && v.username.toLowerCase().includes(searchQ)) ||
+        (v.email && v.email.toLowerCase().includes(searchQ)) ||
+        (v.phone && v.phone.toLowerCase().includes(searchQ)) ||
+        (v.tnv_id && v.tnv_id.toLowerCase().includes(searchQ)) ||
+        (v.department && v.department.toLowerCase().includes(searchQ)) ||
+        (v.district && v.district.toLowerCase().includes(searchQ))
+      );
+    }
 
     return sendJson(res, 200, { ok: true, volunteers, total: volunteers.length });
   }
@@ -2826,17 +2862,28 @@ async function handleRequest(req, res) {
 
     let results = inMemoryTasks.slice();
 
+    // Helper to evaluate if a user belongs to task
+    const isUserInTask = (t) => {
+      if (t.assignee_id === user.id) return true;
+      if (Array.isArray(t.assignees) && t.assignees.some(a => (a.id === user.id || a.username === user.username))) return true;
+      if (Array.isArray(t.leads) && t.leads.some(l => (l.id === user.id || l.username === user.username))) return true;
+      if (Array.isArray(t.subtasks) && t.subtasks.some(s => Array.isArray(s.assignees) && s.assignees.some(a => (a.id === user.id || a.username === user.username)))) return true;
+      if (user.department && Array.isArray(t.departments) && t.departments.some(d => d && d.toLowerCase().trim() === user.department.toLowerCase().trim())) return true;
+      if (user.department && t.department && t.department.toLowerCase().trim() === user.department.toLowerCase().trim()) return true;
+      return false;
+    };
+
     // Role-based visibility scoping:
     if (!isAdmin) {
-      // Volunteers can only view tasks assigned directly to them (drafts are hidden)
-      results = results.filter(t => t.assignee_id === user.id && t.approval_status !== 'draft');
+      // Volunteers can only view tasks assigned to them, their leads, their subtasks, or their departments (drafts are hidden)
+      results = results.filter(t => isUserInTask(t) && t.approval_status !== 'draft');
     } else {
       // Admins can filter by assigned_by_me or specific assignee
       if (creatorFilter === 'me') {
         results = results.filter(t => t.creator_id === user.id);
       }
       if (assigneeFilter && assigneeFilter !== 'all') {
-        results = results.filter(t => t.assignee_id === assigneeFilter);
+        results = results.filter(t => t.assignee_id === assigneeFilter || (Array.isArray(t.assignees) && t.assignees.some(a => a.id === assigneeFilter)));
       }
     }
 
@@ -2855,7 +2902,11 @@ async function handleRequest(req, res) {
       results = results.filter(t =>
         (t.title && t.title.toLowerCase().includes(searchFilter)) ||
         (t.description && t.description.toLowerCase().includes(searchFilter)) ||
+        (t.category && t.category.toLowerCase().includes(searchFilter)) ||
         (t.assignee_name && t.assignee_name.toLowerCase().includes(searchFilter)) ||
+        (Array.isArray(t.departments) && t.departments.some(d => d && d.toLowerCase().includes(searchFilter))) ||
+        (Array.isArray(t.leads) && t.leads.some(l => l.name && l.name.toLowerCase().includes(searchFilter))) ||
+        (Array.isArray(t.assignees) && t.assignees.some(a => a.name && a.name.toLowerCase().includes(searchFilter))) ||
         (t.creator_name && t.creator_name.toLowerCase().includes(searchFilter))
       );
     }
@@ -2881,7 +2932,8 @@ async function handleRequest(req, res) {
         subtasks,
         points: Number(task.points) || 0,
         total_subtasks: subtasks.length,
-        completed_subtasks: subtasks.filter(s => s.completed || s.status === 'COMPLETED').length
+        completed_subtasks: subtasks.filter(s => s.completed || s.status === 'COMPLETED').length,
+        warning_level: computeTaskWarning(task)
       };
     });
 
@@ -2924,24 +2976,105 @@ async function handleRequest(req, res) {
       if (!body.deadline) {
         return sendJson(res, 400, { ok: false, error: 'Deadline date is required', field: 'deadline' });
       }
-      if (!body.assignee_id) {
-        return sendJson(res, 400, { ok: false, error: 'Assignee volunteer is required', field: 'assignee_id' });
+
+      // Pre-deadline validation if provided
+      if (body.pre_deadline) {
+        const preDate = new Date(body.pre_deadline);
+        const deadDate = new Date(body.deadline);
+        if (isNaN(preDate.getTime())) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid pre-deadline date format', field: 'pre_deadline' });
+        }
+        if (preDate >= deadDate) {
+          return sendJson(res, 400, { ok: false, error: 'Pre-deadline must be earlier than the final deadline', field: 'pre_deadline' });
+        }
       }
 
-      // Find assignee volunteer info
-      let assignee = inMemoryProfiles.find(p => p.id === body.assignee_id || p.username === body.assignee_id);
-      if (!assignee && supabaseBridge.isConfigured()) {
-        try {
-          assignee = await supabaseBridge.getProfileById(body.assignee_id);
-        } catch (_e) {}
+      // Departments resolution
+      const rawDepartments = Array.isArray(body.departments)
+        ? body.departments
+        : (body.department ? [body.department] : []);
+      const departments = rawDepartments.map(d => (d || '').trim()).filter(Boolean);
+
+      // Task Leads resolution
+      const leads = (Array.isArray(body.leads) ? body.leads : []).map(l => ({
+        id: l.id || l.username,
+        name: l.name || l.full_name || l.username || 'Task Lead',
+        username: l.username || '',
+        district: l.district || l.district_name || 'Tamil Nadu',
+        wing: l.wing || l.wing_name || '',
+        department: l.department || '',
+        email: l.email || '',
+        phone: l.phone || ''
+      }));
+
+      // Task Assignees resolution
+      let assignees = [];
+      if (Array.isArray(body.assignees) && body.assignees.length > 0) {
+        assignees = body.assignees.map(a => ({
+          id: a.id || a.username,
+          name: a.name || a.full_name || a.username || 'Volunteer',
+          username: a.username || '',
+          district: a.district || a.district_name || 'Tamil Nadu',
+          wing: a.wing || a.wing_name || '',
+          department: a.department || '',
+          email: a.email || '',
+          phone: a.phone || '',
+          assigned_by: user.id,
+          assigned_by_name: user.full_name || user.username,
+          assigned_at: new Date().toISOString()
+        }));
+      } else if (body.assignee_id) {
+        let assignee = inMemoryProfiles.find(p => p.id === body.assignee_id || p.username === body.assignee_id);
+        if (!assignee && supabaseBridge.isConfigured()) {
+          try {
+            assignee = await supabaseBridge.getProfileById(body.assignee_id);
+          } catch (_e) {}
+        }
+        assignees = [{
+          id: body.assignee_id,
+          name: assignee ? (assignee.full_name || assignee.name || assignee.username) : (body.assignee_name || 'Volunteer'),
+          username: assignee ? assignee.username : '',
+          district: assignee ? (assignee.district_name || assignee.district || 'Tamil Nadu') : 'Tamil Nadu',
+          wing: assignee ? (assignee.wing_name || assignee.wing_to_join || assignee.wing || 'Volunteer Wing') : 'Volunteer Wing',
+          department: assignee ? (assignee.department || '') : '',
+          email: assignee ? (assignee.email || '') : '',
+          phone: assignee ? (assignee.phone || '') : '',
+          assigned_by: user.id,
+          assigned_by_name: user.full_name || user.username,
+          assigned_at: new Date().toISOString()
+        }];
       }
 
-      const assigneeName = assignee
-        ? (assignee.full_name || assignee.name || assignee.username)
-        : (body.assignee_name || 'Volunteer');
-      const assigneeDistrict = assignee ? (assignee.district_name || assignee.district || 'Tamil Nadu') : 'Tamil Nadu';
-      const assigneeWing = assignee ? (assignee.wing_name || assignee.wing_to_join || assignee.wing || 'Volunteer Wing') : 'Volunteer Wing';
-      const assigneeEmail = assignee ? (assignee.email || '') : '';
+      // At least one department, lead, or assignee should be designated
+      if (departments.length === 0 && leads.length === 0 && assignees.length === 0 && !body.assignee_id) {
+        return sendJson(res, 400, { ok: false, error: 'Please assign the task to at least one department, task lead, or member', field: 'assignees' });
+      }
+
+      const primaryAssignee = assignees[0] || {};
+      const assigneeName = primaryAssignee.name || body.assignee_name || (departments.length > 0 ? departments.join(', ') : 'Volunteers');
+      const assigneeDistrict = primaryAssignee.district || 'Tamil Nadu';
+      const assigneeWing = primaryAssignee.wing || 'Volunteer Wing';
+      const assigneeEmail = primaryAssignee.email || '';
+
+      // Supporting Files and Links
+      const files = (Array.isArray(body.files) ? body.files : []).map(f => ({
+        id: f.id || `file-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        name: f.name || 'Attachment',
+        size: Number(f.size) || 0,
+        type: f.type || 'application/octet-stream',
+        data: f.data || '',
+        url: f.url || '',
+        uploaded_by: user.full_name || user.username || 'Master Administrator',
+        uploaded_at: new Date().toISOString()
+      }));
+
+      const links = (Array.isArray(body.links) ? body.links : []).map(l => ({
+        id: l.id || `link-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        title: (l.title || l.url || 'Reference Link').trim(),
+        url: (l.url || '').trim(),
+        added_by: user.full_name || user.username || 'Master Administrator',
+        added_at: new Date().toISOString()
+      }));
 
       let formattedTaskId = (body.task_id || '').trim();
       const currentYear = new Date().getFullYear();
@@ -2965,12 +3098,19 @@ async function handleRequest(req, res) {
         task_id: formattedTaskId,
         title: body.title.trim(),
         task_name: body.title.trim(),
-        department: (body.department || 'General Administration').trim(),
+        category: (body.category || 'General Operations').trim(),
+        departments,
+        department: departments[0] || (body.department || 'General Administration').trim(),
+        leads,
+        assignees,
+        files,
+        links,
+        pre_deadline: body.pre_deadline || null,
+        deadline: body.deadline,
+        due_date: body.deadline || body.due_date,
         expected_output: (body.expected_output || '').trim(),
         description: body.description.trim(),
         priority: TASK_PRIORITIES.includes(body.priority) ? body.priority : 'MEDIUM',
-        deadline: body.deadline,
-        due_date: body.deadline || body.due_date,
         assigned_date: body.assigned_date || new Date().toISOString(),
         approval_status: body.approval_status === 'draft' ? 'draft' : 'assigned',
         points: Math.max(0, Number(body.points) || 0),
@@ -2983,7 +3123,7 @@ async function handleRequest(req, res) {
         creator_id: user.id,
         creator_name: user.full_name || user.username || 'Master Administrator',
         creator_role: user.role,
-        assignee_id: body.assignee_id,
+        assignee_id: primaryAssignee.id || body.assignee_id || null,
         assignee_name: assigneeName,
         assignee_district: assigneeDistrict,
         assignee_wing: assigneeWing,
@@ -2997,6 +3137,7 @@ async function handleRequest(req, res) {
       inMemoryTasks.unshift(newTask);
       await syncTasksToStorage();
 
+      newTask.warning_level = computeTaskWarning(newTask);
       return sendJson(res, 201, { ok: true, task: newTask });
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
@@ -3023,6 +3164,7 @@ async function handleRequest(req, res) {
     // GET /api/tasks/:id/subtasks
     // POST /api/tasks/:id/subtasks
     // PATCH /api/tasks/:id/subtasks/:subtaskId
+    // PATCH /api/tasks/:id/subtasks/:subtaskId/member-status
     // DELETE /api/tasks/:id/subtasks/:subtaskId
 
     if (subAction === 'subtasks') {
@@ -3038,7 +3180,9 @@ async function handleRequest(req, res) {
       const currentTask = inMemoryTasks[taskIdx];
       const isAdmin = user.role === 'master_admin' || user.role === 'admin';
       const isCreator = currentTask.creator_id === user.id;
-      const isAssignee = currentTask.assignee_id === user.id;
+      const isLead = Array.isArray(currentTask.leads) && currentTask.leads.some(l => l.id === user.id || l.username === user.username);
+      const isAssignee = currentTask.assignee_id === user.id || (Array.isArray(currentTask.assignees) && currentTask.assignees.some(a => a.id === user.id || a.username === user.username));
+      const isDeptMember = user.department && Array.isArray(currentTask.departments) && currentTask.departments.some(d => d && d.toLowerCase().trim() === user.department.toLowerCase().trim());
 
       const subtasks = Array.isArray(currentTask.subtasks)
         ? currentTask.subtasks
@@ -3046,11 +3190,11 @@ async function handleRequest(req, res) {
 
       // GET subtasks
       if (req.method === 'GET') {
-        if (!isAdmin && !isCreator && !isAssignee) {
+        if (!isAdmin && !isCreator && !isLead && !isAssignee && !isDeptMember) {
           return sendJson(res, 403, { ok: false, error: 'Access denied' });
         }
 
-        const filteredSubtasks = (!isAdmin && !isCreator)
+        const filteredSubtasks = (!isAdmin && !isCreator && !isLead)
           ? subtasks.filter(s => s.approval_status !== 'draft')
           : subtasks;
 
@@ -3060,10 +3204,10 @@ async function handleRequest(req, res) {
         });
       }
 
-      // POST new subtask
+      // POST new subtask (Master Admin or Task Lead)
       if (req.method === 'POST') {
-        if (!isAdmin && !isCreator) {
-          return sendJson(res, 403, { ok: false, error: 'Access denied' });
+        if (!isAdmin && !isCreator && !isLead) {
+          return sendJson(res, 403, { ok: false, error: 'Access denied: Admin or Task Lead role required to add subtasks' });
         }
 
         try {
@@ -3086,6 +3230,19 @@ async function handleRequest(req, res) {
           const expected_output = (body.expected_output || '').trim();
           const approval_status = body.approval_status === 'draft' ? 'draft' : 'assigned';
 
+          // Multi-assignees for subtask
+          const rawAssignees = Array.isArray(body.assignees) ? body.assignees : (body.assignee_id ? [{ id: body.assignee_id, name: body.assignee_name }] : []);
+          const subtaskAssignees = rawAssignees.map(a => ({
+            id: a.id || a.username,
+            name: a.name || a.full_name || a.username || 'Volunteer',
+            username: a.username || '',
+            district: a.district || a.district_name || 'Tamil Nadu',
+            department: a.department || '',
+            email: a.email || '',
+            status: a.status || 'NOT_STARTED',
+            completed_at: a.completed_at || null
+          }));
+
           const newSubtask = {
             id: `subtask-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
             subtask_id: `SUB-${String(subtasks.length + 1).padStart(3, '0')}`,
@@ -3097,8 +3254,12 @@ async function handleRequest(req, res) {
             description,
             expected_output,
             approval_status,
+            assignees: subtaskAssignees,
             status: 'NOT_STARTED',
             completed: false,
+            created_by_id: user.id,
+            created_by_name: user.full_name || user.username || (isAdmin ? 'Master Administrator' : 'Task Lead'),
+            created_by_role: isAdmin ? 'master_admin' : 'task_lead',
             created_at: new Date().toISOString(),
             completed_at: null
           };
@@ -3132,21 +3293,111 @@ async function handleRequest(req, res) {
         });
       }
 
+      const subtask = subtasks[subtaskIndex];
+      const subAction3 = segments[3] || '';
+
+      // PATCH /api/tasks/:id/subtasks/:subtaskId/member-status (Individual member marks their completion status)
+      if (req.method === 'PATCH' && subAction3 === 'member-status') {
+        try {
+          const bodyStr = await getTaskReqRawBody(req);
+          const body = JSON.parse(bodyStr || '{}');
+          const newStatus = (body.status || '').toUpperCase();
+          if (!['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'].includes(newStatus)) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: 'Invalid status. Must be NOT_STARTED, IN_PROGRESS, or COMPLETED'
+            });
+          }
+
+          if (!Array.isArray(subtask.assignees)) {
+            subtask.assignees = [];
+          }
+
+          let memberAssignee = subtask.assignees.find(a => a.id === user.id || a.username === user.username);
+          if (!memberAssignee && (isAdmin || isCreator || isLead)) {
+            // Admin or lead can register or update their own tracking
+            memberAssignee = {
+              id: user.id,
+              name: user.full_name || user.username || 'Staff',
+              username: user.username || '',
+              district: user.district_name || user.district || 'Tamil Nadu',
+              department: user.department || '',
+              email: user.email || '',
+              status: newStatus,
+              completed_at: newStatus === 'COMPLETED' ? new Date().toISOString() : null
+            };
+            subtask.assignees.push(memberAssignee);
+          } else if (!memberAssignee) {
+            // Check if user is in task assignees or leads
+            if (isAssignee || isLead || isDeptMember) {
+              memberAssignee = {
+                id: user.id,
+                name: user.full_name || user.username || 'Volunteer',
+                username: user.username || '',
+                district: user.district_name || user.district || 'Tamil Nadu',
+                department: user.department || '',
+                email: user.email || '',
+                status: newStatus,
+                completed_at: newStatus === 'COMPLETED' ? new Date().toISOString() : null
+              };
+              subtask.assignees.push(memberAssignee);
+            } else {
+              return sendJson(res, 403, { ok: false, error: 'You are not assigned to this subtask' });
+            }
+          } else {
+            memberAssignee.status = newStatus;
+            memberAssignee.completed_at = newStatus === 'COMPLETED' ? new Date().toISOString() : null;
+          }
+
+          // Dynamic Subtask Rollup:
+          // If all assignees are COMPLETED, overall subtask becomes COMPLETED.
+          const totalAssignees = subtask.assignees.length;
+          const completedAssignees = subtask.assignees.filter(a => a.status === 'COMPLETED').length;
+          if (totalAssignees > 0 && completedAssignees === totalAssignees) {
+            subtask.status = 'COMPLETED';
+            subtask.completed = true;
+            subtask.completed_at = new Date().toISOString();
+          } else if (subtask.assignees.some(a => a.status === 'IN_PROGRESS' || a.status === 'COMPLETED')) {
+            subtask.status = 'IN_PROGRESS';
+            subtask.completed = false;
+            subtask.completed_at = null;
+          } else {
+            subtask.status = 'NOT_STARTED';
+            subtask.completed = false;
+            subtask.completed_at = null;
+          }
+
+          currentTask.updated_at = new Date().toISOString();
+          await syncTasksToStorage();
+
+          return sendJson(res, 200, {
+            ok: true,
+            subtask,
+            member_status: memberAssignee
+          });
+        } catch (err) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'Invalid JSON: ' + err.message
+          });
+        }
+      }
+
       // PATCH subtask status, approval, or completion
-      if (req.method === 'PATCH') {
-        if (!isAdmin && !isCreator && !isAssignee) {
+      if (req.method === 'PATCH' && !subAction3) {
+        const isSubtaskAssignee = Array.isArray(subtask.assignees) && subtask.assignees.some(a => a.id === user.id || a.username === user.username);
+        if (!isAdmin && !isCreator && !isLead && !isAssignee && !isSubtaskAssignee) {
           return sendJson(res, 403, { ok: false, error: 'Access denied' });
         }
 
         try {
           const bodyStr = await getTaskReqRawBody(req);
           const body = JSON.parse(bodyStr || '{}');
-          const subtask = subtasks[subtaskIndex];
 
-          if (!isAdmin && !isCreator && isAssignee) {
+          if (!isAdmin && !isCreator && !isLead && (isAssignee || isSubtaskAssignee)) {
             // Volunteer updates status
             if (body.status !== undefined) {
-              const allowedVolunteerStatuses = ['IN_PROGRESS', 'SUBMITTED_FOR_REVIEW', 'NOT_STARTED'];
+              const allowedVolunteerStatuses = ['IN_PROGRESS', 'SUBMITTED_FOR_REVIEW', 'NOT_STARTED', 'COMPLETED'];
               if (!allowedVolunteerStatuses.includes(body.status)) {
                 return sendJson(res, 400, {
                   ok: false,
@@ -3156,9 +3407,18 @@ async function handleRequest(req, res) {
               subtask.status = body.status;
               subtask.completed = (body.status === 'COMPLETED');
               subtask.completed_at = subtask.completed ? new Date().toISOString() : null;
+
+              // Also reflect in member's assignee record
+              if (Array.isArray(subtask.assignees)) {
+                const mem = subtask.assignees.find(a => a.id === user.id || a.username === user.username);
+                if (mem) {
+                  mem.status = body.status;
+                  mem.completed_at = subtask.completed_at;
+                }
+              }
             }
           } else {
-            // Admin / Creator updates
+            // Admin / Creator / Task Lead updates
             if (body.title !== undefined && body.title.trim()) {
               subtask.title = body.title.trim();
             }
@@ -3183,6 +3443,18 @@ async function handleRequest(req, res) {
             if (body.approval_status !== undefined) {
               subtask.approval_status = body.approval_status === 'draft' ? 'draft' : 'assigned';
             }
+            if (Array.isArray(body.assignees)) {
+              subtask.assignees = body.assignees.map(a => ({
+                id: a.id || a.username,
+                name: a.name || a.full_name || a.username || 'Volunteer',
+                username: a.username || '',
+                district: a.district || a.district_name || 'Tamil Nadu',
+                department: a.department || '',
+                email: a.email || '',
+                status: a.status || 'NOT_STARTED',
+                completed_at: a.completed_at || null
+              }));
+            }
 
             if (body.status !== undefined) {
               const validStatuses = ['NOT_STARTED', 'IN_PROGRESS', 'SUBMITTED_FOR_REVIEW', 'COMPLETED', 'REWORK_REQUIRED', 'CANCELLED'];
@@ -3191,6 +3463,12 @@ async function handleRequest(req, res) {
                 if (body.status === 'COMPLETED') {
                   subtask.completed = true;
                   subtask.completed_at = new Date().toISOString();
+                  if (Array.isArray(subtask.assignees)) {
+                    subtask.assignees.forEach(a => {
+                      a.status = 'COMPLETED';
+                      a.completed_at = subtask.completed_at;
+                    });
+                  }
                 } else {
                   subtask.completed = false;
                   subtask.completed_at = null;
@@ -3218,10 +3496,10 @@ async function handleRequest(req, res) {
         }
       }
 
-      // DELETE subtask
+      // DELETE subtask (Master Admin or Task Lead)
       if (req.method === 'DELETE') {
-        if (!isAdmin && !isCreator) {
-          return sendJson(res, 403, { ok: false, error: 'Access denied' });
+        if (!isAdmin && !isCreator && !isLead) {
+          return sendJson(res, 403, { ok: false, error: 'Access denied: Admin or Task Lead role required to delete subtasks' });
         }
 
         const removed = subtasks.splice(subtaskIndex, 1)[0];
@@ -3237,6 +3515,69 @@ async function handleRequest(req, res) {
       }
     }
 
+    // POST /api/tasks/:id/assignees (Add members to task - Master Admin or Task Lead)
+    if (req.method === 'POST' && subAction === 'assignees') {
+      const user = await getAuthUser(req);
+      if (!user) {
+        return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      }
+
+      const currentTask = inMemoryTasks[taskIdx];
+      const isAdmin = user.role === 'master_admin' || user.role === 'admin';
+      const isCreator = currentTask.creator_id === user.id;
+      const isLead = Array.isArray(currentTask.leads) && currentTask.leads.some(l => l.id === user.id || l.username === user.username);
+
+      if (!isAdmin && !isCreator && !isLead) {
+        return sendJson(res, 403, { ok: false, error: 'Access denied: Admin or Task Lead role required to assign members' });
+      }
+
+      try {
+        const bodyStr = await getTaskReqRawBody(req);
+        const body = JSON.parse(bodyStr || '{}');
+        const newMembers = Array.isArray(body.assignees) ? body.assignees : (body.assignee ? [body.assignee] : []);
+        if (newMembers.length === 0) {
+          return sendJson(res, 400, { ok: false, error: 'No members provided to assign' });
+        }
+
+        if (!Array.isArray(currentTask.assignees)) {
+          currentTask.assignees = currentTask.assignee_id ? [{
+            id: currentTask.assignee_id,
+            name: currentTask.assignee_name || 'Volunteer',
+            district: currentTask.assignee_district || '',
+            wing: currentTask.assignee_wing || '',
+            email: currentTask.assignee_email || ''
+          }] : [];
+        }
+
+        const existingIds = new Set(currentTask.assignees.map(a => a.id));
+        newMembers.forEach(m => {
+          if (m && m.id && !existingIds.has(m.id)) {
+            existingIds.add(m.id);
+            currentTask.assignees.push({
+              id: m.id,
+              name: m.name || m.full_name || m.username || 'Volunteer',
+              username: m.username || '',
+              district: m.district_name || m.district || 'Tamil Nadu',
+              wing: m.wing_name || m.wing_to_join || m.wing || '',
+              department: m.department || '',
+              email: m.email || '',
+              phone: m.phone || '',
+              assigned_by: user.id,
+              assigned_by_name: user.full_name || user.username,
+              assigned_at: new Date().toISOString()
+            });
+          }
+        });
+
+        currentTask.updated_at = new Date().toISOString();
+        await syncTasksToStorage();
+
+        return sendJson(res, 200, { ok: true, task: currentTask, assignees: currentTask.assignees });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
+      }
+    }
+
     if (req.method === 'PATCH' && subAction === 'status') {
       const user = await getAuthUser(req);
       if (!user) {
@@ -3244,11 +3585,14 @@ async function handleRequest(req, res) {
       }
 
       const currentTask = inMemoryTasks[taskIdx];
-      const isAssignee = currentTask.assignee_id === user.id;
+      const isAssignee = currentTask.assignee_id === user.id || (Array.isArray(currentTask.assignees) && currentTask.assignees.some(a => a.id === user.id || a.username === user.username));
+      const isLead = Array.isArray(currentTask.leads) && currentTask.leads.some(l => l.id === user.id || l.username === user.username);
+      const isDeptMember = user.department && Array.isArray(currentTask.departments) && currentTask.departments.some(d => d && d.toLowerCase().trim() === user.department.toLowerCase().trim());
+      const isSubtaskAssignee = Array.isArray(currentTask.subtasks) && currentTask.subtasks.some(s => Array.isArray(s.assignees) && s.assignees.some(a => a.id === user.id || a.username === user.username));
       const isCreator = currentTask.creator_id === user.id;
       const isAdmin = user.role === 'master_admin' || user.role === 'admin';
 
-      if (!isAssignee && !isCreator && !isAdmin) {
+      if (!isAssignee && !isLead && !isDeptMember && !isSubtaskAssignee && !isCreator && !isAdmin) {
         return sendJson(res, 403, { ok: false, error: 'Forbidden: You do not have permission to update this task status' });
       }
 
@@ -3308,15 +3652,18 @@ async function handleRequest(req, res) {
       }
 
       const currentTask = inMemoryTasks[taskIdx];
-      const isAssignee = currentTask.assignee_id === user.id;
+      const isAssignee = currentTask.assignee_id === user.id || (Array.isArray(currentTask.assignees) && currentTask.assignees.some(a => a.id === user.id || a.username === user.username));
+      const isLead = Array.isArray(currentTask.leads) && currentTask.leads.some(l => l.id === user.id || l.username === user.username);
+      const isDeptMember = user.department && Array.isArray(currentTask.departments) && currentTask.departments.some(d => d && d.toLowerCase().trim() === user.department.toLowerCase().trim());
+      const isSubtaskAssignee = Array.isArray(currentTask.subtasks) && currentTask.subtasks.some(s => Array.isArray(s.assignees) && s.assignees.some(a => a.id === user.id || a.username === user.username));
       const isAdmin = user.role === 'master_admin' || user.role === 'admin';
 
-      if (!isAssignee && !isAdmin) {
+      if (!isAssignee && !isLead && !isDeptMember && !isSubtaskAssignee && !isAdmin) {
         return sendJson(res, 403, { ok: false, error: 'Access denied' });
       }
 
-      // Only volunteer opening sets volunteer seen_status
-      if (isAssignee) {
+      // Mark seen status
+      if (isAssignee || isLead || isDeptMember || isSubtaskAssignee) {
         currentTask.seen_status = 'seen';
         if (!currentTask.seen_at) {
           currentTask.seen_at = new Date().toISOString();

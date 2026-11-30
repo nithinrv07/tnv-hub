@@ -31,9 +31,15 @@ import { generateEventReportPdf } from '../lib/eventReportPdf.js';
 import {
   getTasks,
   updateTaskStatus,
+  getSubtasks,
+  createSubtask,
+  updateSubtaskMemberStatus,
+  assignMembersToTask,
+  getTaskWarningState,
   STATUS_CONFIG as TASK_STATUS_CONFIG,
   PRIORITY_CONFIG as TASK_PRIORITY_CONFIG
 } from '../lib/taskService.js';
+import MemberSearchPicker from '../components/MemberSearchPicker.jsx';
 import SocialIcon from '../components/SocialIcon.jsx';
 import SocialFeeds from '../components/SocialFeeds.jsx';
 import QRCode from 'qrcode';
@@ -1777,12 +1783,29 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
   );
 }
 
-function VolunteerTasksFeed() {
+function VolunteerTasksFeed({ userProfile }) {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
+
+  // Subtasks expansion and loading state
+  const [expandedTasks, setExpandedTasks] = useState({});
+  const [subtasksData, setSubtasksData] = useState({});
+  const [subtaskLoading, setSubtaskLoading] = useState({});
+
+  // Task Lead Modals
+  const [leadSubtaskModalTaskId, setLeadSubtaskModalTaskId] = useState(null);
+  const [leadSubtaskTitle, setLeadSubtaskTitle] = useState('');
+  const [leadSubtaskDesc, setLeadSubtaskDesc] = useState('');
+  const [leadSubtaskPoints, setLeadSubtaskPoints] = useState(0);
+  const [leadSubtaskAssignees, setLeadSubtaskAssignees] = useState([]);
+  const [leadSubtaskSubmitting, setLeadSubtaskSubmitting] = useState(false);
+
+  const [leadAssignModalTaskId, setLeadAssignModalTaskId] = useState(null);
+  const [leadNewAssignees, setLeadNewAssignees] = useState([]);
+  const [leadAssignSubmitting, setLeadAssignSubmitting] = useState(false);
 
   const fetchTasks = async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -1812,11 +1835,99 @@ function VolunteerTasksFeed() {
     const res = await updateTaskStatus(taskId, newStatus);
     setUpdatingId(null);
     if (res.ok) {
-      setSuccessMsg(`Task marked as ${TASK_STATUS_CONFIG[newStatus]?.label || newStatus}. Status updated for the admin.`);
+      setSuccessMsg(`Task marked as ${TASK_STATUS_CONFIG[newStatus]?.label || newStatus}. Status updated.`);
       setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, status: newStatus } : t)));
       setTimeout(() => setSuccessMsg(''), 4000);
     } else {
       setError(res.data?.error || 'Failed to update task status.');
+    }
+  };
+
+  // Toggle subtasks expansion
+  const toggleSubtasks = async (taskId) => {
+    const isExpanded = !expandedTasks[taskId];
+    setExpandedTasks(prev => ({ ...prev, [taskId]: isExpanded }));
+
+    if (isExpanded && !subtasksData[taskId]) {
+      setSubtaskLoading(prev => ({ ...prev, [taskId]: true }));
+      const res = await getSubtasks(taskId);
+      setSubtaskLoading(prev => ({ ...prev, [taskId]: false }));
+      if (res.ok) {
+        setSubtasksData(prev => ({ ...prev, [taskId]: res.data?.subtasks || [] }));
+      }
+    }
+  };
+
+  // Member marks their individual subtask completion
+  const handleMemberSubtaskStatus = async (taskId, subtaskId, newStatus) => {
+    setUpdatingId(subtaskId);
+    const res = await updateSubtaskMemberStatus(taskId, subtaskId, newStatus);
+    setUpdatingId(null);
+    if (res.ok && res.data?.subtask) {
+      setSuccessMsg(`Your status on subtask updated to "${newStatus}".`);
+      setSubtasksData(prev => ({
+        ...prev,
+        [taskId]: (prev[taskId] || []).map(s => s.id === subtaskId ? res.data.subtask : s)
+      }));
+      fetchTasks(false);
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } else {
+      setError(res.data?.error || 'Failed to update subtask status.');
+    }
+  };
+
+  // Task Lead creates a subtask
+  const handleLeadCreateSubtask = async (e) => {
+    e.preventDefault();
+    if (!leadSubtaskTitle.trim() || !leadSubtaskModalTaskId) return;
+
+    setLeadSubtaskSubmitting(true);
+    const payload = {
+      title: leadSubtaskTitle.trim(),
+      description: leadSubtaskDesc.trim(),
+      points: Number(leadSubtaskPoints) || 0,
+      assignees: leadSubtaskAssignees
+    };
+
+    const res = await createSubtask(leadSubtaskModalTaskId, payload);
+    setLeadSubtaskSubmitting(false);
+
+    if (res.ok) {
+      setSuccessMsg('Subtask created and assigned successfully.');
+      setSubtasksData(prev => ({
+        ...prev,
+        [leadSubtaskModalTaskId]: [...(prev[leadSubtaskModalTaskId] || []), res.data?.subtask]
+      }));
+      setExpandedTasks(prev => ({ ...prev, [leadSubtaskModalTaskId]: true }));
+      setLeadSubtaskModalTaskId(null);
+      setLeadSubtaskTitle('');
+      setLeadSubtaskDesc('');
+      setLeadSubtaskPoints(0);
+      setLeadSubtaskAssignees([]);
+      fetchTasks(false);
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } else {
+      setError(res.data?.error || 'Failed to create subtask.');
+    }
+  };
+
+  // Task Lead assigns additional members to task
+  const handleLeadAssignMembers = async (e) => {
+    e.preventDefault();
+    if (leadNewAssignees.length === 0 || !leadAssignModalTaskId) return;
+
+    setLeadAssignSubmitting(true);
+    const res = await assignMembersToTask(leadAssignModalTaskId, leadNewAssignees);
+    setLeadAssignSubmitting(false);
+
+    if (res.ok) {
+      setSuccessMsg('Team members successfully assigned to task.');
+      setLeadAssignModalTaskId(null);
+      setLeadNewAssignees([]);
+      fetchTasks(false);
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } else {
+      setError(res.data?.error || 'Failed to assign members.');
     }
   };
 
@@ -1846,37 +1957,41 @@ function VolunteerTasksFeed() {
         </div>
         <h4 className="font-bold text-neutral-ink text-base font-display">No Tasks Assigned Yet</h4>
         <p className="text-xs text-neutral-muted mt-1 max-w-sm mx-auto">
-          You currently have no tasks assigned by the Master Administrator. When an operational task is assigned to you, it will appear here.
+          You currently have no tasks assigned by the Master Administrator or your department coordinators. When an operational task is assigned, it will appear here.
         </p>
       </div>
     );
   }
 
-  const todoCount = tasks.filter(t => t.status === 'TODO').length;
+  const todoCount = tasks.filter(t => t.status === 'TODO' || t.status === 'NOT_STARTED').length;
   const inProgressCount = tasks.filter(t => t.status === 'IN_PROGRESS').length;
   const completedCount = tasks.filter(t => t.status === 'COMPLETED').length;
+  const warningCount = tasks.filter(t => {
+    const w = getTaskWarningState(t);
+    return w.level === 'FIRST_WARNING' || w.level === 'YELLOW_WARNING' || w.level === 'RED_WARNING' || w.level === 'OVERDUE';
+  }).length;
 
   return (
     <div className="space-y-5">
       {successMsg && (
-        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-semibold text-emerald-900 flex items-center justify-between">
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-semibold text-emerald-900 flex items-center justify-between animate-in fade-in">
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
             {successMsg}
           </div>
-          <button onClick={() => setSuccessMsg('')} className="text-xs text-emerald-700">Dismiss</button>
+          <button onClick={() => setSuccessMsg('')} className="text-xs text-emerald-700 font-bold">Dismiss</button>
         </div>
       )}
 
       {error && (
-        <div className="rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-900 flex items-center justify-between">
+        <div className="rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-900 flex items-center justify-between animate-in fade-in">
           <span>{error}</span>
-          <button onClick={() => setError('')} className="text-xs text-red-700">Dismiss</button>
+          <button onClick={() => setError('')} className="text-xs text-red-700 font-bold">Dismiss</button>
         </div>
       )}
 
       {/* Progress counters */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
         <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-2.5 sm:p-3 text-center">
           <div className="text-[0.6875rem] font-bold text-neutral-500 uppercase">To Do</div>
           <div className="text-xl font-bold font-display text-neutral-800 mt-0.5">{todoCount}</div>
@@ -1889,13 +2004,26 @@ function VolunteerTasksFeed() {
           <div className="text-[0.6875rem] font-bold text-emerald-700 uppercase">Completed</div>
           <div className="text-xl font-bold font-display text-emerald-900 mt-0.5">{completedCount}</div>
         </div>
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-center">
+          <div className="text-[0.6875rem] font-bold text-rose-700 uppercase">Warnings / Due</div>
+          <div className="text-xl font-bold font-display text-rose-900 mt-0.5 flex items-center justify-center gap-1.5">
+            {warningCount > 0 && <span className="h-2 w-2 rounded-full bg-rose-600 animate-ping" />}
+            {warningCount}
+          </div>
+        </div>
       </div>
 
       {/* Task cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {tasks.map(t => {
           const statusCfg = TASK_STATUS_CONFIG[t.status] || TASK_STATUS_CONFIG.TODO;
           const priorityCfg = TASK_PRIORITY_CONFIG[t.priority] || TASK_PRIORITY_CONFIG.MEDIUM;
+          const warning = getTaskWarningState(t);
+
+          const isLead = Array.isArray(t.leads) && t.leads.some(l => l.id === userProfile?.id || l.username === userProfile?.username);
+          const isDeptTask = userProfile?.department && Array.isArray(t.departments) && t.departments.some(d => d.toLowerCase().trim() === userProfile.department.toLowerCase().trim());
+          const isDirectAssignee = t.assignee_id === userProfile?.id || (Array.isArray(t.assignees) && t.assignees.some(a => a.id === userProfile?.id || a.username === userProfile?.username));
+
           const formattedDeadline = t.deadline
             ? new Date(t.deadline).toLocaleDateString('en-IN', {
                 day: 'numeric',
@@ -1905,21 +2033,46 @@ function VolunteerTasksFeed() {
                 minute: '2-digit'
               })
             : 'No deadline';
-          const isOverdue = t.deadline && new Date(t.deadline) < new Date() && t.status !== 'COMPLETED';
+
+          const formattedPreDeadline = t.pre_deadline
+            ? new Date(t.pre_deadline).toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+              })
+            : null;
+
           const isUpdating = updatingId === t.id;
+          const taskSubtasks = subtasksData[t.id] || (Array.isArray(t.subtasks) ? t.subtasks : []);
+          const isSubtasksExpanded = Boolean(expandedTasks[t.id]);
 
           return (
             <div
               key={t.id}
-              className={`rounded-2xl border p-5 shadow-xs transition-all flex flex-col justify-between ${
-                t.status?.toUpperCase() === 'COMPLETED' ? 'border-emerald-200/80 bg-emerald-50/30' : 'border-neutral-200 bg-white'
-              }`}
+              className={`rounded-2xl border p-5 shadow-xs transition-all flex flex-col justify-between ${warning.cardClass}`}
             >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold border ${priorityCfg.bg} ${priorityCfg.text} ${priorityCfg.border}`}>
-                    {priorityCfg.label}
-                  </span>
+              <div className="space-y-3.5">
+                {/* Header Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold border ${priorityCfg.bg} ${priorityCfg.text} ${priorityCfg.border}`}>
+                      {priorityCfg.label}
+                    </span>
+
+                    {t.category && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold bg-neutral-100 text-neutral-800 border border-neutral-300">
+                        📁 {t.category}
+                      </span>
+                    )}
+
+                    {isLead && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                        👑 Task Lead
+                      </span>
+                    )}
+                  </div>
 
                   <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-bold border ${statusCfg.bg} ${statusCfg.text} ${statusCfg.border}`}>
                     <span className={`h-1.5 w-1.5 rounded-full ${statusCfg.dot}`} />
@@ -1927,36 +2080,206 @@ function VolunteerTasksFeed() {
                   </span>
                 </div>
 
+                {/* Warning Alert Banner (if active) */}
+                {warning.level !== 'NONE' && warning.level !== 'ON_TRACK' && (
+                  <div className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${warning.badgeClass}`}>
+                    <div className="flex items-center gap-2">
+                      <span className="text-base">⚠️</span>
+                      <div>
+                        <div className="font-bold text-xs">{warning.label}</div>
+                        <div className="text-[0.6875rem] opacity-90">{warning.message}</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Title */}
                 <h4 className={`text-base font-bold font-display leading-snug ${
                   t.status?.toUpperCase() === 'COMPLETED' ? 'line-through text-neutral-400' : 'text-neutral-ink'
                 }`}>
                   {t.title}
                 </h4>
 
+                {/* Description */}
                 <p className={`text-xs leading-relaxed ${t.status?.toUpperCase() === 'COMPLETED' ? 'text-neutral-400' : 'text-neutral-muted'}`}>
                   {t.description}
                 </p>
 
-                <div className="pt-2 border-t border-neutral-100 text-xs text-neutral-500 space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-neutral-700">Assigned by:</span>
-                    <span>{t.creator_name || 'Master Administrator'}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-neutral-700">Deadline:</span>
-                    <span className={isOverdue ? 'text-red-600 font-bold' : ''}>
-                      {formattedDeadline} {isOverdue && '(Overdue)'}
+                {/* Assignment Scoping Tags */}
+                <div className="flex flex-wrap gap-1.5 pt-1 text-[0.6875rem]">
+                  {isDeptTask && (
+                    <span className="bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-md px-2 py-0.5 font-medium">
+                      🏢 Assigned to your Department ({userProfile?.department?.replace(' Department', '')})
                     </span>
+                  )}
+                  {isDirectAssignee && (
+                    <span className="bg-blue-50 text-blue-900 border border-blue-200 rounded-md px-2 py-0.5 font-medium">
+                      👤 Assigned directly to you
+                    </span>
+                  )}
+                </div>
+
+                {/* Deadlines Section */}
+                <div className="pt-2 border-t border-neutral-100 text-xs text-neutral-600 space-y-1">
+                  {formattedPreDeadline && (
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-neutral-700">⏳ Pre-Deadline:</span>
+                      <span className="font-mono text-neutral-800">{formattedPreDeadline}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-neutral-700">🎯 Final Deadline:</span>
+                    <span className="font-mono font-bold text-neutral-900">{formattedDeadline}</span>
                   </div>
+                </div>
+
+                {/* Files & Links */}
+                {((Array.isArray(t.files) && t.files.length > 0) || (Array.isArray(t.links) && t.links.length > 0)) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100 text-[0.6875rem]">
+                    {Array.isArray(t.files) && t.files.map((file, idx) => (
+                      <a
+                        key={idx}
+                        href={file.data || file.url || '#'}
+                        download={file.name}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 font-semibold transition-colors"
+                      >
+                        📎 {file.name}
+                      </a>
+                    ))}
+                    {Array.isArray(t.links) && t.links.map((link, idx) => (
+                      <a
+                        key={idx}
+                        href={link.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-semibold transition-colors"
+                      >
+                        🔗 {link.title || 'Link'} &rarr;
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {/* Subtasks Accordion */}
+                <div className="border border-neutral-200 rounded-xl bg-white p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => toggleSubtasks(t.id)}
+                      className="text-xs font-bold text-brand-green-dark flex items-center gap-1.5"
+                    >
+                      <span>Subtasks ({t.completed_subtasks || 0}/{t.total_subtasks || 0})</span>
+                      <span>{isSubtasksExpanded ? '▲' : '▼'}</span>
+                    </button>
+
+                    {isLead && (
+                      <button
+                        type="button"
+                        onClick={() => setLeadSubtaskModalTaskId(t.id)}
+                        className="text-[0.6875rem] font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 px-2.5 py-0.5 rounded-lg transition-colors"
+                      >
+                        + Add Subtask
+                      </button>
+                    )}
+                  </div>
+
+                  {isSubtasksExpanded && (
+                    <div className="space-y-2 pt-2 border-t border-neutral-100 animate-in fade-in">
+                      {subtaskLoading[t.id] ? (
+                        <p className="text-xs text-neutral-400">Loading subtasks...</p>
+                      ) : taskSubtasks.length === 0 ? (
+                        <p className="text-xs text-neutral-400 italic">No subtasks created for this task yet.</p>
+                      ) : (
+                        taskSubtasks.map(s => {
+                          const assignees = Array.isArray(s.assignees) ? s.assignees : [];
+                          const myAssignment = assignees.find(a => a.id === userProfile?.id || a.username === userProfile?.username);
+                          const isAssignedToMe = Boolean(myAssignment);
+                          const myStatus = myAssignment ? myAssignment.status : (s.completed ? 'COMPLETED' : 'NOT_STARTED');
+
+                          return (
+                            <div key={s.id} className="p-2.5 rounded-lg border border-neutral-200 bg-neutral-50/70 space-y-2 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <span className={`font-semibold ${myStatus === 'COMPLETED' ? 'line-through text-neutral-400' : 'text-neutral-800'}`}>
+                                    {s.title}
+                                  </span>
+                                  {s.points > 0 && (
+                                    <span className="ml-1.5 text-[0.625rem] text-brand-green-dark font-bold">
+                                      ⭐ {s.points} pts
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* My Individual Subtask Action */}
+                                {isAssignedToMe && (
+                                  <div className="shrink-0 flex items-center gap-1">
+                                    {myStatus !== 'COMPLETED' ? (
+                                      <button
+                                        disabled={updatingId === s.id}
+                                        onClick={() => handleMemberSubtaskStatus(t.id, s.id, myStatus === 'IN_PROGRESS' ? 'COMPLETED' : 'IN_PROGRESS')}
+                                        className={`px-2 py-1 rounded text-[0.6875rem] font-bold transition-all ${
+                                          myStatus === 'IN_PROGRESS'
+                                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                            : 'bg-blue-600 hover:bg-blue-700 text-white'
+                                        }`}
+                                      >
+                                        {updatingId === s.id ? '...' : myStatus === 'IN_PROGRESS' ? '✓ Mark My Part Done' : 'Start Working'}
+                                      </button>
+                                    ) : (
+                                      <span className="text-[0.625rem] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
+                                        ✓ Completed by You
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Subtask Assignees Pill List */}
+                              {assignees.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 text-[0.625rem]">
+                                  <span className="text-neutral-400 font-medium">Assigned Team:</span>
+                                  {assignees.map((a, idx) => (
+                                    <span
+                                      key={idx}
+                                      className={`px-1.5 py-0.5 rounded border font-semibold ${
+                                        a.status === 'COMPLETED'
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : a.status === 'IN_PROGRESS'
+                                          ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                          : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                                      }`}
+                                    >
+                                      {a.name}: {a.status === 'COMPLETED' ? 'Done ✓' : a.status === 'IN_PROGRESS' ? 'Working ⟳' : 'Pending'}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Status Action Buttons */}
+              {/* Task Card Footer Actions */}
               <div className="pt-4 mt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[0.6875rem] font-bold text-neutral-muted">Update Status:</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[0.6875rem] font-bold text-neutral-muted">Task Status:</span>
+                  {isLead && (
+                    <button
+                      type="button"
+                      onClick={() => setLeadAssignModalTaskId(t.id)}
+                      className="text-[0.6875rem] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-lg border border-blue-200 transition-colors"
+                    >
+                      + Assign Team Members
+                    </button>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-1.5">
-                  {t.status === 'TODO' && (
+                  {(t.status === 'TODO' || t.status === 'NOT_STARTED') && (
                     <button
                       disabled={isUpdating}
                       onClick={() => handleStatusChange(t.id, 'IN_PROGRESS')}
@@ -1984,14 +2307,14 @@ function VolunteerTasksFeed() {
                     </span>
                   )}
 
-                  {/* Manual Dropdown Selector */}
+                  {/* Manual Selector */}
                   <select
                     disabled={isUpdating}
                     value={t.status}
                     onChange={e => handleStatusChange(t.id, e.target.value)}
                     className="text-xs font-semibold px-2 py-1 rounded-lg border border-neutral-300 bg-white text-neutral-700 focus:outline-none cursor-pointer"
                   >
-                    <option value="TODO">To Do</option>
+                    <option value="NOT_STARTED">Not Started</option>
                     <option value="IN_PROGRESS">In Progress</option>
                     <option value="COMPLETED">Completed</option>
                   </select>
@@ -2001,6 +2324,110 @@ function VolunteerTasksFeed() {
           );
         })}
       </div>
+
+      {/* TASK LEAD: CREATE SUBTASK MODAL */}
+      {leadSubtaskModalTaskId && (
+        <div className="fixed inset-0 z-50 bg-black/60 p-4 flex items-center justify-center animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-neutral-200">
+            <div className="flex items-center justify-between border-b pb-3 mb-4">
+              <h3 className="font-bold text-base text-neutral-900 font-display">
+                Create Subtask (Task Lead Delegation)
+              </h3>
+              <button onClick={() => setLeadSubtaskModalTaskId(null)} className="text-xl font-bold text-neutral-400">&times;</button>
+            </div>
+            <form onSubmit={handleLeadCreateSubtask} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">Subtask Title *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Coordinate water tanker logistics"
+                  value={leadSubtaskTitle}
+                  onChange={e => setLeadSubtaskTitle(e.target.value)}
+                  className="w-full text-xs rounded-lg border border-neutral-300 px-3 py-2"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">Detailed Description</label>
+                <textarea
+                  rows={2}
+                  placeholder="Instructions for the assigned team..."
+                  value={leadSubtaskDesc}
+                  onChange={e => setLeadSubtaskDesc(e.target.value)}
+                  className="w-full text-xs rounded-lg border border-neutral-300 px-3 py-2"
+                />
+              </div>
+
+              <MemberSearchPicker
+                label="Assign Members to this Subtask"
+                placeholder="Type member name, email, or TNV ID..."
+                selectedMembers={leadSubtaskAssignees}
+                onSelectMember={m => setLeadSubtaskAssignees(prev => [...prev, m])}
+                onRemoveMember={id => setLeadSubtaskAssignees(prev => prev.filter(m => m.id !== id))}
+              />
+
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={() => setLeadSubtaskModalTaskId(null)}
+                  className="px-3 py-1.5 text-xs text-neutral-600 rounded-lg hover:bg-neutral-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={leadSubtaskSubmitting}
+                  className="btn-primary px-4 py-1.5 text-xs font-bold"
+                >
+                  {leadSubtaskSubmitting ? 'Creating...' : 'Create Subtask'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* TASK LEAD: ASSIGN TEAM MEMBERS MODAL */}
+      {leadAssignModalTaskId && (
+        <div className="fixed inset-0 z-50 bg-black/60 p-4 flex items-center justify-center animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-neutral-200">
+            <div className="flex items-center justify-between border-b pb-3 mb-4">
+              <h3 className="font-bold text-base text-neutral-900 font-display">
+                Assign Members to Task
+              </h3>
+              <button onClick={() => setLeadAssignModalTaskId(null)} className="text-xl font-bold text-neutral-400">&times;</button>
+            </div>
+            <form onSubmit={handleLeadAssignMembers} className="space-y-4">
+              <MemberSearchPicker
+                label="Search and Add Volunteers"
+                placeholder="Type name, email, or TNV ID to add to task..."
+                selectedMembers={leadNewAssignees}
+                onSelectMember={m => setLeadNewAssignees(prev => [...prev, m])}
+                onRemoveMember={id => setLeadNewAssignees(prev => prev.filter(m => m.id !== id))}
+                helpText="These volunteers will be notified and see the task on their dashboard."
+              />
+
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={() => setLeadAssignModalTaskId(null)}
+                  className="px-3 py-1.5 text-xs text-neutral-600 rounded-lg hover:bg-neutral-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={leadAssignSubmitting || leadNewAssignees.length === 0}
+                  className="btn-primary px-4 py-1.5 text-xs font-bold"
+                >
+                  {leadAssignSubmitting ? 'Assigning...' : 'Assign Members'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2083,6 +2510,28 @@ export default function Dashboard() {
   const [complaintError, setComplaintError] = useState('');
   const [complaintSuccess, setComplaintSuccess] = useState('');
   const [supportFilter, setSupportFilter] = useState('all'); // 'all' | 'new' | 'in_progress' | 'resolved'
+
+  // Active Task Warnings for Overview Alert Banner
+  const [activeTaskWarnings, setActiveTaskWarnings] = useState([]);
+
+  const loadTaskWarnings = async () => {
+    try {
+      const res = await getTasks();
+      if (res.ok && Array.isArray(res.data?.tasks)) {
+        const warnings = res.data.tasks.filter(t => {
+          const w = getTaskWarningState(t);
+          return w.level === 'FIRST_WARNING' || w.level === 'YELLOW_WARNING' || w.level === 'RED_WARNING' || w.level === 'OVERDUE';
+        });
+        setActiveTaskWarnings(warnings);
+      }
+    } catch (_e) {}
+  };
+
+  useEffect(() => {
+    loadTaskWarnings();
+    const interval = setInterval(loadTaskWarnings, 5000);
+    return () => clearInterval(interval);
+  }, []);
 
   const loadSupportTickets = async () => {
     setLoadingSupport(true);
@@ -2614,7 +3063,13 @@ export default function Dashboard() {
                       </svg>
                       <span>My Tasks</span>
                     </div>
-                    <span className="text-xs text-emerald-300/60">&rarr;</span>
+                    {activeTaskWarnings.length > 0 ? (
+                      <span className="flex items-center gap-1 bg-red-500 text-white text-[0.625rem] font-bold px-1.5 py-0.5 rounded-full animate-pulse shadow-xs">
+                        {activeTaskWarnings.length}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-emerald-300/60">&rarr;</span>
+                    )}
                   </button>
                 </>
               )}
@@ -3521,7 +3976,7 @@ export default function Dashboard() {
                     Field assignments and operational tasks delegated by the Master Administrator. Update your status as you complete each task.
                   </p>
                 </div>
-                <VolunteerTasksFeed />
+                <VolunteerTasksFeed userProfile={profile} />
               </div>
             </div>
           )}
@@ -3931,6 +4386,37 @@ export default function Dashboard() {
           {/* =============================================================== */}
           {activeTab === 'overview' && (
             <div className="space-y-6 animate-in fade-in duration-200">
+              {/* Active Task Deadline Warnings Banner */}
+              {activeTaskWarnings.length > 0 && (
+                <div className="rounded-2xl border-2 border-red-500 bg-red-50/95 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-10 h-10 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0 font-bold text-lg animate-pulse shadow-xs">
+                      ⚠️
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="font-bold text-sm sm:text-base text-red-950 font-display">
+                          Task Deadline Alert: {activeTaskWarnings.length} Active Warning{activeTaskWarnings.length === 1 ? '' : 's'}
+                        </h4>
+                        <span className="bg-red-600 text-white text-[0.625rem] font-black px-2 py-0.5 rounded-full uppercase">
+                          Action Required
+                        </span>
+                      </div>
+                      <p className="text-xs text-red-800 mt-0.5 leading-relaxed">
+                        You have operational task assignments with urgent 1st warnings, yellow warnings (2 days left), or red warnings (1 day left).
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('tasks')}
+                    className="py-2 px-4 rounded-xl text-xs font-bold font-display shadow-xs bg-red-600 hover:bg-red-700 text-white transition-colors shrink-0"
+                  >
+                    View My Tasks &rarr;
+                  </button>
+                </div>
+              )}
+
               {/* Admin Command Center Quick Access Banner (If Admin) */}
               {isAdmin && (
                 <div className="rounded-2xl border-2 border-brand-yellow/40 bg-gradient-to-r from-brand-green-dark via-[#14532D] to-brand-green p-5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
