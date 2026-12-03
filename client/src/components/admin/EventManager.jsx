@@ -2393,31 +2393,12 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     {/* Secondary Management Buttons */}
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
+                        type="button"
                         onClick={() => handleOpenRoster(evt)}
                         className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-all inline-flex items-center gap-1 shadow-xs"
-                        title="View Registered Volunteers & Tickets"
+                        title="Open Participants Roster, Excel Template / Import & Export Data"
                       >
-                        👥 Volunteers ({evt.registered_count || 0})
-                      </button>
-
-                      {(evt.status === 'Published' || evt.status === 'Ongoing') && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenRoster(evt, { openImport: true })}
-                          className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-all inline-flex items-center gap-1 shadow-xs"
-                          title="Download Template & Bulk Import Participants from Excel"
-                        >
-                          📤 Import Excel
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleExportParticipants(evt, 'xlsx')}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition-all inline-flex items-center gap-1 shadow-xs"
-                        title="Export Registered Attendees (Excel)"
-                      >
-                        📥 Export Data
+                        📊 Participants &amp; Data ({evt.registered_count || 0})
                       </button>
 
                       <button
