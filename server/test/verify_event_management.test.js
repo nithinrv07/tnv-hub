@@ -16,24 +16,33 @@ function mockRequest(method, urlPath, body = null, headers = {}) {
     let statusCode = 200;
     let resHeaders = {};
     let responseData = '';
+    const chunks = [];
 
     const res = {
       writeHead(code, h) {
         statusCode = code;
-        if (h) Object.assign(resHeaders, h);
+        if (h) {
+          Object.entries(h).forEach(([k, v]) => {
+            resHeaders[String(k).toLowerCase()] = v;
+          });
+        }
       },
       setHeader(name, val) {
         resHeaders[name.toLowerCase()] = val;
       },
       end(chunk) {
-        if (chunk) responseData += chunk;
+        if (chunk) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+          chunks.push(buf);
+          responseData += buf.toString('utf8');
+        }
         let parsed;
         try {
           parsed = JSON.parse(responseData);
         } catch (_e) {
           parsed = responseData;
         }
-        resolve({ status: statusCode, data: parsed, headers: resHeaders });
+        resolve({ status: statusCode, data: parsed, headers: resHeaders, raw: Buffer.concat(chunks) });
       }
     };
 
@@ -577,6 +586,7 @@ async function runTests() {
     throw new Error(`Organiser search failed: ${JSON.stringify(orgSearch)}`);
   }
 
+  const tomorrowStr = new Date(Date.now() + 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const unlimitedEvtRes = await mockRequest('POST', '/api/events', {
     title: 'Unlimited Drive with Points',
     district: 'Madurai',
@@ -585,8 +595,10 @@ async function runTests() {
     capacity: 0,
     points: 75,
     image_url: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
-    start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
-    end_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    start_date: tomorrowStr,
+    end_date: tomorrowStr,
+    start_time: '09:00',
+    end_time: '17:00',
     organisers: [
       { name: 'Kavitha S', phone: '9840111111', email: `${vol1Username}@tnv.org` },
       { name: 'Saravanan M', phone: '9840222222', email: `${vol2Username}@tnv.org` }
@@ -655,6 +667,8 @@ async function runTests() {
     capacity: 4,
     start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
     end_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    start_time: '00:05',
+    end_time: '23:59',
     organisers: [
       { name: 'Kavitha S', phone: '9840111111', email: `${vol1Username}@tnv.org` },
       { name: 'Saravanan M', phone: '9840222222', email: `${vol2Username}@tnv.org` }
@@ -781,7 +795,6 @@ async function runTests() {
 
   // 18. Comprehensive Input Validation Enforcement (Event Creation, Update & Registration)
   console.log('\n[TEST 18] Enforcing comprehensive input validation on Event Creation and Registration...');
-  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const baseValidEvt = {
     title: 'Validation Suite Drive',
     category: 'Climate and environment',
@@ -789,8 +802,8 @@ async function runTests() {
     district: 'Salem',
     venue: 'Salem Stadium Ground',
     description: 'Organized civic plantation drive across Salem wards.',
-    start_date: todayStr,
-    end_date: todayStr,
+    start_date: tomorrowStr,
+    end_date: tomorrowStr,
     start_time: '09:00',
     end_time: '13:00',
     capacity: 25,
@@ -869,8 +882,99 @@ async function runTests() {
   }
   console.log('✓ All 11 invalid Event Creation & 6 invalid Registration rules verified with 400 responses.');
 
+  // 19. Email Links, Inline CID Images, QR PNG Endpoint, Pass Lookup by ticket_id & Email Status
+  console.log('\n[TEST 19] Verifying email portal URLs, inline CID images, pass QR PNG endpoint & email_status...');
+  const validRegRes = await mockRequest('POST', `/api/events/${valEvtId}/register`, {
+    name: 'Karthik Rajan',
+    phone: '9840777111',
+    email: 'karthik.rajan@example.com',
+    district: 'Salem'
+  });
+  if (![200, 201].includes(validRegRes.status) || !validRegRes.data.ok) {
+    throw new Error(`Expected 200/201 for valid registration, got: ${JSON.stringify(validRegRes)}`);
+  }
+  const emailStatus = validRegRes.data.email_status;
+  if (!emailStatus || typeof emailStatus.provider !== 'string' || typeof emailStatus.configured !== 'boolean' || emailStatus.total < 1) {
+    throw new Error(`Expected valid email_status on registration response, got: ${JSON.stringify(emailStatus)}`);
+  }
+  const createdTicketId = validRegRes.data.attendees?.[0]?.ticket_id;
+  if (!createdTicketId) {
+    throw new Error(`Missing ticket_id on registration response: ${JSON.stringify(validRegRes.data)}`);
+  }
+
+  // Pass lookup by ticket_id
+  const ticketLookupRes = await mockRequest(
+    'GET',
+    `/api/events/${valEvtId}/pass-lookup?ticket_id=${encodeURIComponent(createdTicketId)}`
+  );
+  if (ticketLookupRes.status !== 200 || !ticketLookupRes.data.ok || ticketLookupRes.data.attendees?.[0]?.ticket_id !== createdTicketId) {
+    throw new Error(`Pass lookup by ticket_id failed: ${JSON.stringify(ticketLookupRes)}`);
+  }
+
+  // Public pass QR PNG endpoint
+  const qrImgRes = await mockRequest(
+    'GET',
+    `/api/events/pass-qr.png?code=${encodeURIComponent(createdTicketId)}`
+  );
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (qrImgRes.status !== 200 || qrImgRes.headers['content-type'] !== 'image/png' || !qrImgRes.raw.slice(0, 8).equals(pngSig)) {
+    throw new Error(`Expected valid PNG binary from /api/events/pass-qr.png, got status=${qrImgRes.status}, ct=${qrImgRes.headers['content-type']}`);
+  }
+
+  // Template + SMTP inline CID verification
+  const mailTemplates = require('../mail/templates');
+  const smtp = require('../mail/smtp');
+  const tpl = mailTemplates.eventTicketsConfirmation({
+    primary_name: 'Karthik Rajan',
+    event_id: valEvtId,
+    event_title: baseValidEvt.title,
+    event_date: baseValidEvt.start_date,
+    event_time: '09:00 - 13:00',
+    venue: baseValidEvt.venue,
+    district: baseValidEvt.district,
+    attendees: validRegRes.data.attendees,
+    is_temporary: true
+  });
+  if (!tpl.html.includes('https://tnv-hub-client.vercel.app/')) {
+    throw new Error('Expected tnv-hub-client.vercel.app links in rendered email template');
+  }
+  if (/https:\/\/tnv-hub\.vercel\.app/i.test(tpl.html)) {
+    throw new Error('Found legacy tnv-hub.vercel.app link in rendered email template');
+  }
+  if (/data:image\//i.test(tpl.html)) {
+    throw new Error('Found data:image URI in rendered email template HTML (blocked by Gmail)');
+  }
+  if (!tpl.html.includes(`event=${encodeURIComponent(valEvtId)}&amp;pass=${encodeURIComponent(createdTicketId)}`) &&
+      !tpl.html.includes(`event=${encodeURIComponent(valEvtId)}&pass=${encodeURIComponent(createdTicketId)}`)) {
+    throw new Error('Expected View Pass deep-link with both event and pass query params in email template');
+  }
+  if (!Array.isArray(tpl.inlineImages) || tpl.inlineImages.length !== 1 || !Buffer.isBuffer(tpl.inlineImages[0].buffer)) {
+    throw new Error(`Expected 1 inline PNG QR image buffer on template, got: ${JSON.stringify(tpl.inlineImages)}`);
+  }
+
+  const rawMime = smtp.buildMessage({
+    fromAddress: 'noreply@tnv.org',
+    fromName: 'Tamil Nadu Volunteers',
+    to: 'karthik.rajan@example.com',
+    toName: 'Karthik Rajan',
+    subject: tpl.subject,
+    text: tpl.text,
+    html: tpl.html,
+    inlineImages: tpl.inlineImages
+  });
+  const htmlMatch = rawMime.match(/Content-Type: text\/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--tnv_alt_/);
+  const decodedHtml = htmlMatch ? Buffer.from(htmlMatch[1].replace(/\r\n/g, ''), 'base64').toString('utf8') : '';
+  if (!rawMime.includes('multipart/related') ||
+      !rawMime.includes('Content-ID: <tnv-brand-logo@tnv>') ||
+      !rawMime.includes(`Content-ID: <${tpl.inlineImages[0].cid}>`) ||
+      !decodedHtml.includes('cid:tnv-brand-logo@tnv') ||
+      !decodedHtml.includes(`cid:${tpl.inlineImages[0].cid}`)) {
+    throw new Error('Expected SMTP MIME message to embed inline CID logo and QR PNG via multipart/related');
+  }
+  console.log('✓ Email portal URLs, inline CID logo/QR embedding, QR PNG endpoint, ticket_id pass lookup, and email_status verified.');
+
   console.log('\n===============================================================');
-  console.log('   ALL 18 EVENT MANAGEMENT & VALIDATION TESTS PASSED!          ');
+  console.log('   ALL 19 EVENT MANAGEMENT & EMAIL TESTS PASSED!               ');
   console.log('===============================================================');
 }
 

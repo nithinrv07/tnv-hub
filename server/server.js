@@ -20,7 +20,7 @@ process.on('unhandledRejection', (reason) => {
 });
 const supabaseBridge = require('./supabase_bridge');
 const { createPhase1 } = require('./routes/phase1');
-const { qrPdfCommands } = require('./lib/qr');
+const { qrPdfCommands, qrPngBuffer } = require('./lib/qr');
 const { membershipPeriod, paymentYearLabel, dmy } = require('./lib/membership');
 const {
   normalizeIndianMobile,
@@ -28,7 +28,7 @@ const {
   validateEventCreateOrUpdate,
   validateRegistrationInput
 } = require('./lib/eventValidation');
-const { createMailer } = require('./mail/mailer');
+const { createMailer, mailConfig } = require('./mail/mailer');
 const mailTemplates = require('./mail/templates');
 const { createMailRoutes } = require('./routes/mailRoutes');
 const { createDonations } = require('./routes/donations');
@@ -1510,6 +1510,15 @@ function publicBaseUrl(req) {
   return `http://${req.headers.host || 'localhost:3000'}`;
 }
 
+function emailPortalBaseUrl(req) {
+  if (process.env.PORTAL_URL) return process.env.PORTAL_URL.replace(/\/$/, '');
+  const base = publicBaseUrl(req);
+  if (base && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/i.test(base)) {
+    return base.replace(/\/$/, '');
+  }
+  return 'https://tnv-hub-client.vercel.app';
+}
+
 // "You're approved" email with the TNV ID and the member's portfolio link
 function notifyApproved(p) {
   const slug = String(p.full_name || 'volunteer').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'volunteer';
@@ -1693,6 +1702,29 @@ async function handleRequest(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Invalid request: ' + err.message });
       }
     });
+    return;
+  }
+
+  // --- GET /api/events/pass-qr.png?code=... (Public QR PNG endpoint for email clients) ---
+  if (req.method === 'GET' && pathname === '/api/events/pass-qr.png') {
+    const code = String(parsedUrl.query.code || '').trim();
+    if (!code || code.length > 200) {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('Invalid QR code');
+      return;
+    }
+    try {
+      const png = qrPngBuffer(code, 5, 2);
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Content-Length': png.length,
+        'Cache-Control': 'public, max-age=86400'
+      });
+      res.end(png);
+    } catch (_err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('QR generation failed');
+    }
     return;
   }
 
@@ -2104,6 +2136,7 @@ async function handleRequest(req, res) {
               currentEvent.scanner_password = 'TNV' + Math.floor(100000 + Math.random() * 900000);
             }
 
+            const portalBase = emailPortalBaseUrl(req);
             // Notify Creator
             if (currentEvent.created_by_email) {
               notify({
@@ -2115,7 +2148,8 @@ async function handleRequest(req, res) {
                   event_title: currentEvent.title,
                   event_date: currentEvent.start_date,
                   event_district: currentEvent.district,
-                  event_id: currentEvent.id
+                  event_id: currentEvent.id,
+                  portal_base_url: portalBase
                 })
               });
             }
@@ -2135,7 +2169,8 @@ async function handleRequest(req, res) {
                       venue: currentEvent.venue,
                       scanner_username: currentEvent.scanner_username,
                       scanner_password: currentEvent.scanner_password,
-                      event_id: currentEvent.id
+                      event_id: currentEvent.id,
+                      portal_base_url: portalBase
                     })
                   });
                 }
@@ -2166,7 +2201,8 @@ async function handleRequest(req, res) {
                 ...mailTemplates.eventRejected({
                   full_name: currentEvent.created_by_name,
                   event_title: currentEvent.title,
-                  reason
+                  reason,
+                  portal_base_url: emailPortalBaseUrl(req)
                 })
               });
             }
@@ -2665,20 +2701,26 @@ async function handleRequest(req, res) {
       });
     }
 
-    // GET /api/events/:id/pass-lookup?phone=... (Show QR passes if already registered)
+    // GET /api/events/:id/pass-lookup?phone=... or ?ticket_id=... (Show QR passes if already registered)
     if (req.method === 'GET' && subAction === 'pass-lookup') {
+      const ticketIdQuery = (parsedUrl.query.ticket_id || '').toString().trim();
       const rawPhone = (parsedUrl.query.phone || '').toString().trim().replace(/\D/g, '');
       const cleanPhone = rawPhone.slice(-10);
-      if (!cleanPhone || cleanPhone.length < 7) {
-        return sendJson(res, 400, { ok: false, error: 'Please enter a valid registered mobile phone number.' });
+      if (!ticketIdQuery && (!cleanPhone || cleanPhone.length < 7)) {
+        return sendJson(res, 400, { ok: false, error: 'Please enter a valid registered mobile phone number or ticket ID.' });
       }
 
       const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
       const matchedReg = regs.find(r => {
-        const regPhone = String(r.volunteer_phone || '').replace(/\D/g, '').slice(-10);
-        if (regPhone && regPhone === cleanPhone) return true;
-        if (Array.isArray(r.attendees)) {
-          return r.attendees.some(a => String(a.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone);
+        if (ticketIdQuery && Array.isArray(r.attendees)) {
+          if (r.attendees.some(a => a.ticket_id === ticketIdQuery)) return true;
+        }
+        if (cleanPhone && cleanPhone.length >= 7) {
+          const regPhone = String(r.volunteer_phone || '').replace(/\D/g, '').slice(-10);
+          if (regPhone && regPhone === cleanPhone) return true;
+          if (Array.isArray(r.attendees)) {
+            return r.attendees.some(a => String(a.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone);
+          }
         }
         return false;
       });
@@ -2902,22 +2944,26 @@ async function handleRequest(req, res) {
           currentEvent.updated_at = new Date().toISOString();
           await syncEventsToStorage();
 
-          // Dispatch confirmation email with QR tickets for all attendees to primary registrant
-          notify({
-            to: volunteerEmail,
-            toName: volunteerName,
-            kind: 'event_tickets',
-            ...mailTemplates.eventTicketsConfirmation({
-              primary_name: volunteerName,
-              event_title: currentEvent.title,
-              event_date: currentEvent.start_date,
-              event_time: `${currentEvent.start_time || '09:00'} - ${currentEvent.end_time || '17:00'}`,
-              venue: currentEvent.venue,
-              district: currentEvent.district,
-              attendees,
-              is_temporary: isTemporary
-            })
-          });
+          const portalBase = emailPortalBaseUrl(req);
+          const regMailBatch = [
+            {
+              to: volunteerEmail,
+              toName: volunteerName,
+              kind: 'event_tickets',
+              ...mailTemplates.eventTicketsConfirmation({
+                primary_name: volunteerName,
+                event_title: currentEvent.title,
+                event_date: currentEvent.start_date,
+                event_time: `${currentEvent.start_time || '09:00'} - ${currentEvent.end_time || '17:00'}`,
+                venue: currentEvent.venue,
+                district: currentEvent.district,
+                attendees,
+                is_temporary: isTemporary,
+                event_id: currentEvent.id,
+                portal_base_url: portalBase
+              })
+            }
+          ];
 
           // Also email individual passes to accompanying members if distinct emails were provided
           const notifiedExtraEmails = new Set([cleanEmail]);
@@ -2925,7 +2971,7 @@ async function handleRequest(req, res) {
             const extraEmail = (att.email || '').trim().toLowerCase();
             if (extraEmail && !notifiedExtraEmails.has(extraEmail)) {
               notifiedExtraEmails.add(extraEmail);
-              notify({
+              regMailBatch.push({
                 to: att.email.trim(),
                 toName: att.name,
                 kind: 'event_tickets',
@@ -2937,11 +2983,36 @@ async function handleRequest(req, res) {
                   venue: currentEvent.venue,
                   district: currentEvent.district,
                   attendees: [att],
-                  is_temporary: true
+                  is_temporary: true,
+                  event_id: currentEvent.id,
+                  portal_base_url: portalBase
                 })
               });
             }
           });
+
+          const mailCfg = mailConfig();
+          const emailStatus = {
+            provider: mailCfg.provider,
+            configured: Boolean(mailCfg.configured && mailCfg.provider !== 'log'),
+            total: regMailBatch.length,
+            sent: 0,
+            logged: 0,
+            queued: 0,
+            failed: 0
+          };
+          try {
+            const mailRecords = await mailer.sendMany(regMailBatch);
+            mailRecords.forEach(rec => {
+              if (rec.status === 'sent') emailStatus.sent += 1;
+              else if (rec.status === 'logged') emailStatus.logged += 1;
+              else if (rec.status === 'queued') emailStatus.queued += 1;
+              else if (rec.status === 'failed') emailStatus.failed += 1;
+            });
+          } catch (mailErr) {
+            console.error('[mail] ticket dispatch failed:', mailErr.message);
+            emailStatus.failed = regMailBatch.length;
+          }
 
           return sendJson(res, 200, {
             ok: true,
@@ -2949,7 +3020,8 @@ async function handleRequest(req, res) {
             is_registered: true,
             registered_count: updatedTotal,
             attendees,
-            registration
+            registration,
+            email_status: emailStatus
           });
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: 'Registration error: ' + err.message });
@@ -3199,6 +3271,7 @@ async function handleRequest(req, res) {
             inMemoryEventRegistrations.push(registration);
             createdRegistrations.push(registration);
 
+            const portalBaseUrl = emailPortalBaseUrl(req);
             // Queue confirmation email with all passes to primary email
             mailBatch.push({
               to: item.email,
@@ -3207,13 +3280,15 @@ async function handleRequest(req, res) {
               idempotencyKey: `evt-bulk-${eventId}-${registration.id}-primary`,
               ...mailTemplates.eventTicketsConfirmation({
                 primary_name: item.name,
+                event_id: currentEvent.id,
                 event_title: currentEvent.title,
                 event_date: currentEvent.start_date,
                 event_time: `${currentEvent.start_time || '09:00'} - ${currentEvent.end_time || '17:00'}`,
                 venue: currentEvent.venue,
                 district: currentEvent.district,
                 attendees,
-                is_temporary: !isMember
+                is_temporary: !isMember,
+                portal_base_url: portalBaseUrl
               })
             });
 
@@ -3230,13 +3305,15 @@ async function handleRequest(req, res) {
                   idempotencyKey: `evt-bulk-${eventId}-${att.ticket_id}`,
                   ...mailTemplates.eventTicketsConfirmation({
                     primary_name: att.name,
+                    event_id: currentEvent.id,
                     event_title: currentEvent.title,
                     event_date: currentEvent.start_date,
                     event_time: `${currentEvent.start_time || '09:00'} - ${currentEvent.end_time || '17:00'}`,
                     venue: currentEvent.venue,
                     district: currentEvent.district,
                     attendees: [att],
-                    is_temporary: true
+                    is_temporary: true,
+                    portal_base_url: portalBaseUrl
                   })
                 });
               }

@@ -292,11 +292,17 @@ export async function getEventParticipants(id, scannerToken = null, { fresh = tr
 }
 
 /**
- * Look up existing event registration QR passes by registered phone number
+ * Look up existing event registration QR passes by phone number or ticket_id
  */
-export async function lookupEventPasses(id, phone) {
-  const query = new URLSearchParams({ phone: String(phone || '').trim() });
-  return await api(`/api/events/${encodeURIComponent(id)}/pass-lookup?${query.toString()}`);
+export async function lookupEventPasses(id, phoneOrQuery) {
+  const params = new URLSearchParams();
+  if (phoneOrQuery && typeof phoneOrQuery === 'object') {
+    if (phoneOrQuery.ticket_id) params.set('ticket_id', String(phoneOrQuery.ticket_id).trim());
+    if (phoneOrQuery.phone) params.set('phone', String(phoneOrQuery.phone).trim());
+  } else if (phoneOrQuery) {
+    params.set('phone', String(phoneOrQuery).trim());
+  }
+  return await api(`/api/events/${encodeURIComponent(id)}/pass-lookup?${params.toString()}`);
 }
 
 /**

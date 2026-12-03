@@ -3,20 +3,20 @@
 // Rule kept from the original spec: emails never contain a password.
 
 const { fillCard } = require('./birthdayCards');
-const { qrDataUri, qrPngDataUri } = require('../lib/qr');
+const { qrDataUri, qrPngBuffer } = require('../lib/qr');
 
 const BRAND = { green: '#14532D', greenMid: '#166534', yellow: '#FACC15', tint: '#ECFDF5', ink: '#1F2937', muted: '#6B7280' };
 
 const esc = v => String(v == null ? '' : v)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-function portalUrl(path = '') {
-  const base = (process.env.PORTAL_URL || 'https://tnv-hub.vercel.app').replace(/\/$/, '');
+function portalUrl(path = '', baseUrl = null) {
+  const base = String(baseUrl || process.env.PORTAL_URL || 'https://tnv-hub-client.vercel.app').replace(/\/$/, '');
   return `${base}${path}`;
 }
 
 // The TNV logo, served from the portal (client/public/tnv-logo.png)
-const logoUrl = () => portalUrl('/tnv-logo.png');
+const logoUrl = (baseUrl = null) => portalUrl('/tnv-logo.png', baseUrl);
 
 function button(href, label, color = BRAND.green) {
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0"><tr><td style="border-radius:8px;background:${color}">
@@ -25,7 +25,7 @@ function button(href, label, color = BRAND.green) {
 }
 
 // The TNV frame around every email
-function layout({ preheader = '', body, footerNote = '', header = true }) {
+function layout({ preheader = '', body, footerNote = '', header = true, baseUrl = null }) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tamil Nadu Volunteers</title></head>
 <body style="margin:0;padding:0;background:#F3F4F6">
@@ -34,7 +34,7 @@ function layout({ preheader = '', body, footerNote = '', header = true }) {
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden">
 ${header ? `<tr><td style="background:${BRAND.green};padding:16px 24px">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td style="padding-right:12px;vertical-align:middle"><img src="${esc(logoUrl())}" width="48" height="48" alt="TNV" style="display:block;width:48px;height:48px;border-radius:24px;background:#ffffff;border:0"></td>
+<td style="padding-right:12px;vertical-align:middle"><img src="${esc(logoUrl(baseUrl))}" width="48" height="48" alt="TNV" style="display:block;width:48px;height:48px;border-radius:24px;background:#ffffff;border:0"></td>
 <td style="vertical-align:middle"><span style="font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:bold;color:#ffffff">Tamil Nadu Volunteers</span><br>
 <span style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${BRAND.yellow}">தமிழ்நாடு தன்னார்வலர்கள்</span></td>
 </tr></table>
@@ -249,9 +249,11 @@ ${button(portalUrl('/feedback'), 'View on Feedback Page')}
 }
 
 // ---- Event Approved Notification (to Creator) ----
-function eventApproved({ full_name, event_title, event_date, event_district, event_id }) {
+function eventApproved({ full_name, event_title, event_date, event_district, event_id, portal_base_url }) {
   const subject = `Event Approved: "${event_title}" is now Published!`;
+  const eventLink = portalUrl(event_id ? `/events?event=${encodeURIComponent(event_id)}` : '/events', portal_base_url);
   const html = layout({
+    baseUrl: portal_base_url,
     preheader: `Your event proposal "${event_title}" has been approved and published on TNV Hub.`,
     body: `<h1 style="margin:0 0 12px;font-size:20px;color:${BRAND.green}">Vanakkam, ${esc(firstName(full_name))}!</h1>
 <p style="margin:0 0 12px">Great news! Your event proposal <strong>"${esc(event_title)}"</strong> has been reviewed and approved by the Master Admin.</p>
@@ -264,16 +266,18 @@ function eventApproved({ full_name, event_title, event_date, event_district, eve
 </td></tr>
 </table>
 <p style="margin:0 0 12px">The event is now live on the public Events page and landing page. Volunteers across the district can now register.</p>
-${button(portalUrl('/events'), 'View Published Event')}`
+${button(eventLink, 'View Published Event')}`
   });
-  const text = `Vanakkam, ${firstName(full_name)}!\n\nYour event proposal "${event_title}" has been approved by the Master Admin and is now live on the TNV Hub Events page.\n\nDate: ${event_date}\nDistrict: ${event_district}\n\nView event: ${portalUrl('/events')}\n\n– Tamil Nadu Volunteers`;
+  const text = `Vanakkam, ${firstName(full_name)}!\n\nYour event proposal "${event_title}" has been approved by the Master Admin and is now live on the TNV Hub Events page.\n\nDate: ${event_date}\nDistrict: ${event_district}\n\nView event: ${eventLink}\n\n– Tamil Nadu Volunteers`;
   return { subject, html, text };
 }
 
 // ---- Event Rejected Notification (to Creator) ----
-function eventRejected({ full_name, event_title, reason }) {
+function eventRejected({ full_name, event_title, reason, portal_base_url }) {
   const subject = `Update on Event Proposal: "${event_title}"`;
+  const dashLink = portalUrl('/dashboard', portal_base_url);
   const html = layout({
+    baseUrl: portal_base_url,
     preheader: `Update regarding your event proposal "${event_title}".`,
     body: `<h1 style="margin:0 0 12px;font-size:20px;color:#991B1B">Event Proposal Review Update</h1>
 <p style="margin:0 0 12px">Vanakkam ${esc(firstName(full_name))}, thank you for your initiative in proposing <strong>"${esc(event_title)}"</strong>.</p>
@@ -285,16 +289,18 @@ function eventRejected({ full_name, event_title, reason }) {
 </td></tr>
 </table>
 <p style="margin:0 0 12px">You may refine your plan and submit a revised proposal from your Member Dashboard.</p>
-${button(portalUrl('/dashboard'), 'Go to Dashboard')}`
+${button(dashLink, 'Go to Dashboard')}`
   });
-  const text = `Vanakkam, ${firstName(full_name)}!\n\nRegarding your event proposal "${event_title}":\n\nThe Master Admin was unable to approve this event at this time.\nReason: ${reason || 'Not specified'}\n\nDashboard: ${portalUrl('/dashboard')}\n\n– Tamil Nadu Volunteers`;
+  const text = `Vanakkam, ${firstName(full_name)}!\n\nRegarding your event proposal "${event_title}":\n\nThe Master Admin was unable to approve this event at this time.\nReason: ${reason || 'Not specified'}\n\nDashboard: ${dashLink}\n\n– Tamil Nadu Volunteers`;
   return { subject, html, text };
 }
 
 // ---- Event Organiser Appointed Notification ----
-function eventOrganiserAppointed({ full_name, event_title, event_date, venue, scanner_username, scanner_password, event_id }) {
+function eventOrganiserAppointed({ full_name, event_title, event_date, venue, scanner_username, scanner_password, event_id, portal_base_url }) {
   const subject = `Appointed as Event Organiser: "${event_title}"`;
+  const eventLink = portalUrl(event_id ? `/events?event=${encodeURIComponent(event_id)}` : '/events', portal_base_url);
   const html = layout({
+    baseUrl: portal_base_url,
     preheader: `You have been appointed as an official organiser for "${event_title}".`,
     body: `<h1 style="margin:0 0 12px;font-size:20px;color:${BRAND.green}">Vanakkam, ${esc(firstName(full_name))}!</h1>
 <p style="margin:0 0 12px">You have been appointed as an official <strong>Event Organiser</strong> for <strong>"${esc(event_title)}"</strong>.</p>
@@ -310,25 +316,44 @@ Password: <code style="background:#ffffff;padding:2px 6px;border-radius:4px;colo
 </td></tr>
 </table>
 <p style="margin:0 0 12px">As an organiser, you have full access over this event: scanning participant QR check-ins, opening the checkout desk, and compiling the post-event completion report with photos.</p>
-${button(portalUrl('/events'), 'Open Event Page')}`
+${button(eventLink, 'Open Event Page')}`
   });
-  const text = `Vanakkam, ${firstName(full_name)}!\n\nYou have been appointed as an official Organiser for "${event_title}".\n\nDate: ${event_date}\nVenue: ${venue}\n\nScanner Credentials:\nUsername: ${scanner_username}\nPassword: ${scanner_password}\n\nEvents: ${portalUrl('/events')}\n\n– Tamil Nadu Volunteers`;
+  const text = `Vanakkam, ${firstName(full_name)}!\n\nYou have been appointed as an official Organiser for "${event_title}".\n\nDate: ${event_date}\nVenue: ${venue}\n\nScanner Credentials:\nUsername: ${scanner_username}\nPassword: ${scanner_password}\n\nEvents: ${eventLink}\n\n– Tamil Nadu Volunteers`;
   return { subject, html, text };
 }
 
 // ---- Event Tickets with Multi-Participant QR Codes ----
-function eventTicketsConfirmation({ primary_name, event_title, event_date, event_time, venue, district, attendees = [], is_temporary = false }) {
+function eventTicketsConfirmation({ primary_name, event_title, event_date, event_time, venue, district, attendees = [], is_temporary = false, event_id = '', portal_base_url = null }) {
   const subject = `Your Event Check-in Tickets: "${event_title}"`;
-  
-  // Render ticket cards for each attendee (PNG QR code ensures 100% rendering in Gmail & Outlook)
+  const inlineImages = [];
+  const registerLink = portalUrl('/register', portal_base_url);
+
+  // Render ticket cards with both HTTPS QR URL (for HTTP providers) and inline CID PNG buffer (for Gmail/SMTP)
   const ticketCardsHtml = attendees.map((att, idx) => {
     const qrData = att.ticket_id || `tkt-${idx}`;
-    const qrUri = qrPngDataUri(qrData, 4, 2);
-    const passUrl = portalUrl(`/events?pass=${encodeURIComponent(qrData)}`);
+    const qrHttpsUrl = portalUrl(`/api/events/pass-qr.png?code=${encodeURIComponent(qrData)}`, portal_base_url);
+    const passQuery = event_id
+      ? `/events?event=${encodeURIComponent(event_id)}&pass=${encodeURIComponent(qrData)}`
+      : `/events?pass=${encodeURIComponent(qrData)}`;
+    const passUrl = portalUrl(passQuery, portal_base_url);
+
+    try {
+      const buf = qrPngBuffer(qrData, 5, 2);
+      if (buf && Buffer.isBuffer(buf)) {
+        inlineImages.push({
+          placeholder: qrHttpsUrl,
+          cid: `tnv-qr-${idx}-${qrData.replace(/[^a-zA-Z0-9_-]/g, '')}@tnv`,
+          filename: `pass-${idx + 1}.png`,
+          contentType: 'image/png',
+          buffer: buf
+        });
+      }
+    } catch (_e) {}
+
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff;border:1px solid #D1D5DB;border-radius:10px;margin-bottom:16px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.06)">
 <tr>
 <td style="padding:16px;vertical-align:middle;width:140px;text-align:center;background:#F9FAFB;border-right:1px dashed #E5E7EB">
-<img src="${qrUri}" width="120" height="120" alt="Ticket Pass QR" style="display:block;margin:0 auto;border-radius:6px;background:#ffffff">
+<img src="${esc(qrHttpsUrl)}" width="120" height="120" alt="Ticket Pass QR" style="display:block;margin:0 auto;border-radius:6px;background:#ffffff">
 <span style="font-family:monospace;font-size:10px;color:#6B7280;display:block;margin-top:6px">${esc(att.ticket_id)}</span>
 <a href="${esc(passUrl)}" style="display:inline-block;margin-top:6px;font-size:11px;color:#166534;font-weight:bold;text-decoration:underline">View Pass &rarr;</a>
 </td>
@@ -349,11 +374,12 @@ ${att.is_primary ? 'Primary Registrant' : `Accompanying Member #${idx}`}
 <tr><td style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#1E40AF">
 <strong>Enjoyed taking part in civic action?</strong><br>
 Thinking long term? Convert to a permanent TNV Volunteer in 2 minutes to get volunteer portfolios, state ID cards, and access to all drives across Tamil Nadu.<br>
-<a href="${esc(portalUrl('/register'))}" style="display:inline-block;margin-top:8px;color:#1D4ED8;font-weight:bold;text-decoration:underline">Register as TNV Volunteer &rarr;</a>
+<a href="${esc(registerLink)}" style="display:inline-block;margin-top:8px;color:#1D4ED8;font-weight:bold;text-decoration:underline">Register as TNV Volunteer &rarr;</a>
 </td></tr>
 </table>` : '';
 
   const html = layout({
+    baseUrl: portal_base_url,
     preheader: `Your tickets for "${event_title}" are ready. Total attendees: ${attendees.length}.`,
     body: `<h1 style="margin:0 0 12px;font-size:20px;color:${BRAND.green}">Registration Confirmed!</h1>
 <p style="margin:0 0 12px">Vanakkam ${esc(firstName(primary_name))}, your registration for <strong>"${esc(event_title)}"</strong> is confirmed. Below are your check-in passes for all <strong>${attendees.length} attendee(s)</strong>.</p>
@@ -373,8 +399,8 @@ ${volunteerBanner}
 <p style="margin:14px 0 0;font-size:12px;color:${BRAND.muted}">Please arrive 15 minutes before event commencement. Show the QR codes to our reception volunteer team for fast check-in.</p>`
   });
 
-  const text = `Registration Confirmed: "${event_title}"\n\nVanakkam ${firstName(primary_name)},\nYour passes for ${attendees.length} attendee(s) are ready.\n\nDate: ${event_date} (${event_time})\nVenue: ${venue}, ${district}\n\nAttendees:\n${attendees.map((a, i) => `${i + 1}. ${a.name} (Ticket: ${a.ticket_id})`).join('\n')}\n\nPlease present your ticket codes at the check-in desk.\n\n– Tamil Nadu Volunteers`;
-  return { subject, html, text };
+  const text = `Registration Confirmed: "${event_title}"\n\nVanakkam ${firstName(primary_name)},\nYour passes for ${attendees.length} attendee(s) are ready.\n\nDate: ${event_date} (${event_time})\nVenue: ${venue}, ${district}\n\nAttendees:\n${attendees.map((a, i) => `${i + 1}. ${a.name} (Ticket: ${a.ticket_id}) — ${portalUrl(event_id ? `/events?event=${encodeURIComponent(event_id)}&pass=${encodeURIComponent(a.ticket_id)}` : `/events?pass=${encodeURIComponent(a.ticket_id)}`, portal_base_url)}`).join('\n')}\n\nPlease present your ticket codes at the check-in desk.\n\n– Tamil Nadu Volunteers`;
+  return { subject, html, text, inlineImages };
 }
 
 module.exports = {

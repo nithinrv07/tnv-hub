@@ -154,6 +154,7 @@ export default function Events() {
   const [certError, setCertError] = useState('');
   const [downloadingCert, setDownloadingCert] = useState(false);
   const certCanvasRef = useRef(null);
+  const passHandledRef = useRef('');
 
   // Toast
   const [toast, setToast] = useState('');
@@ -199,6 +200,39 @@ export default function Events() {
       window.removeEventListener('focus', onFocus);
     };
   }, [registerModalEvent, checkoutModalEvent, certModalEvent]);
+
+  // Deep-link support from confirmation email "View Pass ->" (/events?event=<id>&pass=<ticket_id>)
+  useEffect(() => {
+    const passParam = (searchParams.get('pass') || '').trim();
+    const eventParam = (searchParams.get('event') || '').trim();
+    if (!passParam || !eventParam || events.length === 0) return;
+    const key = `${eventParam}::${passParam}`;
+    if (passHandledRef.current === key) return;
+
+    const matchedEvt = events.find(e => String(e.id) === eventParam);
+    if (!matchedEvt) return;
+    passHandledRef.current = key;
+
+    (async () => {
+      setSelectedEventId(null);
+      setRegError('');
+      setRegFieldErrors({});
+      setQrLookupFieldError('');
+      setShowQrLookupMode(true);
+      setRegisterModalEvent(matchedEvt);
+      setLookingUpQr(true);
+      const res = await lookupEventPasses(matchedEvt.id, { ticket_id: passParam });
+      setLookingUpQr(false);
+      if (res.ok && Array.isArray(res.data?.attendees)) {
+        const qrs = await generateQrMapForAttendees(res.data.attendees);
+        setSuccessQrs(qrs);
+        setRegSuccessData({ ...res.data, is_lookup: true });
+      } else {
+        setRegSuccessData(null);
+        setRegError(res.data?.error || 'Could not locate this event pass. Enter your mobile number below to retrieve it.');
+      }
+    })();
+  }, [events, searchParams]);
 
   useEffect(() => {
     const closeOnEscape = (e) => {
@@ -1171,14 +1205,47 @@ export default function Events() {
                     ))}
                   </div>
 
-                  {!regSuccessData.is_lookup && (
-                    <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-left text-xs text-amber-900 space-y-1">
-                      <p className="font-semibold">📧 Email Dispatch Status:</p>
-                      <p className="text-[0.6875rem] text-amber-800">
-                        Dispatched to <strong>{regForm.email}</strong>. If you don't see it in your inbox or spam folder, your server environment may be running in local/log mode without a configured outbound email API key (<code className="bg-amber-100 px-1 py-0.5 rounded">RESEND_API_KEY</code>). You can screenshot or save the QR passes above to check in at the event!
-                      </p>
-                    </div>
-                  )}
+                  {!regSuccessData.is_lookup && (() => {
+                    const es = regSuccessData.email_status;
+                    const emailSent = Boolean(es && es.sent > 0 && !es.failed);
+                    const emailQueued = Boolean(es && !emailSent && es.queued > 0);
+
+                    if (emailSent) {
+                      return (
+                        <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 text-left text-xs text-emerald-900 space-y-1">
+                          <p className="font-semibold">📧 Confirmation Email Sent</p>
+                          <p className="text-[0.6875rem] text-emerald-800">
+                            Your QR pass{regSuccessData.attendees?.length > 1 ? 'es have' : ' has'} been emailed to <strong>{regForm.email}</strong>
+                            {es.sent > 1 ? ` (plus ${es.sent - 1} companion email${es.sent - 1 > 1 ? 's' : ''})` : ''}. Check your inbox or spam folder, or save/print the passes above.
+                          </p>
+                        </div>
+                      );
+                    }
+
+                    if (emailQueued) {
+                      return (
+                        <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-left text-xs text-amber-900 space-y-1">
+                          <p className="font-semibold">📧 Email Queued for Delivery</p>
+                          <p className="text-[0.6875rem] text-amber-800">
+                            Today's automated email quota is full, so your confirmation email for <strong>{regForm.email}</strong> has been queued. Your QR pass{regSuccessData.attendees?.length > 1 ? 'es' : ''} above {regSuccessData.attendees?.length > 1 ? 'are' : 'is'} active right now — screenshot or print {regSuccessData.attendees?.length > 1 ? 'them' : 'it'} for gate check-in!
+                          </p>
+                        </div>
+                      );
+                    }
+
+                    const isLogMode = !es || !es.configured || es.provider === 'log';
+                    return (
+                      <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-left text-xs text-amber-900 space-y-1">
+                        <p className="font-semibold">📧 Email Dispatch Notice</p>
+                        <p className="text-[0.6875rem] text-amber-800">
+                          {isLogMode
+                            ? <>Registration saved for <strong>{regForm.email}</strong>, but automated email delivery is not configured in this environment (<code className="bg-amber-100 px-1 py-0.5 rounded">SMTP_USER</code>/<code className="bg-amber-100 px-1 py-0.5 rounded">SMTP_PASS</code> or <code className="bg-amber-100 px-1 py-0.5 rounded">RESEND_API_KEY</code>).</>
+                            : <>Registration confirmed for <strong>{regForm.email}</strong>, but the confirmation email could not be delivered right now.</>}{' '}
+                          Please screenshot, print, or save the QR pass{regSuccessData.attendees?.length > 1 ? 'es' : ''} above for check-in at the event!
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex items-center justify-center gap-3 pt-2 max-w-md mx-auto">
                     <button

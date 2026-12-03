@@ -10,7 +10,27 @@
 const net = require('net');
 const tls = require('tls');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const os = require('os');
+
+let cachedLogoBuf = null;
+function loadTnvLogoBuffer() {
+  if (cachedLogoBuf) return cachedLogoBuf;
+  const candidates = [
+    path.join(__dirname, '..', 'assets', 'tnv-logo.png'),
+    path.join(__dirname, '..', '..', 'client', 'public', 'tnv-logo.png')
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        cachedLogoBuf = fs.readFileSync(p);
+        return cachedLogoBuf;
+      }
+    } catch (_e) {}
+  }
+  return null;
+}
 
 const TIMEOUT_MS = 20000;
 
@@ -90,28 +110,101 @@ const wrap76 = s => s.replace(/.{1,76}/g, '$&\r\n').trimEnd();
 const encodeWord = s => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const address = (name, email) => (name ? `"${encodeWord(String(name).replace(/["\\\r\n]/g, ''))}" <${email}>` : `<${email}>`);
 
-function buildMessage({ fromName, fromAddress, to, toName, replyTo, subject, text, html }) {
-  const boundary = `tnv_${crypto.randomUUID()}`;
+function buildMessage({ fromName, fromAddress, to, toName, replyTo, subject, text, html, inlineImages = [] }) {
   const domain = fromAddress.split('@')[1] || 'localhost';
-  const headers = [
-    `From: ${address(fromName, fromAddress)}`,
-    `To: ${address(toName, to)}`,
-    ...(replyTo ? [`Reply-To: <${replyTo}>`] : []),
-    `Subject: ${encodeWord(String(subject || '').replace(/[\r\n]+/g, ' '))}`,
-    `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
-    `Message-ID: <${crypto.randomUUID()}@${domain}>`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`
-  ];
-  const part = (type, body) => [
+  const altBoundary = `tnv_alt_${crypto.randomUUID()}`;
+  const textBody = text || String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  let finalHtml = String(html || textBody);
+
+  // Collect inline images (QR passes + automatic TNV header logo embedding)
+  const attachments = Array.isArray(inlineImages)
+    ? inlineImages.filter(img => img && img.cid && img.buffer && Buffer.isBuffer(img.buffer))
+    : [];
+
+  // Auto-inline TNV logo for Gmail/SMTP reliability whenever the HTML references /tnv-logo.png
+  const logoMatch = finalHtml.match(/https?:\/\/[^"'\s]+\/tnv-logo\.png/gi);
+  if (logoMatch && logoMatch.length > 0) {
+    const logoBuf = loadTnvLogoBuffer();
+    if (logoBuf) {
+      const logoCid = 'tnv-brand-logo@tnv';
+      logoMatch.forEach(urlStr => {
+        finalHtml = finalHtml.split(urlStr).join(`cid:${logoCid}`);
+      });
+      if (!attachments.some(a => a.cid === logoCid)) {
+        attachments.push({
+          cid: logoCid,
+          filename: 'tnv-logo.png',
+          contentType: 'image/png',
+          buffer: logoBuf
+        });
+      }
+    }
+  }
+
+  // Replace QR HTTPS URLs inside HTML with cid:<id> when inline PNG buffers are attached
+  attachments.forEach(att => {
+    if (att.placeholder) {
+      const escapedPlaceholder = att.placeholder.replace(/&/g, '&amp;');
+      finalHtml = finalHtml.split(escapedPlaceholder).join(`cid:${att.cid}`);
+      finalHtml = finalHtml.split(att.placeholder).join(`cid:${att.cid}`);
+    }
+  });
+
+  const part = (boundary, type, body) => [
     `--${boundary}`,
     `Content-Type: ${type}; charset=UTF-8`,
     'Content-Transfer-Encoding: base64',
     '',
     wrap76(b64(body || ''))
   ].join('\r\n');
-  const textBody = text || String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  return [headers.join('\r\n'), '', part('text/plain', textBody), part('text/html', html || textBody), `--${boundary}--`, ''].join('\r\n');
+
+  const commonHeaders = [
+    `From: ${address(fromName, fromAddress)}`,
+    `To: ${address(toName, to)}`,
+    ...(replyTo ? [`Reply-To: <${replyTo}>`] : []),
+    `Subject: ${encodeWord(String(subject || '').replace(/[\r\n]+/g, ' '))}`,
+    `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
+    `Message-ID: <${crypto.randomUUID()}@${domain}>`,
+    'MIME-Version: 1.0'
+  ];
+
+  if (attachments.length === 0) {
+    return [
+      ...commonHeaders,
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      '',
+      part(altBoundary, 'text/plain', textBody),
+      part(altBoundary, 'text/html', finalHtml),
+      `--${altBoundary}--`,
+      ''
+    ].join('\r\n');
+  }
+
+  const relBoundary = `tnv_rel_${crypto.randomUUID()}`;
+  const inlineParts = attachments.map(att => [
+    `--${relBoundary}`,
+    `Content-Type: ${att.contentType || 'image/png'}; name="${att.filename || 'image.png'}"`,
+    'Content-Transfer-Encoding: base64',
+    `Content-ID: <${att.cid}>`,
+    `Content-Disposition: inline; filename="${att.filename || 'image.png'}"`,
+    '',
+    wrap76(att.buffer.toString('base64'))
+  ].join('\r\n'));
+
+  return [
+    ...commonHeaders,
+    `Content-Type: multipart/related; boundary="${relBoundary}"; type="multipart/alternative"`,
+    '',
+    `--${relBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    '',
+    part(altBoundary, 'text/plain', textBody),
+    part(altBoundary, 'text/html', finalHtml),
+    `--${altBoundary}--`,
+    ...inlineParts,
+    `--${relBoundary}--`,
+    ''
+  ].join('\r\n');
 }
 
 /**
