@@ -1,7 +1,6 @@
 import * as XLSX from 'xlsx';
 import { TN_DISTRICTS } from './eventCategories.js';
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { normalizeIndianMobile, isValidEmail } from './eventValidation.js';
 
 function normalizeHeader(h) {
   return String(h || '')
@@ -12,7 +11,8 @@ function normalizeHeader(h) {
 }
 
 function cleanPhoneDigits(p) {
-  return String(p || '').replace(/\D/g, '').slice(-10);
+  const res = normalizeIndianMobile(p);
+  return res.ok ? res.normalized : String(p || '').replace(/\D/g, '').slice(-10);
 }
 
 /**
@@ -190,23 +190,32 @@ export async function parseEventRegistrationSheet(file, existingParticipants = [
       });
 
     const errors = [];
-    const cleanPhone = cleanPhoneDigits(phone);
+    const primaryPhoneRes = normalizeIndianMobile(phone);
+    const cleanPhone = primaryPhoneRes.ok ? primaryPhoneRes.normalized : cleanPhoneDigits(phone);
     const cleanEmail = email.toLowerCase();
-    const cleanEmergency = cleanPhoneDigits(emergency_phone);
+    const emergencyRes = emergency_phone ? normalizeIndianMobile(emergency_phone) : null;
 
-    if (!name) errors.push('Missing Full Name');
-    if (!phone || cleanPhone.length < 10) errors.push('Valid 10-digit Phone Number required');
-    if (!email || !EMAIL_RE.test(cleanEmail)) errors.push('Valid Email ID required');
+    if (!name || name.length < 2) errors.push('Valid Full Name required');
+    if (!primaryPhoneRes.ok) errors.push(primaryPhoneRes.error);
+    if (!email || !isValidEmail(cleanEmail)) errors.push('Valid Email ID required');
     if (!district) errors.push('District required');
-    if (cleanEmergency && cleanPhone && cleanEmergency === cleanPhone) {
+    if (emergencyRes && !emergencyRes.ok) {
+      errors.push(`Emergency Phone: ${emergencyRes.error}`);
+    } else if (emergencyRes && emergencyRes.ok && primaryPhoneRes.ok && emergencyRes.normalized === primaryPhoneRes.normalized) {
       errors.push('Emergency phone must differ from primary phone');
     }
 
     extra_members.forEach(m => {
-      if (!m.name) {
-        errors.push(`Companion ${m.slot} has phone/email without Name`);
+      if (!m.name || m.name.length < 2) {
+        errors.push(`Companion ${m.slot} requires a valid Name`);
       }
-      if (m.email && !EMAIL_RE.test(m.email)) {
+      if (m.phone) {
+        const compPhoneRes = normalizeIndianMobile(m.phone);
+        if (!compPhoneRes.ok) errors.push(`Companion ${m.slot}: ${compPhoneRes.error}`);
+      } else {
+        errors.push(`Companion ${m.slot} requires a 10-digit Indian mobile number`);
+      }
+      if (m.email && !isValidEmail(m.email)) {
         errors.push(`Companion ${m.slot} has invalid email (${m.email})`);
       }
     });

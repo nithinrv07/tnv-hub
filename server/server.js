@@ -22,6 +22,12 @@ const supabaseBridge = require('./supabase_bridge');
 const { createPhase1 } = require('./routes/phase1');
 const { qrPdfCommands } = require('./lib/qr');
 const { membershipPeriod, paymentYearLabel, dmy } = require('./lib/membership');
+const {
+  normalizeIndianMobile,
+  isValidEmail: isValidEventEmail,
+  validateEventCreateOrUpdate,
+  validateRegistrationInput
+} = require('./lib/eventValidation');
 const { createMailer } = require('./mail/mailer');
 const mailTemplates = require('./mail/templates');
 const { createMailRoutes } = require('./routes/mailRoutes');
@@ -1890,29 +1896,56 @@ async function handleRequest(req, res) {
     req.on('end', async () => {
       try {
         const body = JSON.parse(bodyStr || '{}');
-        if (!body.title || !body.title.trim()) {
-          return sendJson(res, 400, { ok: false, error: 'Event title is required', field: 'title' });
+        const isAdmin = authUser.role === 'master_admin' || authUser.role === 'admin';
+        const initialStatus = isAdmin
+          ? (EVENT_STATUSES.includes(body.status) ? body.status : 'Published')
+          : 'Pending Approval';
+
+        let organisersForValidation = Array.isArray(body.organisers) ? body.organisers : null;
+        if (!organisersForValidation) {
+          if (!isAdmin) {
+            return sendJson(res, 400, {
+              ok: false,
+              field: 'organisers',
+              error: 'Rule 4 requires at least 2 organisers for an event proposal. Please provide at least 2 coordinators with contact information.'
+            });
+          }
+          organisersForValidation = [
+            {
+              name: (body.organizer_name || authUser.full_name || 'Master Administrator').trim(),
+              designation: 'Lead Coordinator',
+              phone: (body.organizer_contact || authUser.phone || '9840199999').trim(),
+              email: authUser.email || '',
+              user_id: authUser.id
+            },
+            {
+              name: 'Operations Co-Coordinator',
+              designation: 'Co-Organiser',
+              phone: '9840199998',
+              email: ''
+            }
+          ];
         }
-        if (!body.district || !String(body.district).trim()) {
-          return sendJson(res, 400, { ok: false, error: 'District is required', field: 'district' });
+
+        const eventValidation = validateEventCreateOrUpdate(
+          { ...body, status: initialStatus, organisers: organisersForValidation },
+          { isEdit: false }
+        );
+        if (!eventValidation.ok) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: eventValidation.error,
+            field: eventValidation.field,
+            fieldErrors: eventValidation.fieldErrors
+          });
         }
 
         const rawImageUrl = (body.image_url || body.banner_url || '').trim();
-        if (rawImageUrl.startsWith('data:') && rawImageUrl.length > 750000) {
-          return sendJson(res, 400, { ok: false, error: 'Uploaded banner image is too large. Please choose a smaller image.' });
-        }
         const normalizedBanner = normalizeEventImageUrl(rawImageUrl);
 
         await syncEventsFromStorage({ bypassCache: true });
 
-        const isAdmin = authUser.role === 'master_admin' || authUser.role === 'admin';
         const eventId = `evt-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
-
-        // Initial status: Master Admin defaults to Published (or provided status); Members default to 'Pending Approval'
-        let initialStatus = 'Pending Approval';
-        if (isAdmin) {
-          initialStatus = EVENT_STATUSES.includes(body.status) ? body.status : 'Published';
-        }
 
         // Generate scanner credentials on creation if approved/published
         let scannerUsername = null;
@@ -1922,40 +1955,15 @@ async function handleRequest(req, res) {
           scannerPassword = 'TNV' + Math.floor(100000 + Math.random() * 900000);
         }
 
-        // Organisers list (must have at least 2 organizers per Rule 4)
-        let organisersList = [];
-        if (Array.isArray(body.organisers)) {
-          const valid = body.organisers.filter(o => o && o.name && o.name.trim());
-          if (valid.length < 2) {
-            return sendJson(res, 400, {
-              ok: false,
-              error: 'Rule 4 requires at least 2 organisers for an event. Please provide at least 2 coordinators with contact information.'
-            });
-          }
-          organisersList = valid;
-        } else if (!isAdmin) {
-          return sendJson(res, 400, {
-            ok: false,
-            error: 'Rule 4 requires at least 2 organisers for an event proposal. Please provide at least 2 coordinators with contact information.'
-          });
-        } else {
-          // Admin shortcut if individual organisers array wasn't provided
-          organisersList = [
-            {
-              name: (body.organizer_name || authUser.full_name || 'Master Administrator').trim(),
-              designation: 'Lead Coordinator',
-              phone: (body.organizer_contact || authUser.phone || '+91 94440 00000').trim(),
-              email: authUser.email || '',
-              user_id: authUser.id
-            },
-            {
-              name: 'Operations Co-Coordinator',
-              designation: 'Co-Organiser',
-              phone: '+91 94440 00001',
-              email: ''
-            }
-          ];
-        }
+        const organisersList = organisersForValidation
+          .filter(o => o && o.name && o.name.trim())
+          .map(o => ({
+            ...o,
+            name: o.name.trim(),
+            phone: normalizeIndianMobile(o.phone).normalized || String(o.phone || '').trim(),
+            email: String(o.email || '').trim(),
+            designation: String(o.designation || '').trim()
+          }));
 
         // Guests list
         const guestsList = Array.isArray(body.guests) ? body.guests : [];
@@ -2763,37 +2771,39 @@ async function handleRequest(req, res) {
           // Resolve primary registrant details
           const isTemporary = !authUser;
           const volunteerId = authUser ? authUser.id : null;
-          const volunteerName = (body.name || (authUser && (authUser.full_name || authUser.username)) || '').trim();
-          const volunteerEmail = (body.email || (authUser && authUser.email) || '').trim();
-          const volunteerPhone = (body.phone || (authUser && authUser.phone) || '').trim();
-          const volunteerDistrict = (body.district || (authUser && authUser.district_name) || '').trim();
-          const emergencyPhone = (body.emergency_phone || '').trim();
-          const volunteerAddress = (body.address || (authUser && authUser.address) || '').trim();
+          const rawName = (body.name || (authUser && (authUser.full_name || authUser.username)) || '').trim();
+          const rawEmail = (body.email || (authUser && authUser.email) || '').trim();
+          const rawPhone = (body.phone || (authUser && authUser.phone) || '').trim();
+          const rawDistrict = (body.district || (authUser && authUser.district_name) || '').trim();
+          const rawEmergencyPhone = (body.emergency_phone || '').trim();
+          const rawAddress = (body.address || (authUser && authUser.address) || '').trim();
           const volunteerWing = (authUser && authUser.wing_name) || currentEvent.wing || '';
 
-          if (!volunteerName) {
-            return sendJson(res, 400, { ok: false, error: 'Registrant full name is required.' });
-          }
-          if (!volunteerEmail) {
-            return sendJson(res, 400, { ok: false, error: 'A valid email address is required to receive check-in tickets.' });
-          }
-          if (!volunteerPhone) {
-            return sendJson(res, 400, { ok: false, error: 'Mobile phone number is required.' });
-          }
-          if (!volunteerDistrict) {
-            return sendJson(res, 400, { ok: false, error: 'District is required.', field: 'district' });
-          }
-
-          // Deduplication: Check if already registered by user_id, phone, or email
-          const cleanPhone = volunteerPhone.replace(/\D/g, '').slice(-10);
-          const cleanEmergencyPhone = emergencyPhone.replace(/\D/g, '').slice(-10);
-          if (cleanEmergencyPhone && cleanPhone && cleanEmergencyPhone === cleanPhone) {
+          const regValidation = validateRegistrationInput({
+            name: rawName,
+            email: rawEmail,
+            phone: rawPhone,
+            district: rawDistrict,
+            emergency_phone: rawEmergencyPhone,
+            address: rawAddress,
+            extra_members: body.extra_members
+          });
+          if (!regValidation.ok) {
             return sendJson(res, 400, {
               ok: false,
-              error: 'Emergency phone number cannot be the same as your primary mobile phone number.',
-              field: 'emergency_phone'
+              error: regValidation.error,
+              field: regValidation.field,
+              fieldErrors: regValidation.fieldErrors
             });
           }
+
+          const volunteerName = rawName;
+          const volunteerEmail = rawEmail;
+          const cleanPhone = normalizeIndianMobile(rawPhone).normalized;
+          const volunteerPhone = cleanPhone;
+          const volunteerDistrict = rawDistrict;
+          const emergencyPhone = rawEmergencyPhone ? normalizeIndianMobile(rawEmergencyPhone).normalized : '';
+          const volunteerAddress = rawAddress;
           const cleanEmail = volunteerEmail.toLowerCase();
 
           const alreadyRegistered = inMemoryEventRegistrations.some(r =>
@@ -2818,7 +2828,7 @@ async function handleRequest(req, res) {
             .filter(m => m && typeof m.name === 'string' && m.name.trim().length > 0)
             .map(m => ({
               name: m.name.trim(),
-              phone: (m.phone || volunteerPhone).trim(),
+              phone: normalizeIndianMobile(m.phone || volunteerPhone).normalized || volunteerPhone,
               email: (m.email || '').trim()
             }));
 
@@ -3014,7 +3024,6 @@ async function handleRequest(req, res) {
             if (rp.length >= 10) existingPhones.add(rp);
           });
 
-          const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
           const skippedDuplicates = [];
           const rowErrors = [];
           const acceptedItems = [];
@@ -3029,15 +3038,27 @@ async function handleRequest(req, res) {
             const address = String(raw?.address || '').trim();
             const rowRef = raw?.rowNumber || (idx + 1);
 
-            const cleanPhone = phone.replace(/\D/g, '').slice(-10);
-            const cleanEmergency = emergencyPhone.replace(/\D/g, '').slice(-10);
+            const primaryPhoneRes = normalizeIndianMobile(phone);
+            const cleanPhone = primaryPhoneRes.normalized;
+            const emergencyRes = emergencyPhone ? normalizeIndianMobile(emergencyPhone) : null;
+            const cleanEmergency = emergencyRes && emergencyRes.ok ? emergencyRes.normalized : '';
             const cleanEmail = email.toLowerCase();
 
-            if (!name || cleanPhone.length < 10 || !EMAIL_RE.test(cleanEmail) || !district) {
+            if (!name || name.length < 2 || !primaryPhoneRes.ok || !isValidEventEmail(cleanEmail) || !district) {
               rowErrors.push({
                 row: rowRef,
                 name: name || '(unnamed)',
-                error: 'Missing required field (Name, 10-digit Phone, valid Email, or District).'
+                error: !primaryPhoneRes.ok
+                  ? primaryPhoneRes.error
+                  : 'Missing or invalid required field (Name, 10-digit Indian Mobile, valid Email, or District).'
+              });
+              return;
+            }
+            if (emergencyRes && !emergencyRes.ok) {
+              rowErrors.push({
+                row: rowRef,
+                name,
+                error: `Emergency phone: ${emergencyRes.error}`
               });
               return;
             }
@@ -3055,7 +3076,7 @@ async function handleRequest(req, res) {
                 row: rowRef,
                 name,
                 email,
-                phone,
+                phone: cleanPhone,
                 reason: 'Already registered for this event'
               });
               return;
@@ -3065,8 +3086,17 @@ async function handleRequest(req, res) {
             const validExtra = [];
             for (const m of rawExtra) {
               if (!m || typeof m.name !== 'string' || !m.name.trim()) continue;
+              const mPhoneRes = normalizeIndianMobile(m.phone || cleanPhone);
+              if (!mPhoneRes.ok) {
+                rowErrors.push({
+                  row: rowRef,
+                  name,
+                  error: `Companion "${m.name.trim()}": ${mPhoneRes.error}`
+                });
+                return;
+              }
               const mEmail = String(m.email || '').trim();
-              if (mEmail && !EMAIL_RE.test(mEmail)) {
+              if (mEmail && !isValidEventEmail(mEmail)) {
                 rowErrors.push({
                   row: rowRef,
                   name,
@@ -3076,7 +3106,7 @@ async function handleRequest(req, res) {
               }
               validExtra.push({
                 name: m.name.trim(),
-                phone: String(m.phone || phone).trim(),
+                phone: mPhoneRes.normalized,
                 email: mEmail
               });
             }
@@ -3091,10 +3121,10 @@ async function handleRequest(req, res) {
             acceptedItems.push({
               matchedProfile,
               name,
-              phone,
+              phone: cleanPhone,
               email,
               district,
-              emergencyPhone,
+              emergencyPhone: cleanEmergency,
               address,
               validExtra
             });
@@ -3262,17 +3292,36 @@ async function handleRequest(req, res) {
         try {
           const body = JSON.parse(bodyStr || '{}');
 
+          const currentRegisteredCount = computeEventHeadcount(eventId).count;
+          const updateValidation = validateEventCreateOrUpdate(body, {
+            isEdit: true,
+            existingEvent: currentEvent,
+            currentRegisteredCount
+          });
+          if (!updateValidation.ok) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: updateValidation.error,
+              field: updateValidation.field,
+              fieldErrors: updateValidation.fieldErrors
+            });
+          }
+
           const rawImageUrl = body.image_url !== undefined
             ? body.image_url.trim()
             : (body.banner_url !== undefined ? body.banner_url.trim() : undefined);
-          if (rawImageUrl && rawImageUrl.startsWith('data:') && rawImageUrl.length > 750000) {
-            return sendJson(res, 400, { ok: false, error: 'Uploaded banner image is too large. Please choose a smaller image.' });
-          }
-          if (body.district !== undefined && !String(body.district).trim()) {
-            return sendJson(res, 400, { ok: false, error: 'District is required.', field: 'district' });
-          }
           const normalizedImage = rawImageUrl !== undefined ? normalizeEventImageUrl(rawImageUrl) : undefined;
-          const nextOrganisers = Array.isArray(body.organisers) ? body.organisers : currentEvent.organisers;
+          const nextOrganisers = Array.isArray(body.organisers)
+            ? body.organisers
+                .filter(o => o && String(o.name || '').trim())
+                .map(o => ({
+                  ...o,
+                  name: String(o.name).trim(),
+                  phone: normalizeIndianMobile(o.phone).normalized || String(o.phone || '').trim(),
+                  email: String(o.email || '').trim(),
+                  designation: String(o.designation || '').trim()
+                }))
+            : currentEvent.organisers;
 
           const updatedEvent = {
             ...currentEvent,

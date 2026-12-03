@@ -22,6 +22,7 @@ import {
   downloadEventRegistrationTemplate,
   parseEventRegistrationSheet
 } from '../../lib/eventExcelTemplate.js';
+import { validateEventForm } from '../../lib/eventValidation.js';
 import {
   TN_DISTRICTS as BASE_DISTRICTS,
   EVENT_CATEGORIES,
@@ -121,9 +122,33 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [editingMinRegistered, setEditingMinRegistered] = useState(0);
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const clearFieldError = (key) => {
+    setFieldErrors(prev => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const validateSingleField = (key, nextData = formData) => {
+    const res = validateEventForm(nextData, {
+      isEdit: Boolean(editingId),
+      minRegisteredCount: editingMinRegistered
+    });
+    setFieldErrors(prev => {
+      const next = { ...prev };
+      if (res.errors[key]) next[key] = res.errors[key];
+      else delete next[key];
+      return next;
+    });
+  };
 
   // Delete Confirmation
   const [deleteId, setDeleteId] = useState(null);
@@ -472,14 +497,17 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   // Open Create Modal
   const handleOpenCreate = () => {
     setEditingId(null);
+    setEditingMinRegistered(0);
     setFormData(INITIAL_FORM);
     setModalError('');
+    setFieldErrors({});
     setIsModalOpen(true);
   };
 
   // Open Edit Page
   const handleOpenEdit = (evt) => {
     setEditingId(evt.id);
+    setEditingMinRegistered(evt.registered_count || 0);
     setFormData({
       title: evt.title || '',
       category: evt.category || 'Palm seed plantation',
@@ -510,6 +538,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       location_url: evt.location_url || ''
     });
     setModalError('');
+    setFieldErrors({});
     setIsModalOpen(true);
   };
 
@@ -517,42 +546,21 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   const handleSubmitForm = async (e) => {
     e.preventDefault();
 
-    if (!formData.title.trim()) {
-      setModalError('Event title is required.');
+    const validation = validateEventForm(formData, {
+      isEdit: Boolean(editingId),
+      minRegisteredCount: editingMinRegistered
+    });
+    if (!validation.valid) {
+      setFieldErrors(validation.errors);
+      setModalError(validation.firstError || 'Please fix the highlighted validation errors.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
-    }
-
-    if (!formData.district || !formData.district.trim()) {
-      setModalError('District is required.');
-      return;
-    }
-
-    if (!formData.start_date) {
-      setModalError('Start date is required.');
-      return;
-    }
-
-    // Validate location URL
-    if (formData.location_url.trim()) {
-      try {
-        const url = new URL(formData.location_url.trim());
-        if (!['http:', 'https:'].includes(url.protocol)) {
-          throw new Error();
-        }
-      } catch {
-        setModalError('Please enter a valid location URL.');
-        return;
-      }
     }
 
     const validOrganisers = formData.organisers.filter(p => p.name && p.name.trim());
-    if (validOrganisers.length < 2) {
-      setModalError('Please specify at least two organisers for this event.');
-      return;
-    }
-
     setSubmitting(true);
     setModalError('');
+    setFieldErrors({});
 
     const parsedCap = formData.capacity === '' || formData.capacity === null || formData.capacity === undefined
       ? 0
@@ -569,7 +577,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       department: (formData.department || formData.wing || 'Field Operations Department').trim(),
       description: formData.description.trim(),
       district: formData.district.trim(),
-      venue: formData.venue.trim() || 'TNV Central Hall',
+      venue: formData.venue.trim(),
       capacity: parsedCap,
       points: parsedPoints,
       tags: formData.tags ? formData.tags.split(',').map(t => t.trim()).filter(Boolean) : [],
@@ -599,7 +607,9 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       );
       loadEvents();
     } else {
+      if (res.data?.fieldErrors) setFieldErrors(res.data.fieldErrors);
       setModalError(res.data?.error || 'Failed to save event.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -1345,6 +1355,12 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   // Full-Page Create / Edit Event Workbench (Item 1)
   if (isModalOpen) {
     const previewUrl = normalizeEventImageUrl(formData.image_url);
+    const errCls = (key) => (fieldErrors[key] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green');
+    const errRowCls = (key) => (fieldErrors[key] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green');
+    const errText = (key) => fieldErrors[key] && (
+      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors[key]}</p>
+    );
+
     return (
       <div className="space-y-6 w-full">
         {/* Top Full-Page Header */}
@@ -1375,7 +1391,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
           </div>
         </div>
 
-        <form onSubmit={handleSubmitForm} className="space-y-6">
+        <form onSubmit={handleSubmitForm} noValidate className="space-y-6">
           {modalError && (
             <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-xs sm:text-sm font-semibold text-red-800">
               {modalError}
@@ -1400,54 +1416,73 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     required
                     placeholder="e.g. Pasumai Tamil Nadu Tree Plantation Drive"
                     value={formData.title}
-                    onChange={e => setFormData({ ...formData, title: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2.5 text-sm focus:border-brand-green focus:outline-none focus:ring-1 focus:ring-brand-green"
+                    onChange={e => {
+                      clearFieldError('title');
+                      setFormData({ ...formData, title: e.target.value });
+                    }}
+                    onBlur={() => validateSingleField('title')}
+                    className={`w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-1 ${errCls('title')}`}
                   />
+                  {errText('title')}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Event Category
+                      Event Category <span className="text-red-500">*</span>
                     </label>
                     <select
                       value={formData.category}
-                      onChange={e => setFormData({ ...formData, category: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('category');
+                        setFormData({ ...formData, category: e.target.value });
+                      }}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('category')}`}
                     >
                       {CATEGORIES.filter(c => c !== 'All Categories').map(c => (
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
+                    {errText('category')}
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      TNV Department
+                      TNV Department <span className="text-red-500">*</span>
                     </label>
                     <select
                       value={formData.department}
-                      onChange={e => setFormData({ ...formData, department: e.target.value, wing: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('department');
+                        setFormData({ ...formData, department: e.target.value, wing: e.target.value });
+                      }}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('department')}`}
                     >
                       {DEPARTMENTS.filter(d => d !== 'All Departments').map(d => (
                         <option key={d} value={d}>{d}</option>
                       ))}
                     </select>
+                    {errText('department')}
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Description & Volunteer Agenda
+                    Description &amp; Volunteer Agenda <span className="text-red-500">*</span>
                   </label>
                   <textarea
                     rows={4}
-                    placeholder="Detail the operational plan, volunteer tasks, gathering guidelines..."
+                    required
+                    placeholder="Detail the operational plan, volunteer tasks, gathering guidelines (min 10 characters)..."
                     value={formData.description}
-                    onChange={e => setFormData({ ...formData, description: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none focus:ring-1 focus:ring-brand-green"
+                    onChange={e => {
+                      clearFieldError('description');
+                      setFormData({ ...formData, description: e.target.value });
+                    }}
+                    onBlur={() => validateSingleField('description')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-1 ${errCls('description')}`}
                   />
+                  {errText('description')}
                 </div>
               </div>
 
@@ -1474,6 +1509,8 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                   </button>
                 </div>
 
+                {errText('organisers')}
+
                 <div className="space-y-3">
                   {formData.organisers.map((person, index) => (
                     <div key={index} className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/60 space-y-2.5">
@@ -1482,10 +1519,13 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         {formData.organisers.length > 2 && (
                           <button
                             type="button"
-                            onClick={() => setFormData({
-                              ...formData,
-                              organisers: formData.organisers.filter((_, i) => i !== index)
-                            })}
+                            onClick={() => {
+                              setFieldErrors({});
+                              setFormData({
+                                ...formData,
+                                organisers: formData.organisers.filter((_, i) => i !== index)
+                              });
+                            }}
                             className="text-red-600 hover:text-red-800"
                           >
                             Remove
@@ -1499,11 +1539,17 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                             required
                             value={person.name}
                             onChange={val => {
+                              clearFieldError(`organisers.${index}.name`);
+                              clearFieldError('organisers');
                               const updated = [...formData.organisers];
                               updated[index] = { ...updated[index], name: val };
                               setFormData({ ...formData, organisers: updated });
                             }}
                             onSelectMember={member => {
+                              clearFieldError(`organisers.${index}.name`);
+                              clearFieldError(`organisers.${index}.phone`);
+                              clearFieldError(`organisers.${index}.email`);
+                              clearFieldError('organisers');
                               const updated = [...formData.organisers];
                               updated[index] = {
                                 ...updated[index],
@@ -1516,6 +1562,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                               setFormData({ ...formData, organisers: updated });
                             }}
                           />
+                          {errText(`organisers.${index}.name`)}
                         </div>
                         <div>
                           <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Role / Designation</label>
@@ -1532,18 +1579,22 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                           />
                         </div>
                         <div>
-                          <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Phone Number *</label>
+                          <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Phone Number (10-digit) *</label>
                           <input
                             type="tel"
-                            placeholder="Phone Number *"
+                            placeholder="10-digit Indian mobile *"
                             value={person.phone || ''}
                             onChange={e => {
+                              clearFieldError(`organisers.${index}.phone`);
+                              clearFieldError('organisers');
                               const updated = [...formData.organisers];
                               updated[index] = { ...updated[index], phone: e.target.value };
                               setFormData({ ...formData, organisers: updated });
                             }}
-                            className="w-full rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white focus:border-brand-green focus:outline-none"
+                            onBlur={() => validateSingleField(`organisers.${index}.phone`)}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${errRowCls(`organisers.${index}.phone`)}`}
                           />
+                          {errText(`organisers.${index}.phone`)}
                         </div>
                         <div>
                           <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Email ID</label>
@@ -1552,12 +1603,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                             placeholder="organiser@example.com"
                             value={person.email || ''}
                             onChange={e => {
+                              clearFieldError(`organisers.${index}.email`);
                               const updated = [...formData.organisers];
                               updated[index] = { ...updated[index], email: e.target.value };
                               setFormData({ ...formData, organisers: updated });
                             }}
-                            className="w-full rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white focus:border-brand-green focus:outline-none"
+                            onBlur={() => validateSingleField(`organisers.${index}.email`)}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${errRowCls(`organisers.${index}.email`)}`}
                           />
+                          {errText(`organisers.${index}.email`)}
                         </div>
                       </div>
                     </div>
@@ -1570,7 +1624,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
             <div className="lg:col-span-5 space-y-6">
               <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark border-b border-neutral-100 pb-2">
-                  3. Location & Schedule
+                  3. Location &amp; Schedule
                 </h3>
 
                 <div>
@@ -1580,8 +1634,12 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                   <select
                     required
                     value={formData.district}
-                    onChange={e => setFormData({ ...formData, district: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearFieldError('district');
+                      setFormData({ ...formData, district: e.target.value });
+                    }}
+                    onBlur={() => validateSingleField('district')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('district')}`}
                   >
                     <option value="">-- Select District --</option>
                     {SELECTABLE_DISTRICTS.map(d => (
@@ -1589,19 +1647,26 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     ))}
                     <option value="Statewide">Statewide / All Districts</option>
                   </select>
+                  {errText('district')}
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Specific Venue / Location Address
+                    Specific Venue / Location Address <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
+                    required
                     placeholder="e.g. Marina Beach Gathering Point, Chennai"
                     value={formData.venue}
-                    onChange={e => setFormData({ ...formData, venue: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearFieldError('venue');
+                      setFormData({ ...formData, venue: e.target.value });
+                    }}
+                    onBlur={() => validateSingleField('venue')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('venue')}`}
                   />
+                  {errText('venue')}
                 </div>
 
                 <div>
@@ -1612,9 +1677,14 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     type="url"
                     placeholder="https://maps.google.com/?q=..."
                     value={formData.location_url}
-                    onChange={e => setFormData({ ...formData, location_url: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearFieldError('location_url');
+                      setFormData({ ...formData, location_url: e.target.value });
+                    }}
+                    onBlur={() => validateSingleField('location_url')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('location_url')}`}
                   />
+                  {errText('location_url')}
                   <p className="text-[0.6875rem] text-neutral-muted mt-1">Direct map navigation link shown to registered volunteers and attendees.</p>
                 </div>
 
@@ -1627,9 +1697,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       type="date"
                       required
                       value={formData.start_date}
-                      onChange={e => setFormData({ ...formData, start_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('start_date');
+                        clearFieldError('end_date');
+                        setFormData({ ...formData, start_date: e.target.value });
+                      }}
+                      onBlur={() => validateSingleField('start_date')}
+                      className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('start_date')}`}
                     />
+                    {errText('start_date')}
                   </div>
 
                   <div>
@@ -1639,9 +1715,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     <input
                       type="date"
                       value={formData.end_date}
-                      onChange={e => setFormData({ ...formData, end_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('end_date');
+                        clearFieldError('end_time');
+                        setFormData({ ...formData, end_date: e.target.value });
+                      }}
+                      onBlur={() => validateSingleField('end_date')}
+                      className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('end_date')}`}
                     />
+                    {errText('end_date')}
                   </div>
 
                   <div>
@@ -1651,9 +1733,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     <input
                       type="time"
                       value={formData.start_time}
-                      onChange={e => setFormData({ ...formData, start_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('start_time');
+                        clearFieldError('end_time');
+                        setFormData({ ...formData, start_time: e.target.value });
+                      }}
+                      onBlur={() => validateSingleField('start_time')}
+                      className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('start_time')}`}
                     />
+                    {errText('start_time')}
                   </div>
 
                   <div>
@@ -1663,16 +1751,21 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     <input
                       type="time"
                       value={formData.end_time}
-                      onChange={e => setFormData({ ...formData, end_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('end_time');
+                        setFormData({ ...formData, end_time: e.target.value });
+                      }}
+                      onBlur={() => validateSingleField('end_time')}
+                      className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('end_time')}`}
                     />
+                    {errText('end_time')}
                   </div>
                 </div>
               </div>
 
               <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark border-b border-neutral-100 pb-2">
-                  4. Registration Target, Points & Status
+                  4. Registration Target, Points &amp; Status
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1683,11 +1776,17 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     <input
                       type="number"
                       min="0"
+                      step="1"
                       placeholder="0 for unlimited"
                       value={formData.capacity}
-                      onChange={e => setFormData({ ...formData, capacity: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('capacity');
+                        setFormData({ ...formData, capacity: e.target.value });
+                      }}
+                      onBlur={() => validateSingleField('capacity')}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('capacity')}`}
                     />
+                    {errText('capacity')}
                     <p className="mt-1 text-[0.6875rem] text-neutral-muted">0 = Unlimited capacity (capacity is hidden on the public page).</p>
                   </div>
 
@@ -1698,10 +1797,16 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     <input
                       type="number"
                       min="0"
+                      step="1"
                       value={formData.points}
-                      onChange={e => setFormData({ ...formData, points: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearFieldError('points');
+                        setFormData({ ...formData, points: e.target.value });
+                      }}
+                      onBlur={() => validateSingleField('points')}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('points')}`}
                     />
+                    {errText('points')}
                     <p className="mt-1 text-[0.6875rem] text-neutral-muted">Awarded to checked-in volunteers when event completes.</p>
                   </div>
                 </div>
@@ -1712,7 +1817,10 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                   </label>
                   <select
                     value={formData.status}
-                    onChange={e => setFormData({ ...formData, status: e.target.value })}
+                    onChange={e => {
+                      clearFieldError('start_date');
+                      setFormData({ ...formData, status: e.target.value });
+                    }}
                     className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
                   >
                     {EVENT_STATUSES.map(st => (
@@ -1727,7 +1835,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                 <div className="flex items-center justify-between border-b border-neutral-100 pb-2">
                   <div>
                     <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark">
-                      5. Special Guests & Dignitaries
+                      5. Special Guests &amp; Dignitaries
                     </h3>
                     <p className="text-[0.6875rem] text-neutral-muted">
                       Highlighted with Name, Designation, and Organization.
@@ -1747,54 +1855,62 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
 
                 <div className="space-y-2">
                   {formData.guests.map((guest, index) => (
-                    <div key={index} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center bg-neutral-50/60 p-2.5 rounded-xl border border-neutral-200">
-                      <input
-                        type="text"
-                        placeholder="Guest Name"
-                        value={guest.name}
-                        onChange={e => {
-                          const updated = [...formData.guests];
-                          updated[index].name = e.target.value;
-                          setFormData({ ...formData, guests: updated });
-                        }}
-                        className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Designation"
-                        value={guest.designation}
-                        onChange={e => {
-                          const updated = [...formData.guests];
-                          updated[index].designation = e.target.value;
-                          setFormData({ ...formData, guests: updated });
-                        }}
-                        className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                      />
-                      <div className="flex gap-2">
+                    <div key={index} className="space-y-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center bg-neutral-50/60 p-2.5 rounded-xl border border-neutral-200">
                         <input
                           type="text"
-                          placeholder="Organization"
-                          value={guest.organization}
+                          placeholder="Guest Name"
+                          value={guest.name}
                           onChange={e => {
+                            clearFieldError(`guests.${index}.name`);
                             const updated = [...formData.guests];
-                            updated[index].organization = e.target.value;
+                            updated[index].name = e.target.value;
                             setFormData({ ...formData, guests: updated });
                           }}
-                          className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white flex-1 min-w-0"
+                          onBlur={() => validateSingleField(`guests.${index}.name`)}
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${errRowCls(`guests.${index}.name`)}`}
                         />
-                        {formData.guests.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setFormData({
-                              ...formData,
-                              guests: formData.guests.filter((_, i) => i !== index)
-                            })}
-                            className="text-red-500 font-bold px-1.5 hover:text-red-700"
-                          >
-                            &times;
-                          </button>
-                        )}
+                        <input
+                          type="text"
+                          placeholder="Designation"
+                          value={guest.designation}
+                          onChange={e => {
+                            const updated = [...formData.guests];
+                            updated[index].designation = e.target.value;
+                            setFormData({ ...formData, guests: updated });
+                          }}
+                          className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
+                        />
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Organization"
+                            value={guest.organization}
+                            onChange={e => {
+                              const updated = [...formData.guests];
+                              updated[index].organization = e.target.value;
+                              setFormData({ ...formData, guests: updated });
+                            }}
+                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white flex-1 min-w-0"
+                          />
+                          {formData.guests.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                clearFieldError(`guests.${index}.name`);
+                                setFormData({
+                                  ...formData,
+                                  guests: formData.guests.filter((_, i) => i !== index)
+                                });
+                              }}
+                              className="text-red-500 font-bold px-1.5 hover:text-red-700"
+                            >
+                              &times;
+                            </button>
+                          )}
+                        </div>
                       </div>
+                      {errText(`guests.${index}.name`)}
                     </div>
                   ))}
                 </div>
@@ -1823,15 +1939,19 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     type="text"
                     placeholder="https://drive.google.com/file/d/.../view or direct image URL"
                     value={formData.image_url}
-                    onChange={e => setFormData({ ...formData, image_url: e.target.value })}
+                    onChange={e => {
+                      clearFieldError('image_url');
+                      setFormData({ ...formData, image_url: e.target.value });
+                    }}
                     onBlur={() => {
                       const norm = normalizeEventImageUrl(formData.image_url);
-                      if (norm !== formData.image_url) {
-                        setFormData(prev => ({ ...prev, image_url: norm }));
-                      }
+                      const next = norm !== formData.image_url ? { ...formData, image_url: norm } : formData;
+                      if (norm !== formData.image_url) setFormData(next);
+                      validateSingleField('image_url', next);
                     }}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('image_url')}`}
                   />
+                  {errText('image_url')}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">

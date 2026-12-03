@@ -21,6 +21,10 @@ import {
   normalizeEventImageUrl,
   handleEventImageError
 } from '../lib/image.js';
+import {
+  validateRegistrationForm,
+  validateLookupPhoneOrTicket
+} from '../lib/eventValidation.js';
 import { getToken } from '../lib/session.js';
 import { getCurrentUser } from '../lib/authService.js';
 import Spinner from '../components/Spinner.jsx';
@@ -102,13 +106,35 @@ export default function Events() {
   const [regSuccessData, setRegSuccessData] = useState(null);
   const [successQrs, setSuccessQrs] = useState({});
   const [regError, setRegError] = useState('');
+  const [regFieldErrors, setRegFieldErrors] = useState({});
   const [showQrLookupMode, setShowQrLookupMode] = useState(false);
   const [qrLookupPhone, setQrLookupPhone] = useState('');
+  const [qrLookupFieldError, setQrLookupFieldError] = useState('');
   const [lookingUpQr, setLookingUpQr] = useState(false);
+
+  const clearRegFieldError = (key) => {
+    setRegFieldErrors(prev => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const validateRegSingleField = (key, nextData = regForm) => {
+    const res = validateRegistrationForm(nextData);
+    setRegFieldErrors(prev => {
+      const next = { ...prev };
+      if (res.errors[key]) next[key] = res.errors[key];
+      else delete next[key];
+      return next;
+    });
+  };
 
   // Checkout Modal State
   const [checkoutModalEvent, setCheckoutModalEvent] = useState(null);
   const [checkoutPhone, setCheckoutPhone] = useState('');
+  const [checkoutFieldError, setCheckoutFieldError] = useState('');
   const [checkoutMultipleAttendees, setCheckoutMultipleAttendees] = useState(null);
   const [checkoutSelectedTicketId, setCheckoutSelectedTicketId] = useState('');
   const [checkoutRating, setCheckoutRating] = useState(5);
@@ -120,6 +146,7 @@ export default function Events() {
   // Certificate Modal State
   const [certModalEvent, setCertModalEvent] = useState(null);
   const [certPhone, setCertPhone] = useState('');
+  const [certFieldError, setCertFieldError] = useState('');
   const [certMultipleAttendees, setCertMultipleAttendees] = useState(null);
   const [certSelectedTicketId, setCertSelectedTicketId] = useState('');
   const [lookingUpCert, setLookingUpCert] = useState(false);
@@ -245,6 +272,8 @@ export default function Events() {
       extra_members: []
     });
     setRegError('');
+    setRegFieldErrors({});
+    setQrLookupFieldError('');
     setRegSuccessData(null);
     setShowQrLookupMode(Boolean(openQrTab));
     setQrLookupPhone(profile.phone || '');
@@ -264,6 +293,8 @@ export default function Events() {
       extra_members: []
     });
     setRegError('');
+    setRegFieldErrors({});
+    setQrLookupFieldError('');
     setRegSuccessData(null);
     setShowQrLookupMode(Boolean(openQrTab));
     setQrLookupPhone('');
@@ -279,6 +310,7 @@ export default function Events() {
   };
 
   const handleUpdateExtraMember = (index, field, val) => {
+    clearRegFieldError(`extra_members.${index}.${field}`);
     setRegForm(prev => {
       const updated = [...prev.extra_members];
       updated[index] = { ...updated[index], [field]: val };
@@ -287,6 +319,13 @@ export default function Events() {
   };
 
   const handleRemoveExtraMember = (index) => {
+    setRegFieldErrors(prev => {
+      const next = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        if (!k.startsWith('extra_members.')) next[k] = v;
+      });
+      return next;
+    });
     setRegForm(prev => ({
       ...prev,
       extra_members: prev.extra_members.filter((_, i) => i !== index)
@@ -313,13 +352,16 @@ export default function Events() {
   const handleLookupExistingQr = async (e) => {
     e.preventDefault();
     if (!registerModalEvent) return;
-    if (!qrLookupPhone.trim()) {
-      setRegError('Please enter the mobile phone number used during registration.');
+    const phoneCheck = validateLookupPhoneOrTicket(qrLookupPhone, { allowTicketId: false });
+    if (!phoneCheck.ok) {
+      setQrLookupFieldError(phoneCheck.error);
+      setRegError(phoneCheck.error);
       return;
     }
 
     setLookingUpQr(true);
     setRegError('');
+    setQrLookupFieldError('');
     const res = await lookupEventPasses(registerModalEvent.id, qrLookupPhone.trim());
     setLookingUpQr(false);
 
@@ -340,25 +382,17 @@ export default function Events() {
     e.preventDefault();
     if (!registerModalEvent) return;
 
-    if (!regForm.name.trim() || !regForm.phone.trim() || !regForm.email.trim()) {
-      setRegError('Please provide your name, phone number, and a valid email address.');
-      return;
-    }
-
-    if (!regForm.district || !regForm.district.trim()) {
-      setRegError('Please select your district.');
-      return;
-    }
-
-    const cleanPrimaryPhone = regForm.phone.replace(/\D/g, '').slice(-10);
-    const cleanEmergencyPhone = (regForm.emergency_phone || '').replace(/\D/g, '').slice(-10);
-    if (cleanEmergencyPhone && cleanPrimaryPhone && cleanEmergencyPhone === cleanPrimaryPhone) {
-      setRegError('Emergency phone number cannot be the same as your primary mobile phone number.');
+    const validation = validateRegistrationForm(regForm);
+    if (!validation.valid) {
+      setRegFieldErrors(validation.errors);
+      setRegError(validation.firstError || 'Please fix the highlighted fields below.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
     setSubmittingReg(true);
     setRegError('');
+    setRegFieldErrors({});
 
     const res = await registerForEvent(registerModalEvent.id, {
       name: regForm.name.trim(),
@@ -383,7 +417,9 @@ export default function Events() {
         registered_count: res.data?.registered_count ?? ((e.registered_count || 0) + 1)
       } : e));
     } else {
+      if (res.data?.fieldErrors) setRegFieldErrors(res.data.fieldErrors);
       setRegError(res.data?.error || 'Registration could not be completed. Please try again.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -397,13 +433,18 @@ export default function Events() {
       return;
     }
 
-    if (!checkoutPhone.trim() && !checkoutSelectedTicketId) {
-      setCheckoutError('Please enter your registered mobile number or ticket ID.');
-      return;
+    if (!checkoutSelectedTicketId) {
+      const check = validateLookupPhoneOrTicket(checkoutPhone, { allowTicketId: true });
+      if (!check.ok) {
+        setCheckoutFieldError(check.error);
+        setCheckoutError(check.error);
+        return;
+      }
     }
 
     setSubmittingCheckout(true);
     setCheckoutError('');
+    setCheckoutFieldError('');
     setCheckoutSuccessMsg('');
 
     const res = await submitCheckout(checkoutModalEvent.id, {
@@ -447,13 +488,18 @@ export default function Events() {
         ? { ticket_id: certSelectedTicketId }
         : { phone: certPhone.trim() });
 
-    if (!lookupQuery.phone && !lookupQuery.ticket_id) {
-      setCertError('Please enter your registered mobile number or ticket ID.');
-      return;
+    if (!lookupQuery.ticket_id) {
+      const check = validateLookupPhoneOrTicket(certPhone, { allowTicketId: true });
+      if (!check.ok) {
+        setCertFieldError(check.error);
+        setCertError(check.error);
+        return;
+      }
     }
 
     setLookingUpCert(true);
     setCertError('');
+    setCertFieldError('');
     setCertResult(null);
 
     const res = await lookupCertificate(certModalEvent.id, lookupQuery);
@@ -1155,7 +1201,7 @@ export default function Events() {
                   </div>
                 </div>
               ) : showQrLookupMode ? (
-                <form onSubmit={handleLookupExistingQr} className="p-6 sm:p-8 max-w-xl mx-auto space-y-4">
+                <form onSubmit={handleLookupExistingQr} noValidate className="p-6 sm:p-8 max-w-xl mx-auto space-y-4">
                   {regError && (
                     <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
                       {regError}
@@ -1172,10 +1218,23 @@ export default function Events() {
                       type="tel"
                       required
                       value={qrLookupPhone}
-                      onChange={e => setQrLookupPhone(e.target.value)}
+                      onChange={e => {
+                        setQrLookupPhone(e.target.value);
+                        setQrLookupFieldError('');
+                        setRegError('');
+                      }}
+                      onBlur={() => {
+                        const c = validateLookupPhoneOrTicket(qrLookupPhone, { allowTicketId: false });
+                        setQrLookupFieldError(c.ok ? '' : c.error);
+                      }}
                       placeholder="e.g. 9840112233"
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2.5 text-sm focus:border-brand-green focus:outline-none"
+                      className={`w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none ${
+                        qrLookupFieldError ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                      }`}
                     />
+                    {qrLookupFieldError && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{qrLookupFieldError}</p>
+                    )}
                   </div>
                   <div className="flex items-center justify-end gap-3 pt-2">
                     <button
@@ -1196,7 +1255,7 @@ export default function Events() {
                   </div>
                 </form>
               ) : (
-                <form onSubmit={handleSubmitRegistration} className="p-6 sm:p-8 space-y-5">
+                <form onSubmit={handleSubmitRegistration} noValidate className="p-6 sm:p-8 space-y-5">
                   {regError && (
                     <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
                       {regError}
@@ -1212,24 +1271,43 @@ export default function Events() {
                         type="text"
                         required
                         value={regForm.name}
-                        onChange={e => setRegForm({ ...regForm, name: e.target.value })}
+                        onChange={e => {
+                          clearRegFieldError('name');
+                          setRegForm({ ...regForm, name: e.target.value });
+                        }}
+                        onBlur={() => validateRegSingleField('name')}
                         placeholder="Your full name"
-                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                          regFieldErrors.name ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                        }`}
                       />
+                      {regFieldErrors.name && (
+                        <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors.name}</p>
+                      )}
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-neutral-ink mb-1">
-                        Mobile Phone <span className="text-red-500">*</span>
+                        Mobile Phone (10-digit) <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="tel"
                         required
                         value={regForm.phone}
-                        onChange={e => setRegForm({ ...regForm, phone: e.target.value })}
+                        onChange={e => {
+                          clearRegFieldError('phone');
+                          clearRegFieldError('emergency_phone');
+                          setRegForm({ ...regForm, phone: e.target.value });
+                        }}
+                        onBlur={() => validateRegSingleField('phone')}
                         placeholder="e.g. 9840112233"
-                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                          regFieldErrors.phone ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                        }`}
                       />
+                      {regFieldErrors.phone && (
+                        <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors.phone}</p>
+                      )}
                     </div>
 
                     <div>
@@ -1240,10 +1318,19 @@ export default function Events() {
                         type="email"
                         required
                         value={regForm.email}
-                        onChange={e => setRegForm({ ...regForm, email: e.target.value })}
+                        onChange={e => {
+                          clearRegFieldError('email');
+                          setRegForm({ ...regForm, email: e.target.value });
+                        }}
+                        onBlur={() => validateRegSingleField('email')}
                         placeholder="name@example.com"
-                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                          regFieldErrors.email ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                        }`}
                       />
+                      {regFieldErrors.email && (
+                        <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors.email}</p>
+                      )}
                     </div>
 
                     <div>
@@ -1253,14 +1340,23 @@ export default function Events() {
                       <select
                         required
                         value={regForm.district}
-                        onChange={e => setRegForm({ ...regForm, district: e.target.value })}
-                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none bg-white"
+                        onChange={e => {
+                          clearRegFieldError('district');
+                          setRegForm({ ...regForm, district: e.target.value });
+                        }}
+                        onBlur={() => validateRegSingleField('district')}
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none bg-white ${
+                          regFieldErrors.district ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                        }`}
                       >
                         <option value="">-- Select District --</option>
                         {TN_DISTRICTS.filter(d => d !== 'All Districts').map(d => (
                           <option key={d} value={d}>{d}</option>
                         ))}
                       </select>
+                      {regFieldErrors.district && (
+                        <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors.district}</p>
+                      )}
                     </div>
 
                     <div>
@@ -1270,10 +1366,19 @@ export default function Events() {
                       <input
                         type="tel"
                         value={regForm.emergency_phone}
-                        onChange={e => setRegForm({ ...regForm, emergency_phone: e.target.value })}
+                        onChange={e => {
+                          clearRegFieldError('emergency_phone');
+                          setRegForm({ ...regForm, emergency_phone: e.target.value });
+                        }}
+                        onBlur={() => validateRegSingleField('emergency_phone')}
                         placeholder="Must differ from primary mobile"
-                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                          regFieldErrors.emergency_phone ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                        }`}
                       />
+                      {regFieldErrors.emergency_phone && (
+                        <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors.emergency_phone}</p>
+                      )}
                     </div>
 
                     <div>
@@ -1283,10 +1388,19 @@ export default function Events() {
                       <input
                         type="text"
                         value={regForm.address}
-                        onChange={e => setRegForm({ ...regForm, address: e.target.value })}
+                        onChange={e => {
+                          clearRegFieldError('address');
+                          setRegForm({ ...regForm, address: e.target.value });
+                        }}
+                        onBlur={() => validateRegSingleField('address')}
                         placeholder="Door no, street, locality, pincode..."
-                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                          regFieldErrors.address ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                        }`}
                       />
+                      {regFieldErrors.address && (
+                        <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors.address}</p>
+                      )}
                     </div>
                   </div>
 
@@ -1322,36 +1436,60 @@ export default function Events() {
 
                     {regForm.extra_members.map((m, idx) => (
                       <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                        <input
-                          type="text"
-                          placeholder={`Member #${idx + 1} Name`}
-                          value={m.name}
-                          onChange={e => handleUpdateExtraMember(idx, 'name', e.target.value)}
-                          className="rounded-lg border border-neutral-muted/30 px-3 py-2 text-xs focus:border-brand-green focus:outline-none bg-white"
-                        />
-                        <input
-                          type="tel"
-                          placeholder="Phone Number"
-                          value={m.phone}
-                          onChange={e => handleUpdateExtraMember(idx, 'phone', e.target.value)}
-                          className="rounded-lg border border-neutral-muted/30 px-3 py-2 text-xs focus:border-brand-green focus:outline-none bg-white"
-                        />
-                        <div className="flex gap-2">
+                        <div>
                           <input
-                            type="email"
-                            placeholder="Mail ID"
-                            value={m.email || ''}
-                            onChange={e => handleUpdateExtraMember(idx, 'email', e.target.value)}
-                            className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-xs focus:border-brand-green focus:outline-none bg-white"
+                            type="text"
+                            placeholder={`Member #${idx + 1} Name *`}
+                            value={m.name}
+                            onChange={e => handleUpdateExtraMember(idx, 'name', e.target.value)}
+                            onBlur={() => validateRegSingleField(`extra_members.${idx}.name`)}
+                            className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none bg-white ${
+                              regFieldErrors[`extra_members.${idx}.name`] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                            }`}
                           />
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveExtraMember(idx)}
-                            className="text-red-500 hover:text-red-700 font-bold px-2.5 text-sm"
-                            title="Remove Member"
-                          >
-                            &times;
-                          </button>
+                          {regFieldErrors[`extra_members.${idx}.name`] && (
+                            <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors[`extra_members.${idx}.name`]}</p>
+                          )}
+                        </div>
+                        <div>
+                          <input
+                            type="tel"
+                            placeholder="Phone Number (10-digit) *"
+                            value={m.phone}
+                            onChange={e => handleUpdateExtraMember(idx, 'phone', e.target.value)}
+                            onBlur={() => validateRegSingleField(`extra_members.${idx}.phone`)}
+                            className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none bg-white ${
+                              regFieldErrors[`extra_members.${idx}.phone`] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                            }`}
+                          />
+                          {regFieldErrors[`extra_members.${idx}.phone`] && (
+                            <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors[`extra_members.${idx}.phone`]}</p>
+                          )}
+                        </div>
+                        <div>
+                          <div className="flex gap-2">
+                            <input
+                              type="email"
+                              placeholder="Mail ID (optional)"
+                              value={m.email || ''}
+                              onChange={e => handleUpdateExtraMember(idx, 'email', e.target.value)}
+                              onBlur={() => validateRegSingleField(`extra_members.${idx}.email`)}
+                              className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none bg-white ${
+                                regFieldErrors[`extra_members.${idx}.email`] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExtraMember(idx)}
+                              className="text-red-500 hover:text-red-700 font-bold px-2.5 text-sm"
+                              title="Remove Member"
+                            >
+                              &times;
+                            </button>
+                          </div>
+                          {regFieldErrors[`extra_members.${idx}.email`] && (
+                            <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors[`extra_members.${idx}.email`]}</p>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1422,7 +1560,7 @@ export default function Events() {
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleSubmitCheckout} className="space-y-4">
+                <form onSubmit={handleSubmitCheckout} noValidate className="space-y-4">
                   {checkoutError && (
                     <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
                       {checkoutError}
@@ -1440,11 +1578,22 @@ export default function Events() {
                       value={checkoutPhone}
                       onChange={e => {
                         setCheckoutPhone(e.target.value);
+                        setCheckoutFieldError('');
+                        setCheckoutError('');
                         setCheckoutMultipleAttendees(null);
                         setCheckoutSelectedTicketId('');
                       }}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onBlur={() => {
+                        const c = validateLookupPhoneOrTicket(checkoutPhone, { allowTicketId: true });
+                        setCheckoutFieldError(c.ok ? '' : c.error);
+                      }}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                        checkoutFieldError ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                      }`}
                     />
+                    {checkoutFieldError && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{checkoutFieldError}</p>
+                    )}
                   </div>
 
                   {checkoutMultipleAttendees && checkoutMultipleAttendees.length > 0 && (
@@ -1595,7 +1744,7 @@ export default function Events() {
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleLookupCertificate} className="space-y-4">
+                <form onSubmit={handleLookupCertificate} noValidate className="space-y-4">
                   <p className="text-xs text-neutral-600">
                     Certificates are released to participants who completed event attendance and checkout before checkout closed. Enter your registered mobile number or ticket ID below:
                   </p>
@@ -1610,11 +1759,22 @@ export default function Events() {
                       value={certPhone}
                       onChange={e => {
                         setCertPhone(e.target.value);
+                        setCertFieldError('');
+                        setCertError('');
                         setCertMultipleAttendees(null);
                         setCertSelectedTicketId('');
                       }}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onBlur={() => {
+                        const c = validateLookupPhoneOrTicket(certPhone, { allowTicketId: true });
+                        setCertFieldError(c.ok ? '' : c.error);
+                      }}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                        certFieldError ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                      }`}
                     />
+                    {certFieldError && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{certFieldError}</p>
+                    )}
                   </div>
 
                   {certMultipleAttendees && certMultipleAttendees.length > 0 && (

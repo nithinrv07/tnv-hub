@@ -33,6 +33,10 @@ import {
   normalizeEventImageUrl,
   handleEventImageError
 } from '../lib/image.js';
+import {
+  validateEventForm,
+  validateOrganiserQuickEditForm
+} from '../lib/eventValidation.js';
 import OrganiserSearchInput from '../components/OrganiserSearchInput.jsx';
 import {
   getTasks,
@@ -201,6 +205,26 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
   const [showProposalModal, setShowProposalModal] = useState(false);
   const [submittingProposal, setSubmittingProposal] = useState(false);
   const [proposalError, setProposalError] = useState('');
+  const [proposalFieldErrors, setProposalFieldErrors] = useState({});
+
+  const clearPropErr = (key) => {
+    setProposalFieldErrors(prev => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const validatePropField = (key, nextData = proposalForm) => {
+    const res = validateEventForm(nextData, { isEdit: false });
+    setProposalFieldErrors(prev => {
+      const next = { ...prev };
+      if (res.errors[key]) next[key] = res.errors[key];
+      else delete next[key];
+      return next;
+    });
+  };
   const [proposalForm, setProposalForm] = useState({
     title: '',
     category: 'Palm seed plantation',
@@ -285,6 +309,26 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
   });
   const [savingEdit, setSavingEdit] = useState(false);
   const [editEventError, setEditEventError] = useState('');
+  const [editEventFieldErrors, setEditEventFieldErrors] = useState({});
+
+  const clearEditErr = (key) => {
+    setEditEventFieldErrors(prev => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const validateEditField = (key, nextData = editEventForm) => {
+    const res = validateOrganiserQuickEditForm(nextData, editingOrganiserEvt?.registered_count || 0);
+    setEditEventFieldErrors(prev => {
+      const next = { ...prev };
+      if (res.errors[key]) next[key] = res.errors[key];
+      else delete next[key];
+      return next;
+    });
+  };
 
   const handleOpenEditModal = (evt) => {
     setEditingOrganiserEvt(evt);
@@ -300,21 +344,36 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       capacity: evt.capacity || 100
     });
     setEditEventError('');
+    setEditEventFieldErrors({});
   };
 
   const handleSaveEditEvent = async (e) => {
     e.preventDefault();
     if (!editingOrganiserEvt) return;
+    const validation = validateOrganiserQuickEditForm(editEventForm, editingOrganiserEvt.registered_count || 0);
+    if (!validation.valid) {
+      setEditEventFieldErrors(validation.errors);
+      setEditEventError(validation.firstError || 'Please fix the highlighted fields.');
+      return;
+    }
     setSavingEdit(true);
     setEditEventError('');
-    const res = await updateEvent(editingOrganiserEvt.id, editEventForm);
+    setEditEventFieldErrors({});
+    const res = await updateEvent(editingOrganiserEvt.id, {
+      ...editEventForm,
+      title: editEventForm.title.trim(),
+      description: editEventForm.description.trim(),
+      venue: editEventForm.venue.trim(),
+      location_url: editEventForm.location_url.trim()
+    });
     setSavingEdit(false);
     if (res.ok) {
-      setMsg(`Drive "${editEventForm.title}" updated successfully!`);
+      setMsg(`Drive "${editEventForm.title.trim()}" updated successfully!`);
       setEditingOrganiserEvt(null);
       fetchFeed(false);
       setTimeout(() => setMsg(''), 4000);
     } else {
+      if (res.data?.fieldErrors) setEditEventFieldErrors(res.data.fieldErrors);
       setEditEventError(res.data?.error || 'Failed to update event details.');
     }
   };
@@ -468,31 +527,23 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       ]
     });
     setProposalError('');
+    setProposalFieldErrors({});
     setShowProposalModal(true);
   };
 
   const handleSubmitProposal = async (e) => {
     e.preventDefault();
-    if (!proposalForm.title.trim()) {
-      setProposalError('Event title is required.');
-      return;
-    }
-    if (!proposalForm.district || !proposalForm.district.trim()) {
-      setProposalError('District is required.');
-      return;
-    }
-    if (!proposalForm.start_date) {
-      setProposalError('Start date is required.');
-      return;
-    }
-    const validOrganisers = proposalForm.organisers.filter(p => p.name && p.name.trim());
-    if (validOrganisers.length < 2) {
-      setProposalError('Please provide at least two organisers for the drive.');
+    const validation = validateEventForm(proposalForm, { isEdit: false });
+    if (!validation.valid) {
+      setProposalFieldErrors(validation.errors);
+      setProposalError(validation.firstError || 'Please fix the highlighted validation errors.');
       return;
     }
 
+    const validOrganisers = proposalForm.organisers.filter(p => p.name && p.name.trim());
     setSubmittingProposal(true);
     setProposalError('');
+    setProposalFieldErrors({});
 
     const parsedCap = proposalForm.capacity === '' || proposalForm.capacity == null
       ? 0
@@ -507,7 +558,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       wing: proposalForm.department.trim(),
       description: proposalForm.description.trim(),
       district: proposalForm.district.trim(),
-      venue: proposalForm.venue.trim() || 'TNV Community Center',
+      venue: proposalForm.venue.trim(),
       capacity: parsedCap,
       image_url: normalizedImg,
       banner_url: normalizedImg,
@@ -526,6 +577,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       fetchFeed(false);
       setTimeout(() => setMsg(''), 6000);
     } else {
+      if (res.data?.fieldErrors) setProposalFieldErrors(res.data.fieldErrors);
       setProposalError(res.data?.error || 'Failed to submit event proposal.');
     }
   };
@@ -1302,7 +1354,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
               </button>
             </div>
 
-            <form onSubmit={handleSubmitProposal} className="flex flex-col flex-1 overflow-hidden">
+            <form onSubmit={handleSubmitProposal} noValidate className="flex flex-col flex-1 overflow-hidden">
               <div className="px-6 py-5 overflow-y-auto space-y-4 flex-1">
                 {proposalError && (
                   <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
@@ -1319,54 +1371,89 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     required
                     placeholder="e.g. Madurai Palm Seed Plantation Drive"
                     value={proposalForm.title}
-                    onChange={e => setProposalForm({ ...proposalForm, title: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearPropErr('title');
+                      setProposalForm({ ...proposalForm, title: e.target.value });
+                    }}
+                    onBlur={() => validatePropField('title')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                      proposalFieldErrors.title ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                    }`}
                   />
+                  {proposalFieldErrors.title && (
+                    <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.title}</p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Event Category
+                      Event Category <span className="text-red-500">*</span>
                     </label>
                     <select
                       value={proposalForm.category}
-                      onChange={e => setProposalForm({ ...proposalForm, category: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('category');
+                        setProposalForm({ ...proposalForm, category: e.target.value });
+                      }}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                        proposalFieldErrors.category ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     >
                       {EVENT_CATEGORIES.map(c => (
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
+                    {proposalFieldErrors.category && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.category}</p>
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      TNV Department
+                      TNV Department <span className="text-red-500">*</span>
                     </label>
                     <select
                       value={proposalForm.department}
-                      onChange={e => setProposalForm({ ...proposalForm, department: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('department');
+                        setProposalForm({ ...proposalForm, department: e.target.value });
+                      }}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                        proposalFieldErrors.department ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     >
                       {EVENT_DEPARTMENTS.map(d => (
                         <option key={d} value={d}>{d}</option>
                       ))}
                     </select>
+                    {proposalFieldErrors.department && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.department}</p>
+                    )}
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Description & Agenda
+                    Description &amp; Agenda <span className="text-red-500">*</span>
                   </label>
                   <textarea
                     rows={3}
-                    placeholder="Describe the initiative, volunteer tasks, gathering points, target impact..."
+                    required
+                    placeholder="Describe the initiative, volunteer tasks, gathering points, target impact (min 10 characters)..."
                     value={proposalForm.description}
-                    onChange={e => setProposalForm({ ...proposalForm, description: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearPropErr('description');
+                      setProposalForm({ ...proposalForm, description: e.target.value });
+                    }}
+                    onBlur={() => validatePropField('description')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                      proposalFieldErrors.description ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                    }`}
                   />
+                  {proposalFieldErrors.description && (
+                    <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.description}</p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1377,27 +1464,46 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     <select
                       required
                       value={proposalForm.district}
-                      onChange={e => setProposalForm({ ...proposalForm, district: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('district');
+                        setProposalForm({ ...proposalForm, district: e.target.value });
+                      }}
+                      onBlur={() => validatePropField('district')}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                        proposalFieldErrors.district ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     >
                       <option value="">-- Select District --</option>
                       {TN_DISTRICTS_LIST.filter(d => d !== 'All Districts').map(d => (
                         <option key={d} value={d}>{d}</option>
                       ))}
                     </select>
+                    {proposalFieldErrors.district && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.district}</p>
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Venue Address
+                      Venue Address <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="text"
+                      required
                       placeholder="e.g. Vaigai Riverbank, Madurai"
                       value={proposalForm.venue}
-                      onChange={e => setProposalForm({ ...proposalForm, venue: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('venue');
+                        setProposalForm({ ...proposalForm, venue: e.target.value });
+                      }}
+                      onBlur={() => validatePropField('venue')}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                        proposalFieldErrors.venue ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {proposalFieldErrors.venue && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.venue}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1409,9 +1515,18 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     type="url"
                     placeholder="https://maps.google.com/?q=..."
                     value={proposalForm.location_url}
-                    onChange={e => setProposalForm({ ...proposalForm, location_url: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearPropErr('location_url');
+                      setProposalForm({ ...proposalForm, location_url: e.target.value });
+                    }}
+                    onBlur={() => validatePropField('location_url')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                      proposalFieldErrors.location_url ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                    }`}
                   />
+                  {proposalFieldErrors.location_url && (
+                    <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.location_url}</p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1423,9 +1538,19 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                       type="date"
                       required
                       value={proposalForm.start_date}
-                      onChange={e => setProposalForm({ ...proposalForm, start_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('start_date');
+                        clearPropErr('end_date');
+                        setProposalForm({ ...proposalForm, start_date: e.target.value });
+                      }}
+                      onBlur={() => validatePropField('start_date')}
+                      className={`w-full rounded-lg border px-2 py-1.5 text-xs focus:outline-none ${
+                        proposalFieldErrors.start_date ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {proposalFieldErrors.start_date && (
+                      <p className="mt-1 text-[0.625rem] font-medium text-red-600">{proposalFieldErrors.start_date}</p>
+                    )}
                   </div>
 
                   <div>
@@ -1435,9 +1560,19 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     <input
                       type="date"
                       value={proposalForm.end_date}
-                      onChange={e => setProposalForm({ ...proposalForm, end_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('end_date');
+                        clearPropErr('end_time');
+                        setProposalForm({ ...proposalForm, end_date: e.target.value });
+                      }}
+                      onBlur={() => validatePropField('end_date')}
+                      className={`w-full rounded-lg border px-2 py-1.5 text-xs focus:outline-none ${
+                        proposalFieldErrors.end_date ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {proposalFieldErrors.end_date && (
+                      <p className="mt-1 text-[0.625rem] font-medium text-red-600">{proposalFieldErrors.end_date}</p>
+                    )}
                   </div>
 
                   <div>
@@ -1447,9 +1582,19 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     <input
                       type="time"
                       value={proposalForm.start_time}
-                      onChange={e => setProposalForm({ ...proposalForm, start_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('start_time');
+                        clearPropErr('end_time');
+                        setProposalForm({ ...proposalForm, start_time: e.target.value });
+                      }}
+                      onBlur={() => validatePropField('start_time')}
+                      className={`w-full rounded-lg border px-2 py-1.5 text-xs focus:outline-none ${
+                        proposalFieldErrors.start_time ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {proposalFieldErrors.start_time && (
+                      <p className="mt-1 text-[0.625rem] font-medium text-red-600">{proposalFieldErrors.start_time}</p>
+                    )}
                   </div>
 
                   <div>
@@ -1459,9 +1604,18 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     <input
                       type="time"
                       value={proposalForm.end_time}
-                      onChange={e => setProposalForm({ ...proposalForm, end_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearPropErr('end_time');
+                        setProposalForm({ ...proposalForm, end_time: e.target.value });
+                      }}
+                      onBlur={() => validatePropField('end_time')}
+                      className={`w-full rounded-lg border px-2 py-1.5 text-xs focus:outline-none ${
+                        proposalFieldErrors.end_time ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {proposalFieldErrors.end_time && (
+                      <p className="mt-1 text-[0.625rem] font-medium text-red-600">{proposalFieldErrors.end_time}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1488,6 +1642,10 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     </button>
                   </div>
 
+                  {proposalFieldErrors.organisers && (
+                    <p className="text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.organisers}</p>
+                  )}
+
                   <div className="space-y-2">
                     {proposalForm.organisers.map((person, index) => (
                       <div key={index} className="p-3 rounded-xl border border-neutral-200 bg-neutral-50/60 space-y-2">
@@ -1496,10 +1654,13 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                           {proposalForm.organisers.length > 2 && (
                             <button
                               type="button"
-                              onClick={() => setProposalForm({
-                                ...proposalForm,
-                                organisers: proposalForm.organisers.filter((_, i) => i !== index)
-                              })}
+                              onClick={() => {
+                                setProposalFieldErrors({});
+                                setProposalForm({
+                                  ...proposalForm,
+                                  organisers: proposalForm.organisers.filter((_, i) => i !== index)
+                                });
+                              }}
                               className="text-red-600 hover:text-red-800"
                             >
                               Remove
@@ -1507,27 +1668,38 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                           )}
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <OrganiserSearchInput
-                            required
-                            value={person.name}
-                            onChange={val => {
-                              const updated = [...proposalForm.organisers];
-                              updated[index] = { ...updated[index], name: val };
-                              setProposalForm({ ...proposalForm, organisers: updated });
-                            }}
-                            onSelectMember={member => {
-                              const updated = [...proposalForm.organisers];
-                              updated[index] = {
-                                ...updated[index],
-                                name: member.name || '',
-                                designation: member.designation || updated[index].designation || (index === 0 ? 'Lead Coordinator' : 'Co-Organiser'),
-                                phone: member.phone || updated[index].phone || '',
-                                email: member.email || updated[index].email || '',
-                                user_id: member.id || ''
-                              };
-                              setProposalForm({ ...proposalForm, organisers: updated });
-                            }}
-                          />
+                          <div>
+                            <OrganiserSearchInput
+                              required
+                              value={person.name}
+                              onChange={val => {
+                                clearPropErr(`organisers.${index}.name`);
+                                clearPropErr('organisers');
+                                const updated = [...proposalForm.organisers];
+                                updated[index] = { ...updated[index], name: val };
+                                setProposalForm({ ...proposalForm, organisers: updated });
+                              }}
+                              onSelectMember={member => {
+                                clearPropErr(`organisers.${index}.name`);
+                                clearPropErr(`organisers.${index}.phone`);
+                                clearPropErr(`organisers.${index}.email`);
+                                clearPropErr('organisers');
+                                const updated = [...proposalForm.organisers];
+                                updated[index] = {
+                                  ...updated[index],
+                                  name: member.name || '',
+                                  designation: member.designation || updated[index].designation || (index === 0 ? 'Lead Coordinator' : 'Co-Organiser'),
+                                  phone: member.phone || updated[index].phone || '',
+                                  email: member.email || updated[index].email || '',
+                                  user_id: member.id || ''
+                                };
+                                setProposalForm({ ...proposalForm, organisers: updated });
+                              }}
+                            />
+                            {proposalFieldErrors[`organisers.${index}.name`] && (
+                              <p className="mt-1 text-[0.625rem] font-medium text-red-600">{proposalFieldErrors[`organisers.${index}.name`]}</p>
+                            )}
+                          </div>
                           <input
                             type="text"
                             placeholder="Role / Designation *"
@@ -1539,29 +1711,48 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                             }}
                             className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
                           />
-                          <input
-                            type="tel"
-                            required
-                            placeholder="Phone Number *"
-                            value={person.phone || ''}
-                            onChange={e => {
-                              const updated = [...proposalForm.organisers];
-                              updated[index].phone = e.target.value;
-                              setProposalForm({ ...proposalForm, organisers: updated });
-                            }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                          />
-                          <input
-                            type="email"
-                            placeholder="Email ID"
-                            value={person.email || ''}
-                            onChange={e => {
-                              const updated = [...proposalForm.organisers];
-                              updated[index].email = e.target.value;
-                              setProposalForm({ ...proposalForm, organisers: updated });
-                            }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                          />
+                          <div>
+                            <input
+                              type="tel"
+                              required
+                              placeholder="Phone Number (10-digit) *"
+                              value={person.phone || ''}
+                              onChange={e => {
+                                clearPropErr(`organisers.${index}.phone`);
+                                clearPropErr('organisers');
+                                const updated = [...proposalForm.organisers];
+                                updated[index].phone = e.target.value;
+                                setProposalForm({ ...proposalForm, organisers: updated });
+                              }}
+                              onBlur={() => validatePropField(`organisers.${index}.phone`)}
+                              className={`w-full rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${
+                                proposalFieldErrors[`organisers.${index}.phone`] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                              }`}
+                            />
+                            {proposalFieldErrors[`organisers.${index}.phone`] && (
+                              <p className="mt-1 text-[0.625rem] font-medium text-red-600">{proposalFieldErrors[`organisers.${index}.phone`]}</p>
+                            )}
+                          </div>
+                          <div>
+                            <input
+                              type="email"
+                              placeholder="Email ID"
+                              value={person.email || ''}
+                              onChange={e => {
+                                clearPropErr(`organisers.${index}.email`);
+                                const updated = [...proposalForm.organisers];
+                                updated[index].email = e.target.value;
+                                setProposalForm({ ...proposalForm, organisers: updated });
+                              }}
+                              onBlur={() => validatePropField(`organisers.${index}.email`)}
+                              className={`w-full rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${
+                                proposalFieldErrors[`organisers.${index}.email`] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                              }`}
+                            />
+                            {proposalFieldErrors[`organisers.${index}.email`] && (
+                              <p className="mt-1 text-[0.625rem] font-medium text-red-600">{proposalFieldErrors[`organisers.${index}.email`]}</p>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1573,7 +1764,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                   <div className="flex items-center justify-between">
                     <div>
                       <label className="block text-xs font-bold text-neutral-ink">
-                        Special Guests & Dignitaries
+                        Special Guests &amp; Dignitaries
                       </label>
                       <p className="text-[0.6875rem] text-neutral-muted">
                         Highlighted with Name, Designation, and Organization.
@@ -1593,54 +1784,66 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
 
                   <div className="space-y-2">
                     {proposalForm.guests.map((guest, index) => (
-                      <div key={index} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center bg-neutral-50/60 p-2.5 rounded-xl border border-neutral-200">
-                        <input
-                          type="text"
-                          placeholder="Guest Name"
-                          value={guest.name}
-                          onChange={e => {
-                            const updated = [...proposalForm.guests];
-                            updated[index].name = e.target.value;
-                            setProposalForm({ ...proposalForm, guests: updated });
-                          }}
-                          className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Designation (e.g. Chief Guest)"
-                          value={guest.designation}
-                          onChange={e => {
-                            const updated = [...proposalForm.guests];
-                            updated[index].designation = e.target.value;
-                            setProposalForm({ ...proposalForm, guests: updated });
-                          }}
-                          className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                        />
-                        <div className="flex gap-2">
+                      <div key={index} className="space-y-1">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center bg-neutral-50/60 p-2.5 rounded-xl border border-neutral-200">
                           <input
                             type="text"
-                            placeholder="Organization / Dept"
-                            value={guest.organization}
+                            placeholder="Guest Name"
+                            value={guest.name}
                             onChange={e => {
+                              clearPropErr(`guests.${index}.name`);
                               const updated = [...proposalForm.guests];
-                              updated[index].organization = e.target.value;
+                              updated[index].name = e.target.value;
                               setProposalForm({ ...proposalForm, guests: updated });
                             }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white flex-1"
+                            onBlur={() => validatePropField(`guests.${index}.name`)}
+                            className={`rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${
+                              proposalFieldErrors[`guests.${index}.name`] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300'
+                            }`}
                           />
-                          {proposalForm.guests.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => setProposalForm({
-                                ...proposalForm,
-                                guests: proposalForm.guests.filter((_, i) => i !== index)
-                              })}
-                              className="text-red-500 font-bold px-1.5 hover:text-red-700"
-                            >
-                              &times;
-                            </button>
-                          )}
+                          <input
+                            type="text"
+                            placeholder="Designation (e.g. Chief Guest)"
+                            value={guest.designation}
+                            onChange={e => {
+                              const updated = [...proposalForm.guests];
+                              updated[index].designation = e.target.value;
+                              setProposalForm({ ...proposalForm, guests: updated });
+                            }}
+                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
+                          />
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              placeholder="Organization / Dept"
+                              value={guest.organization}
+                              onChange={e => {
+                                const updated = [...proposalForm.guests];
+                                updated[index].organization = e.target.value;
+                                setProposalForm({ ...proposalForm, guests: updated });
+                              }}
+                              className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white flex-1"
+                            />
+                            {proposalForm.guests.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  clearPropErr(`guests.${index}.name`);
+                                  setProposalForm({
+                                    ...proposalForm,
+                                    guests: proposalForm.guests.filter((_, i) => i !== index)
+                                  });
+                                }}
+                                className="text-red-500 font-bold px-1.5 hover:text-red-700"
+                              >
+                                &times;
+                              </button>
+                            )}
+                          </div>
                         </div>
+                        {proposalFieldErrors[`guests.${index}.name`] && (
+                          <p className="text-[0.625rem] font-medium text-red-600">{proposalFieldErrors[`guests.${index}.name`]}</p>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1655,15 +1858,23 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     type="text"
                     placeholder="https://drive.google.com/file/d/.../view or direct image URL"
                     value={proposalForm.image_url}
-                    onChange={e => setProposalForm({ ...proposalForm, image_url: e.target.value })}
+                    onChange={e => {
+                      clearPropErr('image_url');
+                      setProposalForm({ ...proposalForm, image_url: e.target.value });
+                    }}
                     onBlur={() => {
                       const norm = normalizeEventImageUrl(proposalForm.image_url);
-                      if (norm !== proposalForm.image_url) {
-                        setProposalForm(prev => ({ ...prev, image_url: norm }));
-                      }
+                      const next = norm !== proposalForm.image_url ? { ...proposalForm, image_url: norm } : proposalForm;
+                      if (norm !== proposalForm.image_url) setProposalForm(next);
+                      validatePropField('image_url', next);
                     }}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                      proposalFieldErrors.image_url ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                    }`}
                   />
+                  {proposalFieldErrors.image_url && (
+                    <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{proposalFieldErrors.image_url}</p>
+                  )}
                   <div className="flex items-center gap-2">
                     <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-green-tint text-brand-green-dark text-xs font-bold border border-brand-green/30 hover:bg-emerald-100">
                       <span>📁 Upload Image</span>
@@ -1885,7 +2096,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
               </button>
             </div>
 
-            <form onSubmit={handleSaveEditEvent} className="flex flex-col flex-1 overflow-hidden">
+            <form onSubmit={handleSaveEditEvent} noValidate className="flex flex-col flex-1 overflow-hidden">
               <div className="p-6 overflow-y-auto space-y-4 flex-1">
                 {editEventError && (
                   <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
@@ -1901,21 +2112,40 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     type="text"
                     required
                     value={editEventForm.title}
-                    onChange={e => setEditEventForm({ ...editEventForm, title: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearEditErr('title');
+                      setEditEventForm({ ...editEventForm, title: e.target.value });
+                    }}
+                    onBlur={() => validateEditField('title')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${
+                      editEventFieldErrors.title ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                    }`}
                   />
+                  {editEventFieldErrors.title && (
+                    <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.title}</p>
+                  )}
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Description & Narrative
+                    Description &amp; Narrative *
                   </label>
                   <textarea
                     rows={3}
+                    required
                     value={editEventForm.description}
-                    onChange={e => setEditEventForm({ ...editEventForm, description: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                    onChange={e => {
+                      clearEditErr('description');
+                      setEditEventForm({ ...editEventForm, description: e.target.value });
+                    }}
+                    onBlur={() => validateEditField('description')}
+                    className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                      editEventFieldErrors.description ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                    }`}
                   />
+                  {editEventFieldErrors.description && (
+                    <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.description}</p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1927,9 +2157,18 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                       type="text"
                       required
                       value={editEventForm.venue}
-                      onChange={e => setEditEventForm({ ...editEventForm, venue: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearEditErr('venue');
+                        setEditEventForm({ ...editEventForm, venue: e.target.value });
+                      }}
+                      onBlur={() => validateEditField('venue')}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                        editEventFieldErrors.venue ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {editEventFieldErrors.venue && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.venue}</p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
@@ -1939,9 +2178,18 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                       type="url"
                       placeholder="https://maps.app.goo.gl/..."
                       value={editEventForm.location_url}
-                      onChange={e => setEditEventForm({ ...editEventForm, location_url: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearEditErr('location_url');
+                        setEditEventForm({ ...editEventForm, location_url: e.target.value });
+                      }}
+                      onBlur={() => validateEditField('location_url')}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                        editEventFieldErrors.location_url ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {editEventFieldErrors.location_url && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.location_url}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1954,9 +2202,19 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                       type="date"
                       required
                       value={editEventForm.start_date}
-                      onChange={e => setEditEventForm({ ...editEventForm, start_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearEditErr('start_date');
+                        clearEditErr('end_date');
+                        setEditEventForm({ ...editEventForm, start_date: e.target.value });
+                      }}
+                      onBlur={() => validateEditField('start_date')}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                        editEventFieldErrors.start_date ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {editEventFieldErrors.start_date && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.start_date}</p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
@@ -1965,9 +2223,19 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     <input
                       type="date"
                       value={editEventForm.end_date}
-                      onChange={e => setEditEventForm({ ...editEventForm, end_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearEditErr('end_date');
+                        clearEditErr('end_time');
+                        setEditEventForm({ ...editEventForm, end_date: e.target.value });
+                      }}
+                      onBlur={() => validateEditField('end_date')}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                        editEventFieldErrors.end_date ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {editEventFieldErrors.end_date && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.end_date}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1979,9 +2247,19 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     <input
                       type="time"
                       value={editEventForm.start_time}
-                      onChange={e => setEditEventForm({ ...editEventForm, start_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearEditErr('start_time');
+                        clearEditErr('end_time');
+                        setEditEventForm({ ...editEventForm, start_time: e.target.value });
+                      }}
+                      onBlur={() => validateEditField('start_time')}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                        editEventFieldErrors.start_time ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {editEventFieldErrors.start_time && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.start_time}</p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
@@ -1990,9 +2268,18 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     <input
                       type="time"
                       value={editEventForm.end_time}
-                      onChange={e => setEditEventForm({ ...editEventForm, end_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        clearEditErr('end_time');
+                        setEditEventForm({ ...editEventForm, end_time: e.target.value });
+                      }}
+                      onBlur={() => validateEditField('end_time')}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                        editEventFieldErrors.end_time ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-300 focus:border-brand-green'
+                      }`}
                     />
+                    {editEventFieldErrors.end_time && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{editEventFieldErrors.end_time}</p>
+                    )}
                   </div>
                 </div>
               </div>

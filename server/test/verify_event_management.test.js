@@ -178,8 +178,8 @@ async function runTests() {
     district: 'Chennai',
     venue: 'Marina Beach Service Road, Chennai',
     wing: 'Youth Wing',
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: new Date(Date.now() + 86400000 * 2).toISOString().split('T')[0],
+    start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    end_date: new Date(Date.now() + 86400000 * 2).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
     start_time: '06:30',
     end_time: '23:59',
     capacity: 2,
@@ -242,6 +242,9 @@ async function runTests() {
   const prop2 = await mockRequest('POST', '/api/events', {
     title: 'Duplicate Marathon Drive',
     district: 'Chennai',
+    venue: 'Island Grounds, Chennai',
+    description: 'Secondary marathon coordination drive across central Chennai.',
+    start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
     organisers: [
       { name: 'Kavitha S', phone: '9840111111' },
       { name: 'Ravi Kumar', phone: '9840222222' }
@@ -515,6 +518,8 @@ async function runTests() {
     department: 'Education & Skill Development Department',
     district: 'Chennai',
     venue: 'Anna University',
+    description: 'Archival completed volunteer leadership seminar.',
+    status: 'Completed',
     start_date: '2026-11-10',
     end_date: '2026-11-10',
     start_time: '09:00',
@@ -555,6 +560,9 @@ async function runTests() {
   const singleOrgProposal = await mockRequest('POST', '/api/events', {
     title: 'Solo Organizer Event',
     district: 'Chennai',
+    venue: 'TNV Hall, Chennai',
+    description: 'Single organizer test event proposal description.',
+    start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
     organisers: [{ name: 'Solo Leader', phone: '9840111111' }]
   }, vol1Headers);
   if (singleOrgProposal.status !== 400 || !singleOrgProposal.data.error.includes('2 organisers')) {
@@ -572,6 +580,8 @@ async function runTests() {
   const unlimitedEvtRes = await mockRequest('POST', '/api/events', {
     title: 'Unlimited Drive with Points',
     district: 'Madurai',
+    venue: 'Race Course Grounds, Madurai',
+    description: 'Statewide unlimited volunteer drive with portfolio completion points.',
     capacity: 0,
     points: 75,
     image_url: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
@@ -641,6 +651,7 @@ async function runTests() {
     title: 'Bulk Excel Imported Event',
     district: 'Coimbatore',
     venue: 'CODISSIA Grounds',
+    description: 'Regional community coordination summit in Coimbatore.',
     capacity: 4,
     start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
     end_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
@@ -768,8 +779,98 @@ async function runTests() {
   }
   console.log('✓ Bulk Excel import, member auto-linking, email dispatch, strict capacity, check-in, checkout, and certificate lookup verified.');
 
+  // 18. Comprehensive Input Validation Enforcement (Event Creation, Update & Registration)
+  console.log('\n[TEST 18] Enforcing comprehensive input validation on Event Creation and Registration...');
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const baseValidEvt = {
+    title: 'Validation Suite Drive',
+    category: 'Climate and environment',
+    department: 'Field Operations Department',
+    district: 'Salem',
+    venue: 'Salem Stadium Ground',
+    description: 'Organized civic plantation drive across Salem wards.',
+    start_date: todayStr,
+    end_date: todayStr,
+    start_time: '09:00',
+    end_time: '13:00',
+    capacity: 25,
+    organisers: [
+      { name: 'Arun Kumar', phone: '9840111222', email: 'arun@tnv.org' },
+      { name: 'Divya S', phone: '9840111333', email: 'divya@tnv.org' }
+    ]
+  };
+
+  const invalidEventCases = [
+    { label: 'short title', patch: { title: 'Hi' } },
+    { label: 'missing venue', patch: { venue: '  ' } },
+    { label: 'short description', patch: { description: 'Short' } },
+    { label: 'end_date < start_date', patch: { start_date: '2099-05-10', end_date: '2099-05-09' } },
+    { label: 'same-day end_time <= start_time', patch: { start_time: '14:00', end_time: '10:00' } },
+    { label: 'past start_date for Published', patch: { start_date: '2020-01-01', end_date: '2020-01-01', status: 'Published' } },
+    { label: 'invalid location_url', patch: { location_url: 'ftp://maps.example.com' } },
+    { label: 'negative capacity', patch: { capacity: -5 } },
+    {
+      label: 'invalid organiser phone',
+      patch: {
+        organisers: [
+          { name: 'Arun Kumar', phone: '902' },
+          { name: 'Divya S', phone: '9840111333' }
+        ]
+      }
+    },
+    {
+      label: 'duplicate organiser phone',
+      patch: {
+        organisers: [
+          { name: 'Arun Kumar', phone: '9840111333' },
+          { name: 'Divya S', phone: '9840111333' }
+        ]
+      }
+    },
+    {
+      label: 'invalid organiser email',
+      patch: {
+        organisers: [
+          { name: 'Arun Kumar', phone: '9840111222', email: 'bad-email' },
+          { name: 'Divya S', phone: '9840111333' }
+        ]
+      }
+    }
+  ];
+
+  for (const tc of invalidEventCases) {
+    const r = await mockRequest('POST', '/api/events', { ...baseValidEvt, ...tc.patch }, adminHeaders);
+    if (r.status !== 400 || r.data.ok !== false) {
+      throw new Error(`Expected 400 for invalid event case (${tc.label}), got: ${JSON.stringify(r)}`);
+    }
+  }
+
+  // Create valid event for registration negative cases
+  const valEvtRes = await mockRequest('POST', '/api/events', baseValidEvt, adminHeaders);
+  if (valEvtRes.status !== 201) {
+    throw new Error(`Expected valid event creation to succeed, got: ${JSON.stringify(valEvtRes)}`);
+  }
+  const valEvtId = valEvtRes.data.event.id;
+
+  const invalidRegCases = [
+    { label: 'short mobile 902', body: { name: 'Ramesh S', phone: '902', email: 'r@example.com', district: 'Salem' } },
+    { label: 'non-6-9 mobile', body: { name: 'Ramesh S', phone: '1234567890', email: 'r@example.com', district: 'Salem' } },
+    { label: 'bad email', body: { name: 'Ramesh S', phone: '9840777888', email: 'not-valid', district: 'Salem' } },
+    { label: 'bad emergency phone', body: { name: 'Ramesh S', phone: '9840777888', email: 'r@example.com', district: 'Salem', emergency_phone: '902' } },
+    { label: 'companion bad phone', body: { name: 'Ramesh S', phone: '9840777888', email: 'r@example.com', district: 'Salem', extra_members: [{ name: 'Companion A', phone: '12345', email: '' }] } },
+    { label: 'companion bad email', body: { name: 'Ramesh S', phone: '9840777888', email: 'r@example.com', district: 'Salem', extra_members: [{ name: 'Companion A', phone: '9840777999', email: 'badmail' }] } }
+  ];
+
+  for (const rc of invalidRegCases) {
+    const r = await mockRequest('POST', `/api/events/${valEvtId}/register`, rc.body);
+    if (r.status !== 400 || r.data.ok !== false) {
+      throw new Error(`Expected 400 for invalid registration case (${rc.label}), got: ${JSON.stringify(r)}`);
+    }
+  }
+  console.log('✓ All 11 invalid Event Creation & 6 invalid Registration rules verified with 400 responses.');
+
   console.log('\n===============================================================');
-  console.log('   ALL 17 EVENT MANAGEMENT & COORDINATION TESTS PASSED!        ');
+  console.log('   ALL 18 EVENT MANAGEMENT & VALIDATION TESTS PASSED!          ');
   console.log('===============================================================');
 }
 
