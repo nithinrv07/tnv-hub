@@ -7,6 +7,10 @@
 //                            token") and a verified domain. ZEPTOMAIL_API_URL is the send
 //                            URL shown in your ZeptoMail / CPaaS console for your data
 //                            centre (default https://cpaas.zoho.com/v1.1/email).
+//   MAIL_PROVIDER=smtp       Any SMTP mailbox, e.g. Gmail with an app password.
+//                            Needs SMTP_USER and SMTP_PASS; SMTP_HOST defaults to
+//                            smtp.gmail.com and SMTP_PORT to 465. Gmail allows about
+//                            500 emails a day from a normal account (see smtp.js).
 //   MAIL_PROVIDER=log        Nothing is sent; emails are only written to the log.
 //                            The default when no provider key is set (local development).
 //
@@ -15,6 +19,7 @@
 // and sent by the daily job the next day.
 
 const crypto = require('crypto');
+const { sendSmtp } = require('./smtp.js');
 
 const LOG_KEY = 'sync_email_log';
 const LOG_CAP = 1500;
@@ -23,10 +28,15 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function mailConfig() {
   const env = process.env;
   const explicit = String(env.MAIL_PROVIDER || '').toLowerCase().trim();
-  const provider = ['resend', 'zeptomail', 'log'].includes(explicit)
+  const hasSmtp = Boolean(env.SMTP_USER && env.SMTP_PASS);
+  const provider = ['resend', 'zeptomail', 'smtp', 'log'].includes(explicit)
     ? explicit
-    : env.RESEND_API_KEY ? 'resend' : env.ZEPTOMAIL_TOKEN ? 'zeptomail' : 'log';
-  const from = env.MAIL_FROM || env.EMAIL_FROM || 'Tamil Nadu Volunteers <noreply@tamilnaduvolunteers.org>';
+    : env.RESEND_API_KEY ? 'resend' : env.ZEPTOMAIL_TOKEN ? 'zeptomail' : hasSmtp ? 'smtp' : 'log';
+  // Gmail sends as the signed-in account, so SMTP defaults the sender to SMTP_USER
+  const defaultFrom = provider === 'smtp' && String(env.SMTP_USER || '').includes('@')
+    ? `Tamil Nadu Volunteers <${env.SMTP_USER}>`
+    : 'Tamil Nadu Volunteers <noreply@tamilnaduvolunteers.org>';
+  const from = env.MAIL_FROM || env.EMAIL_FROM || defaultFrom;
   const match = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
   return {
     provider,
@@ -35,7 +45,8 @@ function mailConfig() {
     fromAddress: match ? match[2] : from,
     replyTo: env.MAIL_REPLY_TO || '',
     dailyLimit: Math.max(1, Number(env.MAIL_DAILY_LIMIT) || 100),
-    configured: provider === 'log' || (provider === 'resend' ? Boolean(env.RESEND_API_KEY) : Boolean(env.ZEPTOMAIL_TOKEN))
+    configured: provider === 'log' ||
+      (provider === 'resend' ? Boolean(env.RESEND_API_KEY) : provider === 'smtp' ? hasSmtp : Boolean(env.ZEPTOMAIL_TOKEN))
   };
 }
 
@@ -91,6 +102,10 @@ const PROVIDERS = {
     if (res.ok) return { ok: true, id: res.data.request_id || (res.data.data && res.data.data[0] && res.data.data[0].message) || 'accepted' };
     const err = res.data.error || {};
     return { ok: false, error: err.message || (err.details && err.details[0] && err.details[0].message) || res.data.message || `ZeptoMail error ${res.status}` };
+  },
+
+  async smtp(msg, cfg) {
+    return sendSmtp(msg, { fromName: cfg.fromName, fromAddress: cfg.fromAddress, replyTo: cfg.replyTo });
   },
 
   async log(msg) {

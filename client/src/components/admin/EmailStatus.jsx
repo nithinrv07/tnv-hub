@@ -5,7 +5,7 @@ import { getMailStatus, getMailLog, sendTestEmail, flushMailQueue, runBirthdayEm
 // Admin > Email Status: which provider the portal sends through, today's count
 // against the daily limit, and every email it has sent, queued or failed.
 
-const PROVIDER_LABEL = { resend: 'Resend', zeptomail: 'Zoho ZeptoMail', log: 'Not sending (log only)' };
+const PROVIDER_LABEL = { resend: 'Resend', zeptomail: 'Zoho ZeptoMail', smtp: 'SMTP (e.g. Gmail)', log: 'Not sending (log only)' };
 
 const KINDS = [
   ['', 'All emails'],
@@ -133,6 +133,7 @@ export default function EmailStatus({ adminEmail = '' }) {
                   <li>CRON_SECRET = any long random text <span className="font-sans text-amber-800">(protects the daily job)</span></li>
                 </ul>
                 <p className="mt-2 text-xs">For Zoho ZeptoMail set ZEPTOMAIL_TOKEN instead of RESEND_API_KEY. Either way, verify your domain with the provider first.</p>
+                <p className="mt-2 text-xs">To send from a Gmail account instead, set SMTP_USER = the Gmail address and SMTP_PASS = a Gmail app password (Google Account → Security → App passwords). Gmail sends about 500 emails a day.</p>
               </div>
             )}
           </>
