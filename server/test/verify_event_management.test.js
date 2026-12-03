@@ -241,6 +241,7 @@ async function runTests() {
   console.log('\n[TEST 4c] Testing Master Admin rejection with reason on a secondary proposal...');
   const prop2 = await mockRequest('POST', '/api/events', {
     title: 'Duplicate Marathon Drive',
+    district: 'Chennai',
     organisers: [
       { name: 'Kavitha S', phone: '9840111111' },
       { name: 'Ravi Kumar', phone: '9840222222' }
@@ -336,7 +337,8 @@ async function runTests() {
   const fullReg = await mockRequest('POST', `/api/events/${eventId}/register`, {
     name: 'Anand Kumar',
     email: `${vol3Username}@tnv.org`,
-    phone: '9840333333'
+    phone: '9840333333',
+    district: 'Chennai'
   });
   if (fullReg.status !== 400 || !fullReg.data.error.includes('capacity')) {
     throw new Error(`Expected 400 Bad Request capacity reached, got: ${JSON.stringify(fullReg)}`);
@@ -344,21 +346,46 @@ async function runTests() {
   console.log('✓ Capacity limit enforced correctly: rejected with 400 Bad Request.');
 
   // 11c. Multi-ticket visitor registration on the approved proposal event
-  console.log('\n[TEST 11c] Registering temporary visitor with 2 extra members (3 total tickets)...');
+  console.log('\n[TEST 11c] Registering temporary visitor with district, emergency phone, address, and 2 extra members with emails...');
+  const badEmergency = await mockRequest('POST', `/api/events/${propEventId}/register`, {
+    name: 'Deepak Raj',
+    email: 'deepak.raj@example.com',
+    phone: '9840999888',
+    district: 'Chennai',
+    emergency_phone: '9840999888'
+  });
+  if (badEmergency.status !== 400) {
+    throw new Error(`Expected 400 when emergency_phone equals primary phone, got: ${JSON.stringify(badEmergency)}`);
+  }
+
   const multiReg = await mockRequest('POST', `/api/events/${propEventId}/register`, {
     name: 'Deepak Raj',
     email: 'deepak.raj@example.com',
     phone: '9840999888',
+    district: 'Chennai',
+    emergency_phone: '9840888111',
+    address: '10 Cathedral Road, Chennai',
     extra_members: [
-      { name: 'Karthik Raj', phone: '9840999777' },
-      { name: 'Meena Raj', phone: '9840999666' }
+      { name: 'Karthik Raj', phone: '9840999777', email: 'karthik@example.com' },
+      { name: 'Meena Raj', phone: '9840999666', email: 'meena@example.com' }
     ]
   });
   if (multiReg.status !== 200 || multiReg.data.attendees?.length !== 3) {
     throw new Error(`Expected 3 tickets generated, got: ${JSON.stringify(multiReg)}`);
   }
   const primaryTicket = multiReg.data.attendees[0];
-  console.log(`✓ Generated 3 tickets for visitor and 2 extra members. Primary Ticket: ${primaryTicket.ticket_id}`);
+  if (multiReg.data.attendees[1].email !== 'karthik@example.com') {
+    throw new Error(`Expected extra member email karthik@example.com, got ${multiReg.data.attendees[1].email}`);
+  }
+  console.log(`✓ Generated 3 tickets with district/emergency/address/extra emails. Primary Ticket: ${primaryTicket.ticket_id}`);
+
+  // 11d. Pass lookup by phone number ("Show QR if already registered")
+  console.log('\n[TEST 11d] Looking up QR passes by registered phone number...');
+  const passLookup = await mockRequest('GET', `/api/events/${propEventId}/pass-lookup?phone=9840999888`);
+  if (passLookup.status !== 200 || !passLookup.data.ok || passLookup.data.attendees?.length !== 3) {
+    throw new Error(`Pass lookup by phone failed: ${JSON.stringify(passLookup)}`);
+  }
+  console.log('✓ Pass lookup returned all 3 QR tickets for registered phone.');
 
   // 12. Scanner Login & Check-in using generated credentials
   console.log('\n[TEST 12] Scanner login & QR ticket check-in...');
@@ -375,10 +402,20 @@ async function runTests() {
   const checkinRes = await mockRequest('POST', `/api/events/${propEventId}/checkin`, {
     ticket_id: primaryTicket.ticket_id
   }, scannerHeaders);
-  if (checkinRes.status !== 200 || !checkinRes.data.attendee?.checked_in) {
-    throw new Error(`Check-in failed: ${JSON.stringify(checkinRes)}`);
+  if (
+    checkinRes.status !== 200 ||
+    !checkinRes.data.attendee?.checked_in ||
+    checkinRes.data.attendee?.email !== 'deepak.raj@example.com' ||
+    checkinRes.data.attendee?.emergency_phone !== '9840888111' ||
+    checkinRes.data.attendee?.group_attendees?.length !== 3
+  ) {
+    throw new Error(`Check-in failed or missing contact/group fields: ${JSON.stringify(checkinRes)}`);
   }
-  console.log(`✓ Participant ${primaryTicket.name} checked in successfully!`);
+  const liveRosterAfterScan = await mockRequest('GET', `/api/events/${propEventId}/participants`, null, adminHeaders);
+  if (liveRosterAfterScan.status !== 200 || liveRosterAfterScan.data.checked_in_count !== 1) {
+    throw new Error(`Expected checked_in_count=1 immediately on Master Admin participants roster, got: ${JSON.stringify(liveRosterAfterScan)}`);
+  }
+  console.log(`✓ Participant ${primaryTicket.name} checked in with email/emergency contact and reflected immediately in admin roster!`);
 
   // 13. Checkout flow with Star Rating & Feedback
   console.log('\n[TEST 13] Participant Checkout with 5-star rating & feedback...');
@@ -517,12 +554,66 @@ async function runTests() {
   console.log('\n[TEST 14d] Rule 4: Event creation requires at least 2 organizers...');
   const singleOrgProposal = await mockRequest('POST', '/api/events', {
     title: 'Solo Organizer Event',
+    district: 'Chennai',
     organisers: [{ name: 'Solo Leader', phone: '9840111111' }]
   }, vol1Headers);
   if (singleOrgProposal.status !== 400 || !singleOrgProposal.data.error.includes('2 organisers')) {
     throw new Error(`Expected 400 requiring 2 organizers, got: ${JSON.stringify(singleOrgProposal)}`);
   }
   console.log('✓ Proposal with fewer than 2 organizers correctly rejected with 400.');
+
+  // 14e. Capacity 0 (unlimited), Google Drive URL normalization, Organiser Search & Portfolio Points
+  console.log('\n[TEST 14e] Verifying capacity=0 unlimited, Google Drive normalization, organiser search & portfolio points...');
+  const orgSearch = await mockRequest('GET', `/api/events/organisers/search?search=Kavitha`, null, adminHeaders);
+  if (orgSearch.status !== 200 || !Array.isArray(orgSearch.data.volunteers) || orgSearch.data.volunteers.length === 0) {
+    throw new Error(`Organiser search failed: ${JSON.stringify(orgSearch)}`);
+  }
+
+  const unlimitedEvtRes = await mockRequest('POST', '/api/events', {
+    title: 'Unlimited Drive with Points',
+    district: 'Madurai',
+    capacity: 0,
+    points: 75,
+    image_url: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
+    start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    end_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    organisers: [
+      { name: 'Kavitha S', phone: '9840111111', email: `${vol1Username}@tnv.org` },
+      { name: 'Saravanan M', phone: '9840222222', email: `${vol2Username}@tnv.org` }
+    ]
+  }, adminHeaders);
+  if (unlimitedEvtRes.status !== 201 || unlimitedEvtRes.data.event?.capacity !== 0) {
+    throw new Error(`Expected capacity=0 on unlimited event, got: ${JSON.stringify(unlimitedEvtRes)}`);
+  }
+  if (!unlimitedEvtRes.data.event.image_url.includes('drive.google.com/thumbnail?id=1AbCdEfGhIjKlMnOpQrStUvWxYz')) {
+    throw new Error(`Expected normalized Google Drive thumbnail URL, got: ${unlimitedEvtRes.data.event.image_url}`);
+  }
+  const unlimitedEvtId = unlimitedEvtRes.data.event.id;
+
+  const vol1UnlimReg = await mockRequest('POST', `/api/events/${unlimitedEvtId}/register`, {
+    name: 'Kavitha S',
+    email: `${vol1Username}@tnv.org`,
+    phone: '9840111111',
+    district: 'Madurai'
+  }, vol1Headers);
+  if (vol1UnlimReg.status !== 200 || !vol1UnlimReg.data.attendees?.[0]?.ticket_id) {
+    throw new Error(`Failed registration on unlimited event: ${JSON.stringify(vol1UnlimReg)}`);
+  }
+  await mockRequest('POST', `/api/events/${unlimitedEvtId}/checkin`, {
+    ticket_id: vol1UnlimReg.data.attendees[0].ticket_id
+  }, adminHeaders);
+  await mockRequest('PATCH', `/api/events/${unlimitedEvtId}/status`, { status: 'Completed' }, adminHeaders);
+
+  const vol1ProfileRes = await mockRequest('GET', '/api/me', null, vol1Headers);
+  const vol1TnvId = vol1ProfileRes.data?.profile?.tnv_id;
+  if (vol1TnvId) {
+    const slug = `kavitha-s-${String(vol1TnvId).toLowerCase()}`;
+    const portRes = await mockRequest('GET', `/api/portfolio/${slug}`);
+    if (portRes.status !== 200 || (portRes.data.portfolio?.stats?.points || 0) < 75) {
+      throw new Error(`Expected >= 75 event points on portfolio, got: ${JSON.stringify(portRes)}`);
+    }
+  }
+  console.log('✓ Capacity=0, Drive URL normalization, organiser search, and completion points verified.');
 
   // 15. Master Admin views volunteer roster
   console.log('\n[TEST 15] Master Admin inspects registered volunteers roster...');

@@ -451,12 +451,25 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     const attendanceByEvent = Object.fromEntries(attendance.map(a => [a.event_id, a.status]));
     const templates = certificates ? certificates.list() : [];
 
+    const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
     const evts = events.registrations()
       .filter(r => registrationMatches(p, r))
       .map(r => {
         const e = events.list().find(x => x.id === r.event_id);
-        if (!e || e.status === 'Draft' || e.status === 'Cancelled') return null;
+        if (!e || e.status === 'Draft' || e.status === 'Cancelled' || e.status === 'Rejected') return null;
         const certified = templates.some(t => t.event_id === e.id && String(t.status || '').toUpperCase() === 'PUBLISHED');
+        const scannedIn = Boolean(
+          r.checked_in ||
+          r.status === 'ATTENDED' ||
+          (Array.isArray(r.attendees) && r.attendees.some(a => a && (a.checked_in || a.checked_out)))
+        );
+        const attended = scannedIn || attendanceByEvent[e.id] === 'present';
+        const endDate = String(e.end_date || e.start_date || '').slice(0, 10);
+        const isCompleted = e.status === 'Completed' || (Boolean(endDate) && todayIst > endDate && e.status !== 'Pending Approval');
+        const eventPts = (isCompleted && attended)
+          ? (e.points !== undefined ? Math.max(0, Number(e.points) || 0) : 50)
+          : 0;
         return {
           id: e.id,
           title: e.title,
@@ -464,9 +477,10 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
           district: e.district || '',
           start_date: e.start_date || '',
           end_date: e.end_date || e.start_date || '',
-          status: e.status,
-          attendance: attendanceByEvent[e.id] || null,
-          certificate: certified
+          status: isCompleted ? 'Completed' : e.status,
+          attendance: attended ? 'present' : (attendanceByEvent[e.id] || null),
+          certificate: certified,
+          points_earned: eventPts
         };
       })
       .filter(Boolean)
@@ -474,6 +488,8 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
 
     const myTasks = (tasks ? tasks.list() : []).filter(t => t.assignee_id === p.id);
     const doneTasks = myTasks.filter(t => t.status === 'COMPLETED');
+    const taskPoints = doneTasks.reduce((sum, t) => sum + (Number(t.points) || 0), 0);
+    const eventPoints = evts.reduce((sum, e) => sum + (Number(e.points_earned) || 0), 0);
 
     const others = (await approvedInDistrict(p, 13))
       .filter(x => x.id !== p.id && !(extras[x.id] && extras[x.id].portfolio_hidden))
@@ -513,7 +529,9 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
         certificates: evts.filter(e => e.certificate).length,
         tasks_completed: doneTasks.length,
         tasks_total: myTasks.length,
-        points: doneTasks.reduce((sum, t) => sum + (Number(t.points) || 0), 0),
+        points: taskPoints + eventPoints,
+        task_points: taskPoints,
+        event_points: eventPoints,
         districts_served: new Set(evts.map(e => e.district).filter(Boolean)).size
       },
       peers: others

@@ -651,6 +651,23 @@ async function getPublicProfiles() {
   return await res.json();
 }
 
+/**
+ * 10b. Search registered/approved member profiles for task & event assignment
+ */
+async function searchMemberProfiles(searchQ = '', limit = 30) {
+  if (!isConfigured()) return [];
+  const q = String(searchQ || '').trim().replace(/[*(),]/g, ' ').trim();
+  const baseSelect = 'id,full_name,username,email,phone,tnv_id,district_id,wing_to_join,department,preferred_designation,role,status';
+  let url = `${SUPABASE_URL}/rest/v1/profiles?select=${baseSelect}&order=created_at.desc&limit=${Number(limit)}`;
+  if (q) {
+    const pat = `*${q}*`;
+    url += `&or=(full_name.ilike.${encodeURIComponent(pat)},username.ilike.${encodeURIComponent(pat)},email.ilike.${encodeURIComponent(pat)},tnv_id.ilike.${encodeURIComponent(pat)},phone.ilike.${encodeURIComponent(pat)},department.ilike.${encodeURIComponent(pat)})`;
+  }
+  const res = await fetch(url, { headers: getServiceHeaders() });
+  if (!res.ok) return await getPublicProfiles();
+  return await res.json();
+}
+
 
 /**
  * 11. Fetch Admin Queue with RLS and Augmented Payment Proofs
@@ -1105,10 +1122,12 @@ function getLocalTmpSnapshotPath(actionKind) {
   }
 }
 
-async function getSupabaseSnapshot(actionKind) {
-  const cached = snapshotMemoryCache.get(actionKind);
-  if (cached && Date.now() <= cached.expiresAt) {
-    return cached.data;
+async function getSupabaseSnapshot(actionKind, { bypassCache = false } = {}) {
+  if (!bypassCache) {
+    const cached = snapshotMemoryCache.get(actionKind);
+    if (cached && Date.now() <= cached.expiresAt) {
+      return cached.data;
+    }
   }
   const tmpFile = getLocalTmpSnapshotPath(actionKind);
   let liveData = null;
@@ -1219,6 +1238,7 @@ module.exports = {
   recordPayment,
   adminVerifyPaymentInSupabase,
   getPublicProfiles,
+  searchMemberProfiles,
   encryptAadhaar,
   SUPABASE_URL,
   SUPABASE_ANON_KEY,

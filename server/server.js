@@ -312,6 +312,57 @@ function isEventOrganiser(user, evt) {
   return false;
 }
 
+// Helper: normalize public Google Drive image URLs so <img> tags can render them reliably
+function normalizeEventImageUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return trimmed;
+
+  const fileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (fileMatch) return `https://drive.google.com/thumbnail?id=${fileMatch[1]}&sz=w1600`;
+
+  const lh3Match = trimmed.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/i);
+  if (lh3Match) return `https://drive.google.com/thumbnail?id=${lh3Match[1]}&sz=w1600`;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname.includes('drive.google.com') || parsed.hostname.includes('docs.google.com')) {
+      const idParam = parsed.searchParams.get('id');
+      if (idParam && /^[a-zA-Z0-9_-]+$/.test(idParam)) {
+        return `https://drive.google.com/thumbnail?id=${idParam}&sz=w1600`;
+      }
+    }
+  } catch (_e) {}
+
+  return trimmed;
+}
+
+// Helper: parse event capacity (0 or null = unlimited)
+function parseEventCapacity(raw) {
+  if (raw === null || raw === undefined || raw === '') return 0;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// Helper: compute attendee headcount and checked-in count for an event
+function computeEventHeadcount(eventId) {
+  const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
+  let count = 0;
+  let checkedInCount = 0;
+  regs.forEach(r => {
+    if (Array.isArray(r.attendees) && r.attendees.length > 0) {
+      count += r.attendees.length;
+      r.attendees.forEach(a => {
+        if (a && a.checked_in) checkedInCount += 1;
+      });
+    } else {
+      count += 1;
+      if (r.status === 'ATTENDED' || r.checked_in) checkedInCount += 1;
+    }
+  });
+  return { regs, count, checkedInCount };
+}
+
 // Shared Cache-Control and Response Helper to prevent CDN edge and browser stale caching
 function sendJson(res, statusCode, data) {
   res.writeHead(statusCode, {
@@ -413,9 +464,9 @@ async function syncTasksToStorage() {
   } catch (_e) {}
 }
 
-async function syncEventsFromStorage() {
+async function syncEventsFromStorage({ bypassCache = false } = {}) {
   try {
-    const snap = await supabaseBridge.getSupabaseSnapshot('sync_events');
+    const snap = await supabaseBridge.getSupabaseSnapshot('sync_events', { bypassCache });
     if (snap && Array.isArray(snap.deletedEvents)) {
       snap.deletedEvents.forEach(id => deletedEventIds.add(id));
     }
@@ -1479,7 +1530,7 @@ const phase1 = createPhase1({
   inMemoryProfiles,
   secretKey: SECRET_KEY,
   events: {
-    sync: syncEventsFromStorage,
+    sync: () => syncEventsFromStorage({ bypassCache: true }),
     list: () => inMemoryEvents,
     registrations: () => inMemoryEventRegistrations
   },
@@ -1639,9 +1690,67 @@ async function handleRequest(req, res) {
     return;
   }
 
+  // --- GET /api/events/organisers/search (Autocomplete members for Event Organisers) ---
+  if (req.method === 'GET' && pathname === '/api/events/organisers/search') {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+    }
+    const isAdmin = authUser.role === 'master_admin' || authUser.role === 'admin';
+    if (!isAdmin && authUser.status !== 'approved' && !authUser.tnv_id) {
+      return sendJson(res, 403, { ok: false, error: 'Approved member or Admin access required' });
+    }
+
+    const searchQ = (parsedUrl.query.search || parsedUrl.query.q || '').toString().trim().toLowerCase();
+    let allProfiles = inMemoryProfiles.slice();
+    if (supabaseBridge.isConfigured()) {
+      try {
+        const live = await supabaseBridge.searchMemberProfiles(searchQ, 30);
+        if (Array.isArray(live) && live.length > 0) {
+          allProfiles = live;
+        } else {
+          const fallback = await supabaseBridge.getPublicProfiles();
+          if (Array.isArray(fallback)) allProfiles = fallback;
+        }
+      } catch (_e) {}
+    }
+
+    let volunteers = allProfiles
+      .filter(p => p && p.role !== 'master_admin' && p.role !== 'admin' && p.role !== 'dept_admin')
+      .map(v => {
+        const distName = v.district_name || v.district || (v.district_id && DISTRICTS[v.district_id - 1]?.name) || 'Tamil Nadu';
+        return {
+          id: v.id,
+          name: v.full_name || v.name || v.username || 'Volunteer',
+          username: v.username || '',
+          district: distName,
+          wing: v.wing_name || v.wing_to_join || v.wing || 'Volunteer Wing',
+          department: v.department || '',
+          designation: v.preferred_designation || v.role || '',
+          email: v.email || '',
+          phone: v.phone || '',
+          tnv_id: v.tnv_id || ''
+        };
+      });
+
+    if (searchQ) {
+      volunteers = volunteers.filter(v =>
+        (v.name && v.name.toLowerCase().includes(searchQ)) ||
+        (v.username && v.username.toLowerCase().includes(searchQ)) ||
+        (v.email && v.email.toLowerCase().includes(searchQ)) ||
+        (v.phone && v.phone.toLowerCase().includes(searchQ)) ||
+        (v.tnv_id && v.tnv_id.toLowerCase().includes(searchQ)) ||
+        (v.department && v.department.toLowerCase().includes(searchQ)) ||
+        (v.district && v.district.toLowerCase().includes(searchQ))
+      );
+    }
+
+    return sendJson(res, 200, { ok: true, volunteers: volunteers.slice(0, 25), total: volunteers.length });
+  }
+
   // --- GET /api/events (List with filters & volunteer registration state) ---
   if (req.method === 'GET' && pathname === '/api/events') {
-    await syncEventsFromStorage();
+    await syncEventsFromStorage({ bypassCache: true });
     const authUser = await getAuthUser(req);
     const statusFilter = (parsedUrl.query.status || '').toString().trim().toLowerCase();
     const districtFilter = (parsedUrl.query.district || '').toString().trim();
@@ -1730,16 +1839,8 @@ async function handleRequest(req, res) {
 
     // Enriched with dynamic registration state and participant count
     const enrichedEvents = results.map(evt => {
-      // Sum all individual attendees registered for this event
-      const regs = inMemoryEventRegistrations.filter(r => r.event_id === evt.id);
-      let count = 0;
-      regs.forEach(r => {
-        if (Array.isArray(r.attendees) && r.attendees.length > 0) {
-          count += r.attendees.length;
-        } else {
-          count += 1;
-        }
-      });
+      const { regs, count, checkedInCount } = computeEventHeadcount(evt.id);
+      const cap = parseEventCapacity(evt.capacity);
 
       const isRegistered = Boolean(authUser && regs.some(r =>
         (r.user_id && r.user_id === authUser.id) ||
@@ -1751,10 +1852,15 @@ async function handleRequest(req, res) {
 
       const resObj = {
         ...evt,
+        capacity: cap,
+        points: evt.points !== undefined ? Math.max(0, Number(evt.points) || 0) : 50,
+        image_url: normalizeEventImageUrl(evt.image_url || evt.banner_url || ''),
+        banner_url: normalizeEventImageUrl(evt.banner_url || evt.image_url || ''),
         registered_count: count,
+        checked_in_count: checkedInCount,
         is_registered: isRegistered,
         is_organiser: isOrganiser,
-        is_full: evt.capacity != null && count >= (evt.capacity || 100)
+        is_full: cap > 0 && count >= cap
       };
 
       // Expose scanner credentials only to organizers or admins
@@ -1787,8 +1893,17 @@ async function handleRequest(req, res) {
         if (!body.title || !body.title.trim()) {
           return sendJson(res, 400, { ok: false, error: 'Event title is required', field: 'title' });
         }
+        if (!body.district || !String(body.district).trim()) {
+          return sendJson(res, 400, { ok: false, error: 'District is required', field: 'district' });
+        }
 
-        await syncEventsFromStorage();
+        const rawImageUrl = (body.image_url || body.banner_url || '').trim();
+        if (rawImageUrl.startsWith('data:') && rawImageUrl.length > 750000) {
+          return sendJson(res, 400, { ok: false, error: 'Uploaded banner image is too large. Please choose a smaller image.' });
+        }
+        const normalizedBanner = normalizeEventImageUrl(rawImageUrl);
+
+        await syncEventsFromStorage({ bypassCache: true });
 
         const isAdmin = authUser.role === 'master_admin' || authUser.role === 'admin';
         const eventId = `evt-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
@@ -1851,22 +1966,20 @@ async function handleRequest(req, res) {
           category: (body.category || '').trim() || 'General',
           department: (body.department || body.wing || 'Operations Wing').trim(),
           description: (body.description || '').trim(),
-          district: body.district || 'Chennai',
+          district: String(body.district).trim(),
           venue: (body.venue || '').trim() || 'TNV Central Hall, Chennai',
           wing: body.wing || body.department || 'Operations Wing',
           location_url: (body.location_url || '').trim(),
-          image_url: (body.image_url || body.banner_url || '').trim(),
-          banner_url: (body.image_url || body.banner_url || '').trim(),
+          image_url: normalizedBanner,
+          banner_url: normalizedBanner,
           start_date: body.start_date || new Date().toISOString().split('T')[0],
           end_date: body.end_date || body.start_date || new Date().toISOString().split('T')[0],
           start_time: body.start_time || '09:00',
           end_time: body.end_time || '17:00',
-          capacity: body.capacity === null || body.capacity === ''
-            ? null
-            : body.capacity !== undefined
-              ? (parseInt(body.capacity, 10) || 100)
-              : 100,
+          capacity: parseEventCapacity(body.capacity),
+          points: body.points !== undefined && body.points !== '' ? Math.max(0, parseInt(body.points, 10) || 0) : 50,
           registered_count: 0,
+          checked_in_count: 0,
           status: initialStatus,
           created_by_user_id: authUser.id,
           created_by_name: authUser.full_name || authUser.username || 'TNV Member',
@@ -1910,7 +2023,7 @@ async function handleRequest(req, res) {
     const subAction = segments[1] || '';
     const subSubAction = segments[2] || '';
 
-    await syncEventsFromStorage();
+    await syncEventsFromStorage({ bypassCache: true });
 
     const eventIdx = inMemoryEvents.findIndex(e => e.id === eventId);
     if (eventIdx === -1) {
@@ -1924,11 +2037,8 @@ async function handleRequest(req, res) {
     // GET /api/events/:id (Single Event Details)
     if (req.method === 'GET' && !subAction) {
       const authUser = await getAuthUser(req);
-      const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
-      let count = 0;
-      regs.forEach(r => {
-        count += (Array.isArray(r.attendees) && r.attendees.length > 0) ? r.attendees.length : 1;
-      });
+      const { regs, count, checkedInCount } = computeEventHeadcount(eventId);
+      const cap = parseEventCapacity(currentEvent.capacity);
 
       const isRegistered = Boolean(authUser && regs.some(r =>
         (r.user_id && r.user_id === authUser.id) ||
@@ -1940,10 +2050,15 @@ async function handleRequest(req, res) {
 
       const evtCopy = {
         ...currentEvent,
+        capacity: cap,
+        points: currentEvent.points !== undefined ? Math.max(0, Number(currentEvent.points) || 0) : 50,
+        image_url: normalizeEventImageUrl(currentEvent.image_url || currentEvent.banner_url || ''),
+        banner_url: normalizeEventImageUrl(currentEvent.banner_url || currentEvent.image_url || ''),
         registered_count: count,
+        checked_in_count: checkedInCount,
         is_registered: isRegistered,
         is_organiser: isOrganiser,
-        is_full: currentEvent.capacity != null && count >= (currentEvent.capacity || 100)
+        is_full: cap > 0 && count >= cap
       };
 
       if (isOrganiser || (authUser && (authUser.role === 'master_admin' || authUser.role === 'admin'))) {
@@ -2130,6 +2245,9 @@ async function handleRequest(req, res) {
             return sendJson(res, 400, { ok: false, error: 'Ticket ID is required for check-in.' });
           }
 
+          // Fresh sync before mutating so concurrent gate scans never overwrite each other
+          await syncEventsFromStorage({ bypassCache: true });
+
           // Search all registrations for this event to find matching ticket
           const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
           let matchedAttendee = null;
@@ -2152,25 +2270,44 @@ async function handleRequest(req, res) {
             return sendJson(res, 404, { ok: false, error: 'Ticket not found for this event.' });
           }
 
+          const buildEnrichedAttendee = (att, reg) => ({
+            ...att,
+            email: att.email || reg.volunteer_email || '',
+            emergency_phone: att.emergency_phone || reg.emergency_phone || '',
+            district: reg.district || '',
+            address: reg.address || '',
+            registration_id: reg.id,
+            group_attendees: Array.isArray(reg.attendees) ? reg.attendees : []
+          });
+
           if (matchedAttendee.checked_in) {
             return sendJson(res, 200, {
               ok: true,
               already_checked_in: true,
               message: `${matchedAttendee.name} is already checked in at ${matchedAttendee.checked_in_at}.`,
-              attendee: matchedAttendee
+              attendee: buildEnrichedAttendee(matchedAttendee, matchedReg)
             });
           }
 
+          const nowIso = new Date().toISOString();
           matchedAttendee.checked_in = true;
-          matchedAttendee.checked_in_at = new Date().toISOString();
-          matchedReg.updated_at = new Date().toISOString();
+          matchedAttendee.checked_in_at = nowIso;
+          matchedReg.status = 'ATTENDED';
+          matchedReg.checked_in = true;
+          matchedReg.checked_in_at = matchedReg.checked_in_at || nowIso;
+          matchedReg.updated_at = nowIso;
+          const evtRef = inMemoryEvents.find(e => e.id === eventId);
+          if (evtRef) {
+            evtRef.updated_at = nowIso;
+            evtRef.checked_in_count = computeEventHeadcount(eventId).checkedInCount;
+          }
           await syncEventsToStorage();
 
           return sendJson(res, 200, {
             ok: true,
             already_checked_in: false,
             message: `Check-in successful for ${matchedAttendee.name}!`,
-            attendee: matchedAttendee
+            attendee: buildEnrichedAttendee(matchedAttendee, matchedReg)
           });
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
@@ -2508,13 +2645,65 @@ async function handleRequest(req, res) {
         return sendJson(res, 403, { ok: false, error: 'Access denied: Master Admin, appointed organiser, or scanner permissions required to view registered roster' });
       }
 
-      const participants = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
+      const { regs: participants, count: totalAttendees, checkedInCount } = computeEventHeadcount(eventId);
       return sendJson(res, 200, {
         ok: true,
         event_id: eventId,
         event_title: currentEvent.title,
         participants,
-        total: participants.length
+        total: participants.length,
+        total_attendees: totalAttendees,
+        checked_in_count: checkedInCount
+      });
+    }
+
+    // GET /api/events/:id/pass-lookup?phone=... (Show QR passes if already registered)
+    if (req.method === 'GET' && subAction === 'pass-lookup') {
+      const rawPhone = (parsedUrl.query.phone || '').toString().trim().replace(/\D/g, '');
+      const cleanPhone = rawPhone.slice(-10);
+      if (!cleanPhone || cleanPhone.length < 7) {
+        return sendJson(res, 400, { ok: false, error: 'Please enter a valid registered mobile phone number.' });
+      }
+
+      const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
+      const matchedReg = regs.find(r => {
+        const regPhone = String(r.volunteer_phone || '').replace(/\D/g, '').slice(-10);
+        if (regPhone && regPhone === cleanPhone) return true;
+        if (Array.isArray(r.attendees)) {
+          return r.attendees.some(a => String(a.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone);
+        }
+        return false;
+      });
+
+      if (!matchedReg) {
+        return sendJson(res, 404, {
+          ok: false,
+          error: 'No registration found for this mobile number in this event.'
+        });
+      }
+
+      return sendJson(res, 200, {
+        ok: true,
+        registration: matchedReg,
+        attendees: Array.isArray(matchedReg.attendees) && matchedReg.attendees.length > 0
+          ? matchedReg.attendees
+          : [{
+              ticket_id: `tkt-${matchedReg.id}`,
+              name: matchedReg.volunteer_name,
+              phone: matchedReg.volunteer_phone,
+              email: matchedReg.volunteer_email,
+              is_primary: true,
+              checked_in: Boolean(matchedReg.checked_in || matchedReg.status === 'ATTENDED')
+            }],
+        event: {
+          id: currentEvent.id,
+          title: currentEvent.title,
+          start_date: currentEvent.start_date,
+          start_time: currentEvent.start_time,
+          end_time: currentEvent.end_time,
+          venue: currentEvent.venue,
+          district: currentEvent.district
+        }
       });
     }
 
@@ -2568,13 +2757,18 @@ async function handleRequest(req, res) {
             });
           }
 
+          // Fresh sync before checking capacity & deduplicating
+          await syncEventsFromStorage({ bypassCache: true });
+
           // Resolve primary registrant details
           const isTemporary = !authUser;
           const volunteerId = authUser ? authUser.id : null;
           const volunteerName = (body.name || (authUser && (authUser.full_name || authUser.username)) || '').trim();
           const volunteerEmail = (body.email || (authUser && authUser.email) || '').trim();
           const volunteerPhone = (body.phone || (authUser && authUser.phone) || '').trim();
-          const volunteerDistrict = (authUser && authUser.district_name) || body.district || currentEvent.district || '';
+          const volunteerDistrict = (body.district || (authUser && authUser.district_name) || '').trim();
+          const emergencyPhone = (body.emergency_phone || '').trim();
+          const volunteerAddress = (body.address || (authUser && authUser.address) || '').trim();
           const volunteerWing = (authUser && authUser.wing_name) || currentEvent.wing || '';
 
           if (!volunteerName) {
@@ -2586,9 +2780,20 @@ async function handleRequest(req, res) {
           if (!volunteerPhone) {
             return sendJson(res, 400, { ok: false, error: 'Mobile phone number is required.' });
           }
+          if (!volunteerDistrict) {
+            return sendJson(res, 400, { ok: false, error: 'District is required.', field: 'district' });
+          }
 
           // Deduplication: Check if already registered by user_id, phone, or email
           const cleanPhone = volunteerPhone.replace(/\D/g, '').slice(-10);
+          const cleanEmergencyPhone = emergencyPhone.replace(/\D/g, '').slice(-10);
+          if (cleanEmergencyPhone && cleanPhone && cleanEmergencyPhone === cleanPhone) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: 'Emergency phone number cannot be the same as your primary mobile phone number.',
+              field: 'emergency_phone'
+            });
+          }
           const cleanEmail = volunteerEmail.toLowerCase();
 
           const alreadyRegistered = inMemoryEventRegistrations.some(r =>
@@ -2613,22 +2818,24 @@ async function handleRequest(req, res) {
             .filter(m => m && typeof m.name === 'string' && m.name.trim().length > 0)
             .map(m => ({
               name: m.name.trim(),
-              phone: (m.phone || volunteerPhone).trim()
+              phone: (m.phone || volunteerPhone).trim(),
+              email: (m.email || '').trim()
             }));
 
           const totalNewParticipants = 1 + validExtra.length;
 
-          // Capacity Check
+          // Capacity Check (0 or null = unlimited)
           const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
           let currentHeadcount = 0;
           regs.forEach(r => {
             currentHeadcount += (Array.isArray(r.attendees) && r.attendees.length > 0) ? r.attendees.length : 1;
           });
 
-          if (currentEvent.capacity != null && (currentHeadcount + totalNewParticipants) > (currentEvent.capacity || 100)) {
+          const cap = parseEventCapacity(currentEvent.capacity);
+          if (cap > 0 && (currentHeadcount + totalNewParticipants) > cap) {
             return sendJson(res, 400, {
               ok: false,
-              error: `Event capacity limit reached. Remaining spots: ${Math.max(0, (currentEvent.capacity || 100) - currentHeadcount)}.`
+              error: `Event capacity limit reached. Remaining spots: ${Math.max(0, cap - currentHeadcount)}.`
             });
           }
 
@@ -2640,6 +2847,7 @@ async function handleRequest(req, res) {
               name: volunteerName,
               phone: volunteerPhone,
               email: volunteerEmail,
+              emergency_phone: emergencyPhone,
               is_primary: true,
               checked_in: false,
               checked_out: false
@@ -2651,7 +2859,8 @@ async function handleRequest(req, res) {
               ticket_id: `tkt-${eventId.slice(-4)}-${timestamp}-${idx + 1}`,
               name: m.name,
               phone: m.phone,
-              email: volunteerEmail,
+              email: m.email || volunteerEmail,
+              emergency_phone: emergencyPhone,
               is_primary: false,
               checked_in: false,
               checked_out: false
@@ -2667,6 +2876,8 @@ async function handleRequest(req, res) {
             volunteer_name: volunteerName,
             volunteer_email: volunteerEmail,
             volunteer_phone: volunteerPhone,
+            emergency_phone: emergencyPhone,
+            address: volunteerAddress,
             district: volunteerDistrict,
             wing: volunteerWing,
             attendees,
@@ -2681,7 +2892,7 @@ async function handleRequest(req, res) {
           currentEvent.updated_at = new Date().toISOString();
           await syncEventsToStorage();
 
-          // Dispatch confirmation email with QR tickets for all attendees
+          // Dispatch confirmation email with QR tickets for all attendees to primary registrant
           notify({
             to: volunteerEmail,
             toName: volunteerName,
@@ -2696,6 +2907,30 @@ async function handleRequest(req, res) {
               attendees,
               is_temporary: isTemporary
             })
+          });
+
+          // Also email individual passes to accompanying members if distinct emails were provided
+          const notifiedExtraEmails = new Set([cleanEmail]);
+          attendees.slice(1).forEach(att => {
+            const extraEmail = (att.email || '').trim().toLowerCase();
+            if (extraEmail && !notifiedExtraEmails.has(extraEmail)) {
+              notifiedExtraEmails.add(extraEmail);
+              notify({
+                to: att.email.trim(),
+                toName: att.name,
+                kind: 'event_tickets',
+                ...mailTemplates.eventTicketsConfirmation({
+                  primary_name: att.name,
+                  event_title: currentEvent.title,
+                  event_date: currentEvent.start_date,
+                  event_time: `${currentEvent.start_time || '09:00'} - ${currentEvent.end_time || '17:00'}`,
+                  venue: currentEvent.venue,
+                  district: currentEvent.district,
+                  attendees: [att],
+                  is_temporary: true
+                })
+              });
+            }
           });
 
           return sendJson(res, 200, {
@@ -2726,31 +2961,44 @@ async function handleRequest(req, res) {
         try {
           const body = JSON.parse(bodyStr || '{}');
 
+          const rawImageUrl = body.image_url !== undefined
+            ? body.image_url.trim()
+            : (body.banner_url !== undefined ? body.banner_url.trim() : undefined);
+          if (rawImageUrl && rawImageUrl.startsWith('data:') && rawImageUrl.length > 750000) {
+            return sendJson(res, 400, { ok: false, error: 'Uploaded banner image is too large. Please choose a smaller image.' });
+          }
+          if (body.district !== undefined && !String(body.district).trim()) {
+            return sendJson(res, 400, { ok: false, error: 'District is required.', field: 'district' });
+          }
+          const normalizedImage = rawImageUrl !== undefined ? normalizeEventImageUrl(rawImageUrl) : undefined;
+          const nextOrganisers = Array.isArray(body.organisers) ? body.organisers : currentEvent.organisers;
+
           const updatedEvent = {
             ...currentEvent,
             title: body.title !== undefined ? body.title.trim() : currentEvent.title,
             category: body.category !== undefined ? (body.category || '').trim() : currentEvent.category,
             department: body.department !== undefined ? (body.department || '').trim() : currentEvent.department,
             description: body.description !== undefined ? body.description.trim() : currentEvent.description,
-            district: body.district !== undefined ? body.district : currentEvent.district,
+            district: body.district !== undefined ? String(body.district).trim() : currentEvent.district,
             venue: body.venue !== undefined ? body.venue.trim() : currentEvent.venue,
             wing: body.wing !== undefined ? body.wing : currentEvent.wing,
             location_url: body.location_url !== undefined ? body.location_url.trim() : currentEvent.location_url,
-            image_url: body.image_url !== undefined ? body.image_url.trim() : currentEvent.image_url,
-            banner_url: body.image_url !== undefined ? body.image_url.trim() : (body.banner_url !== undefined ? body.banner_url.trim() : currentEvent.banner_url),
+            image_url: normalizedImage !== undefined ? normalizedImage : currentEvent.image_url,
+            banner_url: normalizedImage !== undefined ? normalizedImage : currentEvent.banner_url,
             start_date: body.start_date !== undefined ? body.start_date : currentEvent.start_date,
             end_date: body.end_date !== undefined ? body.end_date : currentEvent.end_date,
             start_time: body.start_time !== undefined ? body.start_time : currentEvent.start_time,
             end_time: body.end_time !== undefined ? body.end_time : currentEvent.end_time,
-            capacity: body.capacity === null || body.capacity === ''
-              ? null
-              : body.capacity !== undefined
-                ? parseInt(body.capacity, 10)
-                : currentEvent.capacity,
+            capacity: body.capacity !== undefined
+              ? parseEventCapacity(body.capacity)
+              : parseEventCapacity(currentEvent.capacity),
+            points: body.points !== undefined && body.points !== ''
+              ? Math.max(0, parseInt(body.points, 10) || 0)
+              : (currentEvent.points !== undefined ? currentEvent.points : 50),
             status: (body.status && EVENT_STATUSES.includes(body.status)) ? body.status : currentEvent.status,
-            organizer_name: body.organizer_name !== undefined ? body.organizer_name.trim() : currentEvent.organizer_name,
-            organizer_contact: body.organizer_contact !== undefined ? body.organizer_contact.trim() : currentEvent.organizer_contact,
-            organisers: Array.isArray(body.organisers) ? body.organisers : currentEvent.organisers,
+            organizer_name: body.organizer_name !== undefined ? body.organizer_name.trim() : (nextOrganisers[0]?.name || currentEvent.organizer_name),
+            organizer_contact: body.organizer_contact !== undefined ? body.organizer_contact.trim() : (nextOrganisers[0]?.phone || currentEvent.organizer_contact),
+            organisers: nextOrganisers,
             guests: Array.isArray(body.guests) ? body.guests : currentEvent.guests,
             tags: body.tags !== undefined ? (Array.isArray(body.tags) ? body.tags : body.tags.split(',').map(t => t.trim())) : currentEvent.tags,
             updated_at: new Date().toISOString()

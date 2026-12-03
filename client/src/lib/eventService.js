@@ -281,11 +281,28 @@ export async function getEventAttendance(eventId) {
 }
 
 /**
- * Fetch roster of registered volunteers for an event (Master Admin)
+ * Fetch roster of registered volunteers for an event (Master Admin / Organiser / Scanner)
  */
-export async function getEventParticipants(id, scannerToken = null) {
+export async function getEventParticipants(id, scannerToken = null, { fresh = true } = {}) {
   const token = scannerToken || getToken();
-  return await api(`/api/events/${encodeURIComponent(id)}/participants`, {
+  const qs = fresh ? `?_t=${Date.now()}` : '';
+  return await api(`/api/events/${encodeURIComponent(id)}/participants${qs}`, {
     token
   });
+}
+
+/**
+ * Look up existing event registration QR passes by registered phone number
+ */
+export async function lookupEventPasses(id, phone) {
+  const query = new URLSearchParams({ phone: String(phone || '').trim() });
+  return await api(`/api/events/${encodeURIComponent(id)}/pass-lookup?${query.toString()}`);
+}
+
+/**
+ * Autocomplete search for registered TNV members to assign as event organisers
+ */
+export async function searchEventOrganisers(query = '') {
+  const token = getToken();
+  return await api(`/api/events/organisers/search?search=${encodeURIComponent(query)}`, { token });
 }

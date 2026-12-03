@@ -321,7 +321,7 @@ export default function VolunteerPortfolio() {
               <Fact label="Marked present" value={s.present} note={s.events ? `${Math.round((s.present / s.events) * 100)}% of events` : '—'} />
               <Fact label="Certificates" value={s.certificates} note="of appreciation" />
               <Fact label="Tasks completed" value={`${s.tasks_completed}${s.tasks_total ? ` / ${s.tasks_total}` : ''}`} note="assigned by TNV" />
-              <Fact label="Points" value={s.points} note="from completed tasks" />
+              <Fact label="Points" value={s.points} note="from tasks & completed events" />
               <Fact label="Districts served" value={s.districts_served} note="unique event districts" />
             </div>
           </div>

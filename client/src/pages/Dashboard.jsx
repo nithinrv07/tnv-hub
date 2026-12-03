@@ -29,6 +29,12 @@ import {
 } from '../lib/eventCategories.js';
 import { generateEventReportPdf } from '../lib/eventReportPdf.js';
 import {
+  compressImage,
+  normalizeEventImageUrl,
+  handleEventImageError
+} from '../lib/image.js';
+import OrganiserSearchInput from '../components/OrganiserSearchInput.jsx';
+import {
   getTasks,
   updateTaskStatus,
   getSubtasks,
@@ -200,23 +206,53 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
     category: 'Palm seed plantation',
     department: 'Field Operations Department',
     description: '',
-    district: userDistrict || 'Chennai',
+    district: userDistrict || '',
     venue: '',
     location_url: '',
     start_date: '',
     end_date: '',
     start_time: '09:00',
     end_time: '17:00',
-    capacity: 100,
+    capacity: 0,
     image_url: '',
     organisers: [
-      { name: userProfile?.full_name || '', designation: 'Lead Coordinator', phone: userProfile?.phone || '', email: userProfile?.email || '' },
-      { name: '', designation: 'Co-Organiser', phone: '', email: '' }
+      { name: userProfile?.full_name || '', designation: 'Lead Coordinator', phone: userProfile?.phone || '', email: userProfile?.email || '', user_id: userProfile?.id || '' },
+      { name: '', designation: 'Co-Organiser', phone: '', email: '', user_id: '' }
     ],
     guests: [
       { name: '', designation: '', organization: '' }
     ]
   });
+
+  // Organiser Volunteers Roster Modal state (Item 16 & 18)
+  const [orgRosterEvt, setOrgRosterEvt] = useState(null);
+  const [orgRosterList, setOrgRosterList] = useState([]);
+  const [loadingOrgRoster, setLoadingOrgRoster] = useState(false);
+  const [orgRosterSearch, setOrgRosterSearch] = useState('');
+  const [orgCompanionModalReg, setOrgCompanionModalReg] = useState(null);
+
+  const loadOrgRoster = async (evtId, showSpinner = false) => {
+    if (!evtId) return;
+    if (showSpinner) setLoadingOrgRoster(true);
+    const res = await getEventParticipants(evtId, null, { fresh: true });
+    if (showSpinner) setLoadingOrgRoster(false);
+    if (res.ok && Array.isArray(res.data?.participants)) {
+      setOrgRosterList(res.data.participants);
+    }
+  };
+
+  const handleOpenOrgRoster = async (evt) => {
+    setOrgRosterEvt(evt);
+    setOrgRosterSearch('');
+    setOrgCompanionModalReg(null);
+    await loadOrgRoster(evt.id, true);
+  };
+
+  useEffect(() => {
+    if (!orgRosterEvt?.id) return;
+    const t = setInterval(() => loadOrgRoster(orgRosterEvt.id, false), 2000);
+    return () => clearInterval(t);
+  }, [orgRosterEvt?.id]);
 
   // Report modal state
   const [reportEvt, setReportEvt] = useState(null);
@@ -405,18 +441,18 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       category: 'Palm seed plantation',
       department: 'Field Operations Department',
       description: '',
-      district: userDistrict || 'Chennai',
+      district: userDistrict || '',
       venue: '',
       location_url: '',
       start_date: '',
       end_date: '',
       start_time: '09:00',
       end_time: '17:00',
-      capacity: 100,
+      capacity: 0,
       image_url: '',
       organisers: [
-        { name: userProfile?.full_name || '', designation: 'Lead Coordinator', phone: userProfile?.phone || '', email: userProfile?.email || '' },
-        { name: '', designation: 'Co-Organiser', phone: '', email: '' }
+        { name: userProfile?.full_name || '', designation: 'Lead Coordinator', phone: userProfile?.phone || '', email: userProfile?.email || '', user_id: userProfile?.id || '' },
+        { name: '', designation: 'Co-Organiser', phone: '', email: '', user_id: '' }
       ],
       guests: [
         { name: '', designation: '', organization: '' }
@@ -432,18 +468,27 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       setProposalError('Event title is required.');
       return;
     }
+    if (!proposalForm.district || !proposalForm.district.trim()) {
+      setProposalError('District is required.');
+      return;
+    }
     if (!proposalForm.start_date) {
       setProposalError('Start date is required.');
       return;
     }
     const validOrganisers = proposalForm.organisers.filter(p => p.name && p.name.trim());
     if (validOrganisers.length < 2) {
-      setProposalError('Please provide at least two organisers for the drive (Name, Role, and Phone Number).');
+      setProposalError('Please provide at least two organisers for the drive.');
       return;
     }
 
     setSubmittingProposal(true);
     setProposalError('');
+
+    const parsedCap = proposalForm.capacity === '' || proposalForm.capacity == null
+      ? 0
+      : Math.max(0, parseInt(proposalForm.capacity, 10) || 0);
+    const normalizedImg = normalizeEventImageUrl(proposalForm.image_url);
 
     const payload = {
       ...proposalForm,
@@ -452,10 +497,11 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       department: proposalForm.department.trim(),
       wing: proposalForm.department.trim(),
       description: proposalForm.description.trim(),
+      district: proposalForm.district.trim(),
       venue: proposalForm.venue.trim() || 'TNV Community Center',
-      capacity: proposalForm.capacity ? parseInt(proposalForm.capacity, 10) : 100,
-      image_url: proposalForm.image_url.trim(),
-      banner_url: proposalForm.image_url.trim(),
+      capacity: parsedCap,
+      image_url: normalizedImg,
+      banner_url: normalizedImg,
       location_url: proposalForm.location_url.trim(),
       organisers: validOrganisers,
       guests: proposalForm.guests.filter(g => g.name && g.name.trim())
@@ -731,9 +777,14 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                       </div>
 
                       <div className="flex items-start gap-3">
-                        {evt.image_url && (
+                        {(evt.image_url || evt.banner_url) && (
                           <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 border border-neutral-200">
-                            <img src={evt.image_url} alt={evt.title} className="w-full h-full object-cover" />
+                            <img
+                              src={normalizeEventImageUrl(evt.image_url || evt.banner_url)}
+                              alt={evt.title}
+                              className="w-full h-full object-cover"
+                              onError={e => handleEventImageError(e, evt.image_url || evt.banner_url)}
+                            />
                           </div>
                         )}
                         <div>
@@ -756,7 +807,9 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                             🗺️ Open Google Maps
                           </a>
                         )}
-                        <div>👥 {evt.registered_count || 0} / {evt.capacity == null ? 'Unlimited' : evt.capacity} Volunteers Signed Up</div>
+                        <div>
+                          👥 {evt.registered_count || 0}{evt.capacity > 0 ? ` / ${evt.capacity}` : ''} Volunteers Signed Up
+                        </div>
                       </div>
 
                       {/* Organisers Display */}
@@ -765,7 +818,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                           <span className="font-bold text-neutral-700">Organisers: </span>
                           {evt.organisers.map((org, i) => (
                             <span key={i} className="inline-block mr-1.5">
-                              {org.name}{org.designation ? `, ${org.designation}` : ''}{org.phone ? `, ${org.phone}` : ''}{i < evt.organisers.length - 1 ? ' • ' : ''}
+                              {org.name}{org.designation ? `, ${org.designation}` : ''}{org.phone ? `, ${org.phone}` : ''}{org.email ? ` (${org.email})` : ''}{i < evt.organisers.length - 1 ? ' • ' : ''}
                             </span>
                           ))}
                         </div>
@@ -997,8 +1050,16 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                     </div>
                   )}
 
-                  {/* Checkout, Completion Report & Edit Controls */}
-                  <div className="flex items-center gap-2 pt-2 border-t border-neutral-100">
+                  {/* Checkout, Volunteers Roster, Completion Report & Edit Controls */}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenOrgRoster(evt)}
+                      className="py-1.5 px-3 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-all inline-flex items-center justify-center gap-1"
+                    >
+                      👥 Volunteers ({evt.registered_count || 0})
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => handleOpenEditModal(evt)}
@@ -1132,14 +1193,16 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Native District
+                      District <span className="text-red-500">*</span>
                     </label>
                     <select
+                      required
                       value={proposalForm.district}
                       onChange={e => setProposalForm({ ...proposalForm, district: e.target.value })}
                       className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
                     >
-                      {TN_DISTRICTS_LIST.map(d => (
+                      <option value="">-- Select District --</option>
+                      {TN_DISTRICTS_LIST.filter(d => d !== 'All Districts').map(d => (
                         <option key={d} value={d}>{d}</option>
                       ))}
                     </select>
@@ -1223,25 +1286,6 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                   </div>
                 </div>
 
-                {/* Event Picture URL */}
-                <div>
-                  <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Event Picture / Banner URL
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://images.unsplash.com/... or hosted image"
-                    value={proposalForm.image_url}
-                    onChange={e => setProposalForm({ ...proposalForm, image_url: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                  />
-                  {proposalForm.image_url && (
-                    <div className="mt-2 h-28 w-full rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50 flex items-center justify-center">
-                      <img src={proposalForm.image_url} alt="Preview" className="w-full h-full object-cover" onError={e => e.target.style.display = 'none'} />
-                    </div>
-                  )}
-                </div>
-
                 {/* Organisers Section (Min 2 required) */}
                 <div className="space-y-3 pt-2 border-t border-neutral-200">
                   <div className="flex items-center justify-between">
@@ -1250,14 +1294,14 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                         Event Organisers (Min. 2 required) <span className="text-red-500">*</span>
                       </label>
                       <p className="text-[0.6875rem] text-neutral-muted">
-                        Format on landing page: <strong>Name, role in the event, phone number</strong>
+                        Type an organiser&apos;s name to auto-fill from TNV member directory.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setProposalForm({
                         ...proposalForm,
-                        organisers: [...proposalForm.organisers, { name: '', designation: 'Co-Organiser', phone: '', email: '' }]
+                        organisers: [...proposalForm.organisers, { name: '', designation: 'Co-Organiser', phone: '', email: '', user_id: '' }]
                       })}
                       className="text-xs font-bold text-brand-green hover:underline"
                     >
@@ -1283,18 +1327,27 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                             </button>
                           )}
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <input
-                            type="text"
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <OrganiserSearchInput
                             required
-                            placeholder="Full Name *"
                             value={person.name}
-                            onChange={e => {
+                            onChange={val => {
                               const updated = [...proposalForm.organisers];
-                              updated[index].name = e.target.value;
+                              updated[index] = { ...updated[index], name: val };
                               setProposalForm({ ...proposalForm, organisers: updated });
                             }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
+                            onSelectMember={member => {
+                              const updated = [...proposalForm.organisers];
+                              updated[index] = {
+                                ...updated[index],
+                                name: member.name || '',
+                                designation: member.designation || updated[index].designation || (index === 0 ? 'Lead Coordinator' : 'Co-Organiser'),
+                                phone: member.phone || updated[index].phone || '',
+                                email: member.email || updated[index].email || '',
+                                user_id: member.id || ''
+                              };
+                              setProposalForm({ ...proposalForm, organisers: updated });
+                            }}
                           />
                           <input
                             type="text"
@@ -1315,6 +1368,17 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                             onChange={e => {
                               const updated = [...proposalForm.organisers];
                               updated[index].phone = e.target.value;
+                              setProposalForm({ ...proposalForm, organisers: updated });
+                            }}
+                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
+                          />
+                          <input
+                            type="email"
+                            placeholder="Email ID"
+                            value={person.email || ''}
+                            onChange={e => {
+                              const updated = [...proposalForm.organisers];
+                              updated[index].email = e.target.value;
                               setProposalForm({ ...proposalForm, organisers: updated });
                             }}
                             className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
@@ -1401,6 +1465,66 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                       </div>
                     ))}
                   </div>
+                </div>
+
+                {/* Event Banner Attach Link + Upload at bottom */}
+                <div className="space-y-2 pt-2 border-t border-neutral-200">
+                  <label className="block text-xs font-bold text-neutral-ink">
+                    Event Picture / Banner URL or Image Upload
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://drive.google.com/file/d/.../view or direct image URL"
+                    value={proposalForm.image_url}
+                    onChange={e => setProposalForm({ ...proposalForm, image_url: e.target.value })}
+                    onBlur={() => {
+                      const norm = normalizeEventImageUrl(proposalForm.image_url);
+                      if (norm !== proposalForm.image_url) {
+                        setProposalForm(prev => ({ ...prev, image_url: norm }));
+                      }
+                    }}
+                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                  />
+                  <div className="flex items-center gap-2">
+                    <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-green-tint text-brand-green-dark text-xs font-bold border border-brand-green/30 hover:bg-emerald-100">
+                      <span>📁 Upload Image</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          try {
+                            const dataUri = await compressImage(file, { maxWidth: 1280, maxHeight: 720, quality: 0.72 });
+                            setProposalForm(prev => ({ ...prev, image_url: dataUri }));
+                          } catch (err) {
+                            setProposalError('Failed to process image: ' + err.message);
+                          }
+                        }}
+                      />
+                    </label>
+                    {proposalForm.image_url && (
+                      <button
+                        type="button"
+                        onClick={() => setProposalForm(prev => ({ ...prev, image_url: '' }))}
+                        className="text-xs font-semibold text-red-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  {proposalForm.image_url && (
+                    <div className="mt-2 h-28 w-full rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50 flex items-center justify-center">
+                      <img
+                        src={normalizeEventImageUrl(proposalForm.image_url)}
+                        alt="Preview"
+                        className="w-full h-full object-cover"
+                        onError={e => handleEventImageError(e, proposalForm.image_url)}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1712,6 +1836,219 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ORGANISER VOLUNTEERS ROSTER MODAL (Items 16 & 18) */}
+      {orgRosterEvt && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 md:p-6 flex items-center justify-center animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-brand-green-tint my-auto max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="flex items-start justify-between border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-brand-green">
+                    Organiser Volunteers Roster
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    Live Sync
+                  </span>
+                </div>
+                <h3 className="text-lg font-bold font-display text-neutral-ink mt-0.5">
+                  {orgRosterEvt.title}
+                </h3>
+                <div className="text-xs text-neutral-muted mt-0.5">
+                  {orgRosterList.reduce((s, r) => s + (Array.isArray(r.attendees) && r.attendees.length > 0 ? r.attendees.length : 1), 0)} Registered •{' '}
+                  {orgRosterList.reduce((s, r) => s + (Array.isArray(r.attendees) ? r.attendees.filter(a => a.checked_in).length : (r.checked_in ? 1 : 0)), 0)} Checked In
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setOrgRosterEvt(null);
+                  setOrgCompanionModalReg(null);
+                }}
+                className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1.5 rounded-lg hover:bg-neutral-100"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="px-6 py-4 overflow-y-auto space-y-3 flex-1">
+              {loadingOrgRoster ? (
+                <div className="py-12 text-center">
+                  <Spinner className="mx-auto h-6 w-6 text-brand-green" />
+                  <p className="mt-2 text-xs text-neutral-muted">Loading participants...</p>
+                </div>
+              ) : orgRosterList.length === 0 ? (
+                <div className="py-10 text-center text-xs text-neutral-500 bg-neutral-50 rounded-xl border border-neutral-200">
+                  No participants registered yet.
+                </div>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    placeholder="Search registrant or companion by name, phone, email..."
+                    value={orgRosterSearch}
+                    onChange={e => setOrgRosterSearch(e.target.value)}
+                    className="w-full text-xs rounded-lg border border-neutral-200 px-3 py-2 focus:border-brand-green focus:outline-none"
+                  />
+
+                  <div className="overflow-x-auto border border-neutral-100 rounded-xl max-h-80 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-neutral-50 text-neutral-600 font-semibold border-b border-neutral-200 sticky top-0">
+                        <tr>
+                          <th className="py-2.5 px-3">Registrant</th>
+                          <th className="py-2.5 px-3">Contact & Emergency</th>
+                          <th className="py-2.5 px-3">District</th>
+                          <th className="py-2.5 px-3">Gate Check-In</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100">
+                        {orgRosterList
+                          .filter(p => {
+                            if (!orgRosterSearch.trim()) return true;
+                            const q = orgRosterSearch.toLowerCase();
+                            return (
+                              (p.volunteer_name && p.volunteer_name.toLowerCase().includes(q)) ||
+                              (p.volunteer_email && p.volunteer_email.toLowerCase().includes(q)) ||
+                              (p.volunteer_phone && p.volunteer_phone.includes(q)) ||
+                              (Array.isArray(p.attendees) && p.attendees.some(a =>
+                                (a.name && a.name.toLowerCase().includes(q)) ||
+                                (a.phone && a.phone.includes(q)) ||
+                                (a.email && a.email.toLowerCase().includes(q))
+                              ))
+                            );
+                          })
+                          .map((p, idx) => {
+                            const attendees = Array.isArray(p.attendees) ? p.attendees : [];
+                            const accompanying = attendees.filter(a => !a.is_primary);
+                            const checkedCount = attendees.length > 0
+                              ? attendees.filter(a => a.checked_in).length
+                              : (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
+                            const totalCount = attendees.length > 0 ? attendees.length : 1;
+
+                            return (
+                              <tr key={p.id || idx} className="hover:bg-neutral-50/50">
+                                <td className="py-2.5 px-3 font-semibold text-neutral-ink">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span>{p.volunteer_name}</span>
+                                    {accompanying.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setOrgCompanionModalReg(p)}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100"
+                                        title="View accompanying persons"
+                                      >
+                                        👥 +{accompanying.length}
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-neutral-600">
+                                  <div>{p.volunteer_phone || '—'}</div>
+                                  <div className="text-[0.6875rem] text-neutral-400">{p.volunteer_email || '—'}</div>
+                                  {p.emergency_phone && (
+                                    <div className="text-[0.625rem] text-amber-800">SOS: {p.emergency_phone}</div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-neutral-600">{p.district || '—'}</td>
+                                <td className="py-2.5 px-3">
+                                  {checkedCount > 0 ? (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      ✓ Checked In{totalCount > 1 ? ` (${checkedCount}/${totalCount})` : ''}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                      Pending
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="border-t border-neutral-100 px-6 py-3 flex justify-end bg-neutral-50/80">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrgRosterEvt(null);
+                  setOrgCompanionModalReg(null);
+                }}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ORGANISER ACCOMPANYING PERSONS MODAL */}
+      {orgCompanionModalReg && (
+        <div
+          className="fixed inset-0 z-[60] overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
+          onClick={() => setOrgCompanionModalReg(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-green-tint space-y-4"
+          >
+            <div className="flex items-start justify-between border-b border-neutral-100 pb-3">
+              <div>
+                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-brand-green-dark">
+                  Accompanying Persons
+                </span>
+                <h4 className="font-bold text-neutral-ink text-base font-display mt-0.5">
+                  Accompanied by {orgCompanionModalReg.volunteer_name}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrgCompanionModalReg(null)}
+                className="text-neutral-400 hover:text-neutral-700 text-xl font-bold leading-none p-1"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="space-y-2.5 max-h-80 overflow-y-auto">
+              {(orgCompanionModalReg.attendees || [])
+                .filter(a => !a.is_primary)
+                .map((att, i) => (
+                  <div key={att.ticket_id || i} className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-bold text-neutral-ink truncate">{att.name}</div>
+                      <div className="text-neutral-600">📱 {att.phone || '—'}</div>
+                      <div className="text-neutral-500 truncate">✉️ {att.email || '—'}</div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold shrink-0 ${
+                      att.checked_in
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}>
+                      {att.checked_in ? '✓ Checked In' : 'Pending'}
+                    </span>
+                  </div>
+                ))}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-neutral-100">
+              <button
+                type="button"
+                onClick={() => setOrgCompanionModalReg(null)}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

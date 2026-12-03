@@ -37,7 +37,7 @@ function playChime(success = true) {
 }
 
 // Big card shown after each scan: volunteer ID first, then who it is
-function ScanResultCard({ result }) {
+function ScanResultCard({ result, onShowCompanions }) {
   const att = result.attendee;
   const tone =
     result.type === 'success'
@@ -97,10 +97,18 @@ function ScanResultCard({ result }) {
         </div>
         {att.phone && (
           <div>
-            <dt className="inline text-neutral-500">Mobile: </dt>
-            <dd className="inline text-neutral-800">{att.phone}</dd>
+            <dt className="inline text-neutral-500">Phone Number: </dt>
+            <dd className="inline font-semibold text-neutral-800">{att.phone}</dd>
           </div>
         )}
+        <div>
+          <dt className="inline text-neutral-500">Email ID: </dt>
+          <dd className="inline font-semibold text-neutral-800">{att.email || '—'}</dd>
+        </div>
+        <div>
+          <dt className="inline text-neutral-500">Emergency Contact: </dt>
+          <dd className="inline font-semibold text-amber-900">{att.emergency_phone || '—'}</dd>
+        </div>
         {att.district && (
           <div>
             <dt className="inline text-neutral-500">District: </dt>
@@ -114,6 +122,21 @@ function ScanResultCard({ result }) {
           </div>
         )}
       </dl>
+      {Array.isArray(att.group_attendees) && att.group_attendees.length > 1 && onShowCompanions && (
+        <div className="mt-3 pt-2.5 border-t border-black/10">
+          <button
+            type="button"
+            onClick={() => onShowCompanions({
+              primaryName: att.primary_name || att.name,
+              attendees: att.group_attendees.filter(a => a.ticket_id !== att.ticket_id)
+            })}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-indigo-200 text-indigo-800 font-bold text-xs hover:bg-indigo-50 transition-colors shadow-2xs"
+          >
+            <span>👥</span>
+            <span>Accompanying Persons ({att.group_attendees.length - 1})</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -160,6 +183,8 @@ export default function ScannerDesk() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [togglingCheckout, setTogglingCheckout] = useState(false);
   const [displayCount, setDisplayCount] = useState(30);
+  // Accompanying persons modal
+  const [companionModal, setCompanionModal] = useState(null);
 
   const inputRef = useRef(null);
   // Scan result card, and how many people this device checked in this session
@@ -237,7 +262,7 @@ export default function ScannerDesk() {
   const fetchRoster = async () => {
     if (!scannerSession?.event?.id || !scannerSession?.token) return;
     setLoadingRoster(true);
-    const res = await getEventParticipants(scannerSession.event.id, scannerSession.token);
+    const res = await getEventParticipants(scannerSession.event.id, scannerSession.token, { fresh: true });
     setLoadingRoster(false);
 
     if (res.ok && Array.isArray(res.data?.participants)) {
@@ -254,7 +279,10 @@ export default function ScannerDesk() {
               district: reg.district,
               primary_name: reg.volunteer_name,
               primary_email: reg.volunteer_email,
-              registered_phone: att.phone || reg.volunteer_phone
+              email: att.email || reg.volunteer_email,
+              emergency_phone: att.emergency_phone || reg.emergency_phone || '',
+              registered_phone: att.phone || reg.volunteer_phone,
+              group_attendees: reg.attendees
             });
           });
         } else {
@@ -263,12 +291,14 @@ export default function ScannerDesk() {
             name: reg.volunteer_name,
             phone: reg.volunteer_phone,
             email: reg.volunteer_email,
+            emergency_phone: reg.emergency_phone || '',
             is_primary: true,
             registration_id: reg.id,
             user_id: reg.user_id,
             volunteer_tnv_id: reg.volunteer_tnv_id || reg.tnv_id || null,
             district: reg.district,
-            checked_in: Boolean(reg.status === 'ATTENDED' || reg.checked_in)
+            checked_in: Boolean(reg.status === 'ATTENDED' || reg.checked_in),
+            group_attendees: []
           });
         }
       });
@@ -660,10 +690,10 @@ export default function ScannerDesk() {
                   </p>
                 </div>
               )}
-              {scanResult && !photoScanError && <ScanResultCard result={scanResult} />}
+              {scanResult && !photoScanError && <ScanResultCard result={scanResult} onShowCompanions={setCompanionModal} />}
             </div>
 
-            {/* Live scanner, or one big button to start it (first pass, then next person) */}
+            {/* Live scanner, or enlarged surrounding green box to start it */}
             {liveOn ? (
               <LiveQrScanner onResult={handleLiveResult} onClose={handleLiveClose} />
             ) : (
@@ -671,12 +701,12 @@ export default function ScannerDesk() {
                 type="button"
                 disabled={isProcessingPhoto || checkingIn}
                 onClick={startLive}
-                className="relative mx-auto block w-full max-w-sm rounded-3xl border-2 border-dashed border-brand-green/40 bg-emerald-50/40 p-5 sm:p-7 text-center cursor-pointer hover:bg-emerald-50/70 hover:border-brand-green transition-all shadow-inner group disabled:opacity-70"
+                className="relative mx-auto flex flex-col items-center justify-center w-full max-w-2xl min-h-[280px] sm:min-h-[340px] rounded-3xl border-2 border-dashed border-brand-green/50 bg-emerald-50/40 p-8 sm:p-14 text-center cursor-pointer hover:bg-emerald-50/70 hover:border-brand-green transition-all shadow-inner group disabled:opacity-70"
               >
-                <div className="w-16 h-16 mx-auto rounded-3xl bg-white border border-brand-green/20 text-brand-green-dark flex items-center justify-center text-3xl shadow-md group-hover:scale-105 transition-transform">
-                  {isProcessingPhoto || checkingIn ? <Spinner className="w-7 h-7 text-brand-green" /> : '📷'}
+                <div className="w-24 h-24 mx-auto rounded-3xl bg-white border border-brand-green/20 text-brand-green-dark flex items-center justify-center text-5xl shadow-md group-hover:scale-105 transition-transform">
+                  {isProcessingPhoto || checkingIn ? <Spinner className="w-9 h-9 text-brand-green" /> : '📷'}
                 </div>
-                <p className="mt-3 text-base font-bold text-neutral-800">
+                <p className="mt-5 text-base sm:text-lg font-bold text-neutral-800">
                   {isProcessingPhoto
                     ? 'Reading QR code…'
                     : checkingIn
@@ -685,7 +715,7 @@ export default function ScannerDesk() {
                         ? 'Scan next person'
                         : 'Tap to start scanning'}
                 </p>
-                <div className="mt-4 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-green text-white text-sm font-bold shadow-sm group-hover:bg-brand-green-dark transition-colors">
+                <div className="mt-5 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-green text-white text-sm font-bold shadow-sm group-hover:bg-brand-green-dark transition-colors">
                   {scanResult || photoScanError ? '📷 Scan next person' : '📷 Scan pass'}
                 </div>
               </button>
@@ -739,7 +769,6 @@ export default function ScannerDesk() {
                 </button>
               </form>
             </div>
-
           </div>
 
           {/* Recent Scans Strip */}
@@ -832,12 +861,25 @@ export default function ScannerDesk() {
                     }`}
                   >
                     <div className="space-y-0.5 min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-bold text-neutral-ink truncate">{att.name}</span>
                         {att.is_primary && (
                           <span className="text-[0.5625rem] font-bold px-1 rounded bg-brand-green-tint text-brand-green-dark">
                             Primary
                           </span>
+                        )}
+                        {Array.isArray(att.group_attendees) && att.group_attendees.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setCompanionModal({
+                              primaryName: att.primary_name || att.name,
+                              attendees: att.group_attendees.filter(g => g.ticket_id !== att.ticket_id)
+                            })}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[0.625rem] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100"
+                            title="View accompanying persons"
+                          >
+                            👥 +{att.group_attendees.length - 1}
+                          </button>
                         )}
                       </div>
                       <div className="text-[0.6875rem] text-neutral-500 font-mono truncate">
@@ -845,7 +887,13 @@ export default function ScannerDesk() {
                       </div>
                       <div className="text-[0.625rem] text-neutral-400">
                         📱 {att.phone || att.registered_phone || '—'}
+                        {att.email ? ` • ✉️ ${att.email}` : ''}
                       </div>
+                      {att.emergency_phone && (
+                        <div className="text-[0.625rem] text-amber-800">
+                          SOS: {att.emergency_phone}
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -882,6 +930,69 @@ export default function ScannerDesk() {
           </div>
         </div>
       </main>
+
+      {/* Accompanying Persons Modal */}
+      {companionModal && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
+          onClick={() => setCompanionModal(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-brand-green-tint space-y-4"
+          >
+            <div className="flex items-start justify-between border-b border-neutral-100 pb-3">
+              <div>
+                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-brand-green-dark">
+                  Group / Accompanying Persons
+                </span>
+                <h4 className="font-bold text-neutral-ink text-base font-display mt-0.5">
+                  With {companionModal.primaryName}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompanionModal(null)}
+                className="text-neutral-400 hover:text-neutral-700 text-xl font-bold leading-none p-1"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {(companionModal.attendees || []).map((c, idx) => (
+                <div key={c.ticket_id || idx} className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-2 text-xs">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-bold text-neutral-ink truncate">
+                      {c.name} {c.is_primary ? '(Primary)' : ''}
+                    </div>
+                    <div className="text-neutral-600">📱 {c.phone || '—'}</div>
+                    <div className="text-neutral-500 truncate">✉️ {c.email || '—'}</div>
+                    <div className="text-[0.625rem] font-mono text-neutral-400">{c.ticket_id}</div>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold shrink-0 ${
+                    c.checked_in
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                  }`}>
+                    {c.checked_in ? '✓ Inside' : 'Pending'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-neutral-100">
+              <button
+                type="button"
+                onClick={() => setCompanionModal(null)}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

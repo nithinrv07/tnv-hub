@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
+﻿import { useState, useEffect, useMemo } from 'react';
+import * as XLSX from 'xlsx';
 import {
   getEvents,
   createEvent,
@@ -24,7 +25,13 @@ import {
   matchesCategory,
   matchesDepartment
 } from '../../lib/eventCategories.js';
+import {
+  compressImage,
+  normalizeEventImageUrl,
+  handleEventImageError
+} from '../../lib/image.js';
 import { generateEventReportPdf } from '../../lib/eventReportPdf.js';
+import OrganiserSearchInput from '../OrganiserSearchInput.jsx';
 import Spinner from '../Spinner.jsx';
 
 const INITIAL_FORM = {
@@ -32,22 +39,22 @@ const INITIAL_FORM = {
   category: 'Palm seed plantation',
   department: 'Field Operations Department',
   description: '',
-  district: 'Chennai',
+  district: '',
   venue: '',
   wing: 'Operations Wing',
   start_date: '',
   end_date: '',
   start_time: '09:00',
   end_time: '17:00',
-  capacity: 100,
+  capacity: 0,
+  points: 50,
   status: 'Published',
   organizer_name: '',
-  organizer_contact: '',
   image_url: '',
   tags: '',
   organisers: [
-    { name: '', designation: 'Lead Coordinator', phone: '', email: '' },
-    { name: '', designation: 'Co-Organiser', phone: '', email: '' }
+    { name: '', designation: 'Lead Coordinator', phone: '', email: '', user_id: '' },
+    { name: '', designation: 'Co-Organiser', phone: '', email: '', user_id: '' }
   ],
   guests: [
     { name: '', designation: '', organization: '' }
@@ -55,10 +62,11 @@ const INITIAL_FORM = {
   location_url: ''
 };
 
-const TN_DISTRICTS = ['All Districts', ...BASE_DISTRICTS];
-const CATEGORIES = ['All Categories', ...EVENT_CATEGORIES];
-const DEPARTMENTS = ['All Departments', ...EVENT_DEPARTMENTS];
-const WINGS = ['All Wings', ...BASE_WINGS];
+const TN_DISTRICTS = BASE_DISTRICTS.includes('All Districts') ? BASE_DISTRICTS : ['All Districts', ...BASE_DISTRICTS];
+const SELECTABLE_DISTRICTS = BASE_DISTRICTS.filter(d => d !== 'All Districts');
+const CATEGORIES = EVENT_CATEGORIES.includes('All Categories') ? EVENT_CATEGORIES : ['All Categories', ...EVENT_CATEGORIES];
+const DEPARTMENTS = EVENT_DEPARTMENTS.includes('All Departments') ? EVENT_DEPARTMENTS : ['All Departments', ...EVENT_DEPARTMENTS];
+const WINGS = BASE_WINGS.includes('All Wings') ? BASE_WINGS : ['All Wings', ...BASE_WINGS];
 
 async function downscaleImageFile(file, maxWidth = 1280, maxHeight = 1280, quality = 0.75) {
   return new Promise((resolve, reject) => {
@@ -127,25 +135,110 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   const [rosterSearch, setRosterSearch] = useState('');
   // user id -> 'present' | 'absent', as marked by the volunteers themselves
   const [rosterAttendance, setRosterAttendance] = useState({});
+  // Accompanying persons modal for a registration row
+  const [companionModalReg, setCompanionModalReg] = useState(null);
+
+  const loadRosterData = async (evtId, showSpinner = false) => {
+    if (!evtId) return;
+    if (showSpinner) setLoadingRoster(true);
+    const [att, res] = await Promise.all([
+      getEventAttendance(evtId),
+      getEventParticipants(evtId, null, { fresh: true })
+    ]);
+    if (showSpinner) setLoadingRoster(false);
+    if (att.ok && Array.isArray(att.data?.attendance)) {
+      setRosterAttendance(Object.fromEntries(att.data.attendance.map(a => [a.user_id, a.status])));
+    }
+    if (res.ok && Array.isArray(res.data?.participants)) {
+      setRosterParticipants(res.data.participants);
+      setRosterError('');
+    } else if (showSpinner) {
+      setRosterError(res.data?.error || 'Unable to load registered volunteers roster.');
+    }
+  };
 
   const handleOpenRoster = async (evt) => {
     setRosterEvent(evt);
-    setLoadingRoster(true);
     setRosterError('');
     setRosterSearch('');
     setRosterAttendance({});
-    getEventAttendance(evt.id).then(att => {
-      if (att.ok && Array.isArray(att.data?.attendance)) {
-        setRosterAttendance(Object.fromEntries(att.data.attendance.map(a => [a.user_id, a.status])));
+    setCompanionModalReg(null);
+    await loadRosterData(evt.id, true);
+  };
+
+  // Real-time 2s polling while Volunteers Roster modal is open
+  useEffect(() => {
+    if (!rosterEvent?.id) return;
+    const timer = setInterval(() => {
+      loadRosterData(rosterEvent.id, false);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [rosterEvent?.id]);
+
+  // Export registered attendees (1 row per person including accompanying) for an event
+  const handleExportParticipants = async (evt, format = 'csv', preloadedParticipants = null) => {
+    let list = Array.isArray(preloadedParticipants) ? preloadedParticipants : null;
+    if (!list) {
+      const res = await getEventParticipants(evt.id, null, { fresh: true });
+      if (!res.ok || !Array.isArray(res.data?.participants)) {
+        setError(res.data?.error || 'Failed to fetch participants for export.');
+        return;
       }
-    });
-    const res = await getEventParticipants(evt.id);
-    setLoadingRoster(false);
-    if (res.ok && Array.isArray(res.data?.participants)) {
-      setRosterParticipants(res.data.participants);
-    } else {
-      setRosterError(res.data?.error || 'Unable to load registered volunteers roster.');
+      list = res.data.participants;
     }
+
+    const rows = [];
+    list.forEach(reg => {
+      const attList = Array.isArray(reg.attendees) && reg.attendees.length > 0
+        ? reg.attendees
+        : [{
+            ticket_id: `tkt-${reg.id}`,
+            name: reg.volunteer_name,
+            phone: reg.volunteer_phone,
+            email: reg.volunteer_email,
+            emergency_phone: reg.emergency_phone || '',
+            is_primary: true,
+            checked_in: reg.status === 'ATTENDED' || Boolean(reg.checked_in)
+          }];
+
+      attList.forEach(att => {
+        rows.push({
+          'Event Title': evt.title || '',
+          'Registration ID': reg.id || '',
+          'Ticket ID': att.ticket_id || '',
+          'Attendee Type': att.is_primary ? 'Primary Registrant' : `Accompanying (${reg.volunteer_name || 'Primary'})`,
+          'Name': att.name || '',
+          'Phone Number': att.phone || reg.volunteer_phone || '',
+          'Email ID': att.email || reg.volunteer_email || '',
+          'Emergency Phone': att.emergency_phone || reg.emergency_phone || '',
+          'District': reg.district || '',
+          'Address': reg.address || '',
+          'Registered At': reg.registered_at ? new Date(reg.registered_at).toLocaleString('en-IN') : '',
+          'Check-In Status': att.checked_in ? 'Checked In' : 'Pending',
+          'Checked In At': att.checked_in_at ? new Date(att.checked_in_at).toLocaleString('en-IN') : '',
+          'Checked Out': att.checked_out ? 'Yes' : 'No',
+          'Rating': att.rating || ''
+        });
+      });
+    });
+
+    if (rows.length === 0) {
+      showToast('No registered attendees to export yet.');
+      return;
+    }
+
+    const safeTitle = (evt.title || evt.id || 'event').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Participants');
+
+    if (format === 'xlsx') {
+      XLSX.writeFile(workbook, `TNV_${safeTitle}_Participants_${stamp}.xlsx`);
+    } else {
+      XLSX.writeFile(workbook, `TNV_${safeTitle}_Participants_${stamp}.csv`, { bookType: 'csv' });
+    }
+    showToast(`Exported ${rows.length} attendee record(s) as ${format.toUpperCase()}.`);
   };
 
   // Sync initialStatusFilter if prop changes
@@ -171,13 +264,12 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   useEffect(() => {
     loadEvents(true);
     const interval = setInterval(() => {
-      // Don't refresh in background if modal or roster is open to avoid disrupting user editing
-      if (!isModalOpen && !rosterEvent) {
+      if (!isModalOpen) {
         loadEvents(false);
       }
-    }, 4000);
+    }, 3000);
     const onFocus = () => {
-      if (!isModalOpen && !rosterEvent) {
+      if (!isModalOpen) {
         loadEvents(false);
       }
     };
@@ -186,7 +278,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
     };
-  }, [isModalOpen, rosterEvent]);
+  }, [isModalOpen]);
 
   // State for Review, Scanner Creds & Report
   const [reviewingId, setReviewingId] = useState(null);
@@ -261,7 +353,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     setIsModalOpen(true);
   };
 
-  // Open Edit Modal
+  // Open Edit Page
   const handleOpenEdit = (evt) => {
     setEditingId(evt.id);
     setFormData({
@@ -269,24 +361,24 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       category: evt.category || 'Palm seed plantation',
       department: evt.department || evt.wing || 'Field Operations Department',
       description: evt.description || '',
-      district: evt.district || 'Chennai',
+      district: evt.district || '',
       venue: evt.venue || '',
       wing: evt.wing || 'Operations Wing',
       start_date: evt.start_date || '',
       end_date: evt.end_date || evt.start_date || '',
       start_time: evt.start_time || '09:00',
       end_time: evt.end_time || '17:00',
-      capacity: evt.capacity === null ? '' : (evt.capacity ?? 100),
+      capacity: evt.capacity === null || evt.capacity === undefined || evt.capacity === '' ? 0 : evt.capacity,
+      points: evt.points !== undefined ? evt.points : 50,
       status: evt.status || 'Published',
       organizer_name: evt.organizer_name || '',
-      organizer_contact: evt.organizer_contact || '',
       image_url: evt.image_url || evt.banner_url || '',
       tags: Array.isArray(evt.tags) ? evt.tags.join(', ') : (evt.tags || ''),
       organisers: Array.isArray(evt.organisers) && evt.organisers.length > 0
-        ? evt.organisers
+        ? evt.organisers.map(o => ({ email: '', user_id: '', ...o }))
         : [
-            { name: evt.organizer_name || '', designation: 'Lead Coordinator', phone: evt.organizer_contact || '', email: '' },
-            { name: '', designation: 'Co-Organiser', phone: '', email: '' }
+            { name: evt.organizer_name || '', designation: 'Lead Coordinator', phone: evt.organizer_contact || '', email: '', user_id: '' },
+            { name: '', designation: 'Co-Organiser', phone: '', email: '', user_id: '' }
           ],
       guests: Array.isArray(evt.guests) && evt.guests.length > 0
         ? evt.guests
@@ -303,6 +395,11 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
 
     if (!formData.title.trim()) {
       setModalError('Event title is required.');
+      return;
+    }
+
+    if (!formData.district || !formData.district.trim()) {
+      setModalError('District is required.');
       return;
     }
 
@@ -326,12 +423,20 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
 
     const validOrganisers = formData.organisers.filter(p => p.name && p.name.trim());
     if (validOrganisers.length < 2) {
-      setModalError('Please specify at least two organisers for this event (format: Name, role in event, phone number).');
+      setModalError('Please specify at least two organisers for this event.');
       return;
     }
 
     setSubmitting(true);
     setModalError('');
+
+    const parsedCap = formData.capacity === '' || formData.capacity === null || formData.capacity === undefined
+      ? 0
+      : Math.max(0, parseInt(formData.capacity, 10) || 0);
+    const parsedPoints = formData.points === '' || formData.points === null || formData.points === undefined
+      ? 50
+      : Math.max(0, parseInt(formData.points, 10) || 0);
+    const normalizedBanner = normalizeEventImageUrl(formData.image_url);
 
     const payload = {
       ...formData,
@@ -339,13 +444,16 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       category: formData.category.trim(),
       department: (formData.department || formData.wing || 'Field Operations Department').trim(),
       description: formData.description.trim(),
+      district: formData.district.trim(),
       venue: formData.venue.trim() || 'TNV Central Hall',
-      capacity: formData.capacity === '' ? null : (parseInt(formData.capacity, 10) || 100),
+      capacity: parsedCap,
+      points: parsedPoints,
       tags: formData.tags ? formData.tags.split(',').map(t => t.trim()).filter(Boolean) : [],
-      organisers: formData.organisers.filter(p => p.name && p.name.trim()),
+      organisers: validOrganisers,
+      organizer_contact: validOrganisers[0]?.phone || '',
       guests: formData.guests.filter(g => g.name && g.name.trim()),
-      image_url: formData.image_url.trim(),
-      banner_url: formData.image_url.trim(),
+      image_url: normalizedBanner,
+      banner_url: normalizedBanner,
       location_url: formData.location_url.trim()
     };
 
@@ -504,6 +612,575 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       setError(res.data?.error || 'Failed to delete event.');
     }
   };
+
+  // Full-Page Create / Edit Event Workbench (Item 1)
+  if (isModalOpen) {
+    const previewUrl = normalizeEventImageUrl(formData.image_url);
+    return (
+      <div className="space-y-6 w-full">
+        {/* Top Full-Page Header */}
+        <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(false)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-green-dark hover:underline"
+            >
+              &larr; Back to Events Workbench
+            </button>
+            <h2 className="text-xl sm:text-2xl font-bold font-display text-neutral-ink">
+              {editingId ? 'Edit Event Details' : 'Create New Civic Event'}
+            </h2>
+            <p className="text-xs sm:text-sm text-neutral-muted">
+              Configure event details, mandatory district jurisdiction, organisers, and registration settings.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold rounded-xl border border-neutral-200 text-neutral-700 hover:bg-neutral-100 transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmitForm} className="space-y-6">
+          {modalError && (
+            <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-xs sm:text-sm font-semibold text-red-800">
+              {modalError}
+            </div>
+          )}
+
+          {/* Responsive 2-column Desktop Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left Column: Event Core Details & Organisers */}
+            <div className="lg:col-span-7 space-y-6">
+              <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark border-b border-neutral-100 pb-2">
+                  1. Event Information
+                </h3>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-ink mb-1">
+                    Event Title <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Pasumai Tamil Nadu Tree Plantation Drive"
+                    value={formData.title}
+                    onChange={e => setFormData({ ...formData, title: e.target.value })}
+                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2.5 text-sm focus:border-brand-green focus:outline-none focus:ring-1 focus:ring-brand-green"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      Event Category
+                    </label>
+                    <select
+                      value={formData.category}
+                      onChange={e => setFormData({ ...formData, category: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    >
+                      {CATEGORIES.filter(c => c !== 'All Categories').map(c => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      TNV Department
+                    </label>
+                    <select
+                      value={formData.department}
+                      onChange={e => setFormData({ ...formData, department: e.target.value, wing: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    >
+                      {DEPARTMENTS.filter(d => d !== 'All Departments').map(d => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-ink mb-1">
+                    Description & Volunteer Agenda
+                  </label>
+                  <textarea
+                    rows={4}
+                    placeholder="Detail the operational plan, volunteer tasks, gathering guidelines..."
+                    value={formData.description}
+                    onChange={e => setFormData({ ...formData, description: e.target.value })}
+                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none focus:ring-1 focus:ring-brand-green"
+                  />
+                </div>
+              </div>
+
+              {/* Organisers Section (Min 2 required, Autocomplete from TNV Members) */}
+              <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex items-center justify-between border-b border-neutral-100 pb-2">
+                  <div>
+                    <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark">
+                      2. Event Organisers (Min. 2 required) <span className="text-red-500">*</span>
+                    </h3>
+                    <p className="text-[0.6875rem] text-neutral-muted mt-0.5">
+                      Type a member&apos;s name to auto-fill all organiser fields from the TNV directory, or enter manually.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFormData({
+                      ...formData,
+                      organisers: [...formData.organisers, { name: '', designation: 'Co-Organiser', phone: '', email: '', user_id: '' }]
+                    })}
+                    className="text-xs font-bold text-brand-green hover:underline shrink-0"
+                  >
+                    + Add Organiser
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {formData.organisers.map((person, index) => (
+                    <div key={index} className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/60 space-y-2.5">
+                      <div className="flex items-center justify-between text-[0.6875rem] font-bold text-neutral-500">
+                        <span>Organiser #{index + 1}</span>
+                        {formData.organisers.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => setFormData({
+                              ...formData,
+                              organisers: formData.organisers.filter((_, i) => i !== index)
+                            })}
+                            className="text-red-600 hover:text-red-800"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Full Name *</label>
+                          <OrganiserSearchInput
+                            required
+                            value={person.name}
+                            onChange={val => {
+                              const updated = [...formData.organisers];
+                              updated[index] = { ...updated[index], name: val };
+                              setFormData({ ...formData, organisers: updated });
+                            }}
+                            onSelectMember={member => {
+                              const updated = [...formData.organisers];
+                              updated[index] = {
+                                ...updated[index],
+                                name: member.name || '',
+                                designation: member.designation || updated[index].designation || (index === 0 ? 'Lead Coordinator' : 'Co-Organiser'),
+                                phone: member.phone || updated[index].phone || '',
+                                email: member.email || updated[index].email || '',
+                                user_id: member.id || ''
+                              };
+                              setFormData({ ...formData, organisers: updated });
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Role / Designation</label>
+                          <input
+                            type="text"
+                            placeholder="Role / Designation (e.g. Field Lead)"
+                            value={person.designation}
+                            onChange={e => {
+                              const updated = [...formData.organisers];
+                              updated[index] = { ...updated[index], designation: e.target.value };
+                              setFormData({ ...formData, organisers: updated });
+                            }}
+                            className="w-full rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white focus:border-brand-green focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Phone Number *</label>
+                          <input
+                            type="tel"
+                            placeholder="Phone Number *"
+                            value={person.phone || ''}
+                            onChange={e => {
+                              const updated = [...formData.organisers];
+                              updated[index] = { ...updated[index], phone: e.target.value };
+                              setFormData({ ...formData, organisers: updated });
+                            }}
+                            className="w-full rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white focus:border-brand-green focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[0.6875rem] font-semibold text-neutral-600 mb-1">Email ID</label>
+                          <input
+                            type="email"
+                            placeholder="organiser@example.com"
+                            value={person.email || ''}
+                            onChange={e => {
+                              const updated = [...formData.organisers];
+                              updated[index] = { ...updated[index], email: e.target.value };
+                              setFormData({ ...formData, organisers: updated });
+                            }}
+                            className="w-full rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white focus:border-brand-green focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Location, Schedule, Capacity, Points, Guests */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark border-b border-neutral-100 pb-2">
+                  3. Location & Schedule
+                </h3>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-ink mb-1">
+                    District <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    required
+                    value={formData.district}
+                    onChange={e => setFormData({ ...formData, district: e.target.value })}
+                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                  >
+                    <option value="">-- Select District --</option>
+                    {SELECTABLE_DISTRICTS.map(d => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                    <option value="Statewide">Statewide / All Districts</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-ink mb-1">
+                    Specific Venue / Location Address
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Marina Beach Gathering Point, Chennai"
+                    value={formData.venue}
+                    onChange={e => setFormData({ ...formData, venue: e.target.value })}
+                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-ink mb-1">
+                    Location Link (Google Maps)
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://maps.google.com/?q=..."
+                    value={formData.location_url}
+                    onChange={e => setFormData({ ...formData, location_url: e.target.value })}
+                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                  />
+                  <p className="text-[0.6875rem] text-neutral-muted mt-1">Direct map navigation link shown to registered volunteers and attendees.</p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      Start Date <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={formData.start_date}
+                      onChange={e => setFormData({ ...formData, start_date: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      End Date
+                    </label>
+                    <input
+                      type="date"
+                      value={formData.end_date}
+                      onChange={e => setFormData({ ...formData, end_date: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      Start Time
+                    </label>
+                    <input
+                      type="time"
+                      value={formData.start_time}
+                      onChange={e => setFormData({ ...formData, start_time: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      End Time
+                    </label>
+                    <input
+                      type="time"
+                      value={formData.end_time}
+                      onChange={e => setFormData({ ...formData, end_time: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-2 text-xs focus:border-brand-green focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark border-b border-neutral-100 pb-2">
+                  4. Registration Target, Points & Status
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      Registration Target / Capacity
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="0 for unlimited"
+                      value={formData.capacity}
+                      onChange={e => setFormData({ ...formData, capacity: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    />
+                    <p className="mt-1 text-[0.6875rem] text-neutral-muted">0 = Unlimited capacity (capacity is hidden on the public page).</p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      Volunteer Completion Points
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={formData.points}
+                      onChange={e => setFormData({ ...formData, points: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    />
+                    <p className="mt-1 text-[0.6875rem] text-neutral-muted">Awarded to checked-in volunteers when event completes.</p>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-ink mb-1">
+                    Lifecycle Status
+                  </label>
+                  <select
+                    value={formData.status}
+                    onChange={e => setFormData({ ...formData, status: e.target.value })}
+                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                  >
+                    {EVENT_STATUSES.map(st => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Special Guests Section */}
+              <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-3">
+                <div className="flex items-center justify-between border-b border-neutral-100 pb-2">
+                  <div>
+                    <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark">
+                      5. Special Guests & Dignitaries
+                    </h3>
+                    <p className="text-[0.6875rem] text-neutral-muted">
+                      Highlighted with Name, Designation, and Organization.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFormData({
+                      ...formData,
+                      guests: [...formData.guests, { name: '', designation: '', organization: '' }]
+                    })}
+                    className="text-xs font-bold text-brand-green hover:underline"
+                  >
+                    + Add Guest
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {formData.guests.map((guest, index) => (
+                    <div key={index} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center bg-neutral-50/60 p-2.5 rounded-xl border border-neutral-200">
+                      <input
+                        type="text"
+                        placeholder="Guest Name"
+                        value={guest.name}
+                        onChange={e => {
+                          const updated = [...formData.guests];
+                          updated[index].name = e.target.value;
+                          setFormData({ ...formData, guests: updated });
+                        }}
+                        className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Designation"
+                        value={guest.designation}
+                        onChange={e => {
+                          const updated = [...formData.guests];
+                          updated[index].designation = e.target.value;
+                          setFormData({ ...formData, guests: updated });
+                        }}
+                        className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
+                      />
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          placeholder="Organization"
+                          value={guest.organization}
+                          onChange={e => {
+                            const updated = [...formData.guests];
+                            updated[index].organization = e.target.value;
+                            setFormData({ ...formData, guests: updated });
+                          }}
+                          className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white flex-1 min-w-0"
+                        />
+                        {formData.guests.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setFormData({
+                              ...formData,
+                              guests: formData.guests.filter((_, i) => i !== index)
+                            })}
+                            className="text-red-500 font-bold px-1.5 hover:text-red-700"
+                          >
+                            &times;
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 6. Event Banner Attach Link + Image Upload at Bottom (Item 4) */}
+          <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
+            <div className="border-b border-neutral-100 pb-2">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-brand-green-dark">
+                6. Event Banner / Cover Image
+              </h3>
+              <p className="text-[0.6875rem] text-neutral-muted mt-0.5">
+                Paste any image URL (including public Google Drive share links) or upload an image file directly.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div className="lg:col-span-8 space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-ink mb-1">
+                    Event Banner / Picture URL
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="https://drive.google.com/file/d/.../view or direct image URL"
+                    value={formData.image_url}
+                    onChange={e => setFormData({ ...formData, image_url: e.target.value })}
+                    onBlur={() => {
+                      const norm = normalizeEventImageUrl(formData.image_url);
+                      if (norm !== formData.image_url) {
+                        setFormData(prev => ({ ...prev, image_url: norm }));
+                      }
+                    }}
+                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-green-tint text-brand-green-dark hover:bg-emerald-100 border border-brand-green/30 text-xs font-bold transition-colors">
+                    <span>📁 Upload Image File</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const dataUri = await compressImage(file, { maxWidth: 1280, maxHeight: 720, quality: 0.72 });
+                          setFormData(prev => ({ ...prev, image_url: dataUri }));
+                        } catch (err) {
+                          setModalError('Failed to process uploaded image: ' + err.message);
+                        }
+                      }}
+                    />
+                  </label>
+
+                  {formData.image_url && (
+                    <button
+                      type="button"
+                      onClick={() => setFormData(prev => ({ ...prev, image_url: '' }))}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 transition-colors"
+                    >
+                      Remove Banner
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="lg:col-span-4">
+                {previewUrl ? (
+                  <div className="h-36 w-full rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50 flex items-center justify-center">
+                    <img
+                      key={previewUrl}
+                      src={previewUrl}
+                      alt="Event Banner Preview"
+                      className="w-full h-full object-cover"
+                      onError={e => handleEventImageError(e, formData.image_url)}
+                    />
+                  </div>
+                ) : (
+                  <div className="h-36 w-full rounded-xl border border-dashed border-neutral-300 bg-neutral-50 flex flex-col items-center justify-center text-xs text-neutral-400">
+                    <span>No banner selected</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Action Bar */}
+          <div className="bg-white rounded-2xl border border-brand-green-tint p-4 sm:px-6 flex items-center justify-end gap-3 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(false)}
+              className="px-5 py-2.5 text-xs font-semibold rounded-xl text-neutral-700 hover:bg-neutral-100 border border-neutral-200 transition-colors"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="btn-primary px-6 py-2.5 text-xs sm:text-sm font-bold shadow-sm inline-flex items-center gap-2"
+            >
+              {submitting && <Spinner className="w-4 h-4" />}
+              {editingId ? 'Save Event Changes' : 'Create & Publish Event'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -722,7 +1399,12 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     <div className="flex items-start gap-3">
                       {(evt.image_url || evt.banner_url) && (
                         <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-neutral-200 hidden sm:block">
-                          <img src={evt.image_url || evt.banner_url} alt={evt.title} className="w-full h-full object-cover" />
+                          <img
+                            src={normalizeEventImageUrl(evt.image_url || evt.banner_url)}
+                            alt={evt.title}
+                            className="w-full h-full object-cover"
+                            onError={e => handleEventImageError(e, evt.image_url || evt.banner_url)}
+                          />
                         </div>
                       )}
                       <div>
@@ -779,17 +1461,21 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       )}
 
                       <span className="inline-flex items-center gap-1 font-semibold text-brand-green-dark">
-                        👥 {evt.registered_count || 0} / {evt.capacity == null ? 'Unlimited' : evt.capacity} Registered
+                        👥 {evt.registered_count || 0}{evt.capacity > 0 ? ` / ${evt.capacity}` : ''} Registered
+                      </span>
+
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                        ✓ {evt.checked_in_count || 0} Checked In
                       </span>
                     </div>
 
-                    {/* Organisers Line: strictly Name, role in the event, phone number */}
+                    {/* Organisers Line: Name, role, phone, email */}
                     {Array.isArray(evt.organisers) && evt.organisers.length > 0 && (
                       <div className="text-xs text-neutral-600 pt-0.5">
                         <span className="font-bold text-neutral-700">Organisers: </span>
                         {evt.organisers.map((org, i) => (
                           <span key={i} className="inline-block mr-2">
-                            {org.name}{org.designation ? `, ${org.designation}` : ''}{org.phone ? `, ${org.phone}` : ''}{i < evt.organisers.length - 1 ? ' • ' : ''}
+                            {org.name}{org.designation ? `, ${org.designation}` : ''}{org.phone ? `, ${org.phone}` : ''}{org.email ? ` (${org.email})` : ''}{i < evt.organisers.length - 1 ? ' • ' : ''}
                           </span>
                         ))}
                       </div>
@@ -986,6 +1672,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       </button>
 
                       <button
+                        type="button"
+                        onClick={() => handleExportParticipants(evt, 'xlsx')}
+                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition-all inline-flex items-center gap-1 shadow-xs"
+                        title="Export Registered Attendees (Excel)"
+                      >
+                        📥 Export Data
+                      </button>
+
+                      <button
                         onClick={() => handleOpenReport(evt)}
                         className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-all inline-flex items-center gap-1 shadow-xs"
                         title="View or upload 4-photo completion report and generate PDF"
@@ -1012,458 +1707,6 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* CREATE / EDIT MODAL */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 md:p-6 flex items-center justify-center animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-brand-green-tint my-auto max-h-[92vh] flex flex-col overflow-hidden">
-            {/* Modal Header (Fixed at top) */}
-            <div className="flex items-center justify-between border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
-              <div>
-                <h3 className="text-lg sm:text-xl font-bold font-display text-neutral-ink">
-                  {editingId ? 'Edit Event Details' : 'Create New Civic Event'}
-                </h3>
-                <p className="text-xs text-neutral-muted mt-0.5">
-                  Set event specifics, native district jurisdiction, and initial lifecycle status.
-                </p>
-              </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1.5 rounded-lg hover:bg-neutral-100 transition-colors"
-                aria-label="Close modal"
-              >
-                &times;
-              </button>
-            </div>
-
-            {/* Modal Form (Body scrolls, Footer stays visible) */}
-            <form onSubmit={handleSubmitForm} className="flex flex-col flex-1 overflow-hidden">
-              <div className="px-6 py-5 overflow-y-auto space-y-4 flex-1">
-                {modalError && (
-                  <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
-                    {modalError}
-                  </div>
-                )}
-
-                {/* Event Picture / Banner URL */}
-                <div>
-                  <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Event Banner / Picture URL
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://images.unsplash.com/... or hosted image URL"
-                    value={formData.image_url}
-                    onChange={e => setFormData({ ...formData, image_url: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                  />
-                  {formData.image_url && (
-                    <div className="mt-2 h-32 w-full rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50 flex items-center justify-center">
-                      <img
-                        src={formData.image_url}
-                        alt="Event Banner Preview"
-                        className="w-full h-full object-cover"
-                        onError={e => { e.target.style.display = 'none'; }}
-                      />
-                    </div>
-                  )}
-                  <p className="text-[0.6875rem] text-neutral-muted mt-1">
-                    Displayed at the top of the event card and modal on the public landing page.
-                  </p>
-                </div>
-
-                {/* Event Title */}
-                <div>
-                  <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Event Title <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Pasumai Tamil Nadu Tree Plantation Drive"
-                    value={formData.title}
-                    onChange={e => setFormData({ ...formData, title: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none focus:ring-1 focus:ring-brand-green"
-                  />
-                </div>
-
-                {/* Category & Department Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Event Category
-                    </label>
-                    <select
-                      value={formData.category}
-                      onChange={e => setFormData({ ...formData, category: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                      {CATEGORIES.filter(c => c !== 'All Categories').map(c => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      TNV Department
-                    </label>
-                    <select
-                      value={formData.department}
-                      onChange={e => setFormData({ ...formData, department: e.target.value, wing: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                      {DEPARTMENTS.filter(d => d !== 'All Departments').map(d => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Description / Agenda */}
-                <div>
-                  <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Description & Volunteer Agenda
-                  </label>
-                  <textarea
-                    rows={3}
-                    placeholder="Detail the operational plan, volunteer tasks, gathering guidelines..."
-                    value={formData.description}
-                    onChange={e => setFormData({ ...formData, description: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none focus:ring-1 focus:ring-brand-green"
-                  />
-                </div>
-
-                {/* District & Venue Row */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Native District
-                    </label>
-                    <select
-                      value={formData.district}
-                      onChange={e => setFormData({ ...formData, district: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                      {TN_DISTRICTS.filter(d => d !== 'All Districts').map(d => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                      <option value="Statewide">Statewide / All Districts</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Specific Venue / Location Address
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Marina Beach Gathering Point, Chennai"
-                      value={formData.venue}
-                      onChange={e => setFormData({ ...formData, venue: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                    </input>
-                  </div>
-                </div>
-
-                {/* Location Link (Google Maps) */}
-                <div>
-                  <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Location Link (Google Maps)
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://maps.google.com/?q=..."
-                    value={formData.location_url}
-                    onChange={e => setFormData({ ...formData, location_url: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                  />
-                  <p className="text-[0.6875rem] text-neutral-muted mt-1">Direct map navigation link shown to registered volunteers and attendees.</p>
-                </div>
-
-                {/* Dates & Times Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Start Date <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={formData.start_date}
-                      onChange={e => setFormData({ ...formData, start_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      End Date
-                    </label>
-                    <input
-                      type="date"
-                      value={formData.end_date}
-                      onChange={e => setFormData({ ...formData, end_date: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Start Time
-                    </label>
-                    <input
-                      type="time"
-                      value={formData.start_time}
-                      onChange={e => setFormData({ ...formData, start_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      End Time
-                    </label>
-                    <input
-                      type="time"
-                      value={formData.end_time}
-                      onChange={e => setFormData({ ...formData, end_time: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-2 py-1.5 text-xs focus:border-brand-green focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Capacity & Initial Status */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Volunteer Target / Capacity
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Leave blank for unlimited"
-                      value={formData.capacity}
-                      onChange={e => setFormData({ ...formData, capacity: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                    />
-                    <p className="mt-1 text-[0.6875rem] text-neutral-muted">Leave blank to allow unlimited volunteers.</p>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Lifecycle Status
-                    </label>
-                    <select
-                      value={formData.status}
-                      onChange={e => setFormData({ ...formData, status: e.target.value })}
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                      {EVENT_STATUSES.map(st => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Organisers Section (Min 2 required) */}
-                <div className="space-y-3 pt-2 border-t border-neutral-200">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-ink">
-                        Event Organisers (Min. 2 required) <span className="text-red-500">*</span>
-                      </label>
-                      <p className="text-[0.6875rem] text-neutral-muted">
-                        Format on landing page: <strong>Name, role in the event, phone number</strong>
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setFormData({
-                        ...formData,
-                        organisers: [...formData.organisers, { name: '', designation: 'Co-Organiser', phone: '', email: '' }]
-                      })}
-                      className="text-xs font-bold text-brand-green hover:underline"
-                    >
-                      + Add Organiser
-                    </button>
-                  </div>
-
-                  <div className="space-y-2">
-                    {formData.organisers.map((person, index) => (
-                      <div key={index} className="p-3 rounded-xl border border-neutral-200 bg-neutral-50/60 space-y-2">
-                        <div className="flex items-center justify-between text-[0.6875rem] font-bold text-neutral-500">
-                          <span>Organiser #{index + 1}</span>
-                          {formData.organisers.length > 2 && (
-                            <button
-                              type="button"
-                              onClick={() => setFormData({
-                                ...formData,
-                                organisers: formData.organisers.filter((_, i) => i !== index)
-                              })}
-                              className="text-red-600 hover:text-red-800"
-                            >
-                              Remove
-                            </button>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <input
-                            type="text"
-                            required
-                            placeholder="Full Name *"
-                            value={person.name}
-                            onChange={e => {
-                              const updated = [...formData.organisers];
-                              updated[index].name = e.target.value;
-                              setFormData({ ...formData, organisers: updated });
-                            }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Role / Designation (e.g. Field Lead)"
-                            value={person.designation}
-                            onChange={e => {
-                              const updated = [...formData.organisers];
-                              updated[index].designation = e.target.value;
-                              setFormData({ ...formData, organisers: updated });
-                            }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                          />
-                          <input
-                            type="tel"
-                            placeholder="Phone Number *"
-                            value={person.phone || ''}
-                            onChange={e => {
-                              const updated = [...formData.organisers];
-                              updated[index].phone = e.target.value;
-                              setFormData({ ...formData, organisers: updated });
-                            }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Special Guests Section */}
-                <div className="space-y-3 pt-2 border-t border-neutral-200">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-ink">
-                        Special Guests & Dignitaries
-                      </label>
-                      <p className="text-[0.6875rem] text-neutral-muted">
-                        Highlighted with Name, Designation, and Organization.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setFormData({
-                        ...formData,
-                        guests: [...formData.guests, { name: '', designation: '', organization: '' }]
-                      })}
-                      className="text-xs font-bold text-brand-green hover:underline"
-                    >
-                      + Add Guest
-                    </button>
-                  </div>
-
-                  <div className="space-y-2">
-                    {formData.guests.map((guest, index) => (
-                      <div key={index} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center bg-neutral-50/60 p-2.5 rounded-xl border border-neutral-200">
-                        <input
-                          type="text"
-                          placeholder="Guest Name"
-                          value={guest.name}
-                          onChange={e => {
-                            const updated = [...formData.guests];
-                            updated[index].name = e.target.value;
-                            setFormData({ ...formData, guests: updated });
-                          }}
-                          className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Designation (e.g. Chief Guest)"
-                          value={guest.designation}
-                          onChange={e => {
-                            const updated = [...formData.guests];
-                            updated[index].designation = e.target.value;
-                            setFormData({ ...formData, guests: updated });
-                          }}
-                          className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white"
-                        />
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            placeholder="Organization / Dept"
-                            value={guest.organization}
-                            onChange={e => {
-                              const updated = [...formData.guests];
-                              updated[index].organization = e.target.value;
-                              setFormData({ ...formData, guests: updated });
-                            }}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs bg-white flex-1"
-                          />
-                          {formData.guests.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => setFormData({
-                                ...formData,
-                                guests: formData.guests.filter((_, i) => i !== index)
-                              })}
-                              className="text-red-500 font-bold px-1.5 hover:text-red-700"
-                            >
-                              &times;
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Primary Contact Phone / WhatsApp */}
-                <div>
-                  <label className="block text-xs font-bold text-neutral-ink mb-1">
-                    Lead Contact Phone / WhatsApp
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="+91 94440 00000"
-                    value={formData.organizer_contact}
-                    onChange={e => setFormData({ ...formData, organizer_contact: e.target.value })}
-                    className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                  />
-                </div>
-              </div>
-              {/* Modal Footer (Fixed at bottom) */}
-              <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-neutral-100 shrink-0 bg-neutral-50/80">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg text-neutral-600 hover:bg-neutral-200/70 transition-colors"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="btn-primary px-5 py-2 text-xs font-semibold shadow-sm inline-flex items-center gap-1.5"
-                >
-                  {submitting && <Spinner className="w-3.5 h-3.5" />}
-                  {editingId ? 'Save Changes' : 'Create Event'}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}
@@ -1505,33 +1748,68 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       {/* VOLUNTEERS ROSTER MODAL */}
       {rosterEvent && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 md:p-6 flex items-center justify-center animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-brand-green-tint my-auto max-h-[92vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-brand-green-tint my-auto max-h-[92vh] flex flex-col overflow-hidden">
             {/* Modal Header (Fixed at top) */}
-            <div className="flex items-start justify-between border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-brand-green">
-                  Volunteer Coordination Roster
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-brand-green">
+                    Volunteer Coordination Roster
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    Live Sync
+                  </span>
+                </div>
                 <h3 className="text-lg sm:text-xl font-bold font-display text-neutral-ink mt-0.5">
                   {rosterEvent.title}
                 </h3>
-                <div className="flex items-center gap-2 mt-1 text-xs text-neutral-muted">
+                <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-neutral-muted">
                   <span>📍 {rosterEvent.district}</span>
                   <span>•</span>
                   <span>📅 {rosterEvent.start_date}</span>
                   <span>•</span>
                   <span className="font-semibold text-brand-green-dark">
-                    {rosterParticipants.length} / {rosterEvent.capacity == null ? 'Unlimited' : rosterEvent.capacity} Registered
+                    {rosterParticipants.reduce((sum, p) => sum + (Array.isArray(p.attendees) && p.attendees.length > 0 ? p.attendees.length : 1), 0)}
+                    {rosterEvent.capacity > 0 ? ` / ${rosterEvent.capacity}` : ''} Registered
+                  </span>
+                  <span>•</span>
+                  <span className="font-semibold text-emerald-700">
+                    ✓ {rosterParticipants.reduce((sum, p) => {
+                      if (Array.isArray(p.attendees) && p.attendees.length > 0) {
+                        return sum + p.attendees.filter(a => a && a.checked_in).length;
+                      }
+                      return sum + (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
+                    }, 0)} Checked In
                   </span>
                 </div>
               </div>
-              <button
-                onClick={() => setRosterEvent(null)}
-                className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1.5 rounded-lg hover:bg-neutral-100 transition-colors"
-                aria-label="Close modal"
-              >
-                &times;
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportParticipants(rosterEvent, 'csv', rosterParticipants)}
+                  className="px-3 py-1.5 text-xs font-bold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 transition-colors"
+                >
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportParticipants(rosterEvent, 'xlsx', rosterParticipants)}
+                  className="px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+                >
+                  Export Excel
+                </button>
+                <button
+                  onClick={() => {
+                    setRosterEvent(null);
+                    setCompanionModalReg(null);
+                  }}
+                  className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1.5 rounded-lg hover:bg-neutral-100 transition-colors"
+                  aria-label="Close modal"
+                >
+                  &times;
+                </button>
+              </div>
             </div>
 
             {/* Modal Body (Scrollable) */}
@@ -1559,23 +1837,23 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                   <div className="flex items-center justify-between gap-3">
                     <input
                       type="text"
-                      placeholder="Search volunteer by name, phone or email..."
+                      placeholder="Search volunteer by name, phone, email, or companion..."
                       value={rosterSearch}
                       onChange={e => setRosterSearch(e.target.value)}
                       className="w-full text-xs rounded-lg border border-neutral-200 px-3 py-2 focus:border-brand-green focus:outline-none"
                     />
                   </div>
 
-                  <div className="overflow-x-auto border border-neutral-100 rounded-xl max-h-80 overflow-y-auto">
+                  <div className="overflow-x-auto border border-neutral-100 rounded-xl max-h-96 overflow-y-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-neutral-50 text-neutral-600 font-semibold border-b border-neutral-200 sticky top-0">
                         <tr>
-                          <th className="py-2.5 px-3">Volunteer</th>
-                          <th className="py-2.5 px-3">Contact</th>
-                          <th className="py-2.5 px-3">District & Wing</th>
+                          <th className="py-2.5 px-3">Registrant</th>
+                          <th className="py-2.5 px-3">Contact & Emergency</th>
+                          <th className="py-2.5 px-3">District & Address</th>
                           <th className="py-2.5 px-3">Registered At</th>
-                          <th className="py-2.5 px-3">Status</th>
-                          <th className="py-2.5 px-3">Attendance</th>
+                          <th className="py-2.5 px-3">Gate Check-In</th>
+                          <th className="py-2.5 px-3">Self Attendance</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-neutral-100">
@@ -1583,44 +1861,92 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                           .filter(p => {
                             if (!rosterSearch.trim()) return true;
                             const q = rosterSearch.toLowerCase();
-                            return (
+                            const inPrimary =
                               (p.volunteer_name && p.volunteer_name.toLowerCase().includes(q)) ||
                               (p.volunteer_email && p.volunteer_email.toLowerCase().includes(q)) ||
-                              (p.volunteer_phone && p.volunteer_phone.includes(q))
+                              (p.volunteer_phone && p.volunteer_phone.includes(q));
+                            const inCompanions = Array.isArray(p.attendees) && p.attendees.some(a =>
+                              (a.name && a.name.toLowerCase().includes(q)) ||
+                              (a.phone && a.phone.includes(q)) ||
+                              (a.email && a.email.toLowerCase().includes(q))
                             );
+                            return inPrimary || inCompanions;
                           })
-                          .map((p, idx) => (
-                            <tr key={p.id || idx} className="hover:bg-neutral-50/50">
-                              <td className="py-2.5 px-3 font-semibold text-neutral-ink">
-                                {p.volunteer_name}
-                              </td>
-                              <td className="py-2.5 px-3 text-neutral-600">
-                                <div>{p.volunteer_phone || '—'}</div>
-                                <div className="text-[0.6875rem] text-neutral-400">{p.volunteer_email || '—'}</div>
-                              </td>
-                              <td className="py-2.5 px-3 text-neutral-600">
-                                <div>{p.district || '—'}</div>
-                                <div className="text-[0.6875rem] text-brand-green-dark">{p.wing || '—'}</div>
-                              </td>
-                              <td className="py-2.5 px-3 text-neutral-500 whitespace-nowrap">
-                                {p.registered_at ? new Date(p.registered_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
-                                  {p.status || 'REGISTERED'}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3">
-                                {rosterAttendance[p.user_id] ? (
-                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold ${rosterAttendance[p.user_id] === 'present' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                                    {rosterAttendance[p.user_id] === 'present' ? 'Present' : 'Absent'}
-                                  </span>
-                                ) : (
-                                  <span className="text-[0.6875rem] text-neutral-400">Not marked</span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
+                          .map((p, idx) => {
+                            const attendees = Array.isArray(p.attendees) ? p.attendees : [];
+                            const accompanying = attendees.filter(a => !a.is_primary);
+                            const checkedCount = attendees.length > 0
+                              ? attendees.filter(a => a.checked_in).length
+                              : (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
+                            const totalCount = attendees.length > 0 ? attendees.length : 1;
+                            const primaryAtt = attendees.find(a => a.is_primary) || attendees[0];
+                            const anyCheckedIn = checkedCount > 0;
+
+                            return (
+                              <tr key={p.id || idx} className="hover:bg-neutral-50/50">
+                                <td className="py-2.5 px-3 font-semibold text-neutral-ink">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span>{p.volunteer_name}</span>
+                                    {accompanying.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setCompanionModalReg(p)}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+                                        title="View accompanying persons"
+                                      >
+                                        👥 +{accompanying.length}
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-neutral-600">
+                                  <div>{p.volunteer_phone || '—'}</div>
+                                  <div className="text-[0.6875rem] text-neutral-400">{p.volunteer_email || '—'}</div>
+                                  {p.emergency_phone && (
+                                    <div className="text-[0.625rem] text-amber-800 font-medium">SOS: {p.emergency_phone}</div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-neutral-600">
+                                  <div>{p.district || '—'}</div>
+                                  {p.address && (
+                                    <div className="text-[0.625rem] text-neutral-400 max-w-[160px] truncate" title={p.address}>
+                                      {p.address}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-neutral-500 whitespace-nowrap">
+                                  {p.registered_at ? new Date(p.registered_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  {anyCheckedIn ? (
+                                    <div className="space-y-0.5">
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                        ✓ Checked In{totalCount > 1 ? ` (${checkedCount}/${totalCount})` : ''}
+                                      </span>
+                                      {primaryAtt?.checked_in_at && (
+                                        <div className="text-[0.625rem] text-neutral-500">
+                                          {new Date(primaryAtt.checked_in_at).toLocaleTimeString('en-IN')}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                      Pending Gate
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  {rosterAttendance[p.user_id] ? (
+                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold ${rosterAttendance[p.user_id] === 'present' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                                      {rosterAttendance[p.user_id] === 'present' ? 'Present' : 'Absent'}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[0.6875rem] text-neutral-400">Not marked</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                       </tbody>
                     </table>
                   </div>
@@ -1631,8 +1957,76 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
             {/* Modal Footer (Fixed at bottom) */}
             <div className="border-t border-neutral-100 px-6 py-3.5 flex justify-end shrink-0 bg-neutral-50/80">
               <button
-                onClick={() => setRosterEvent(null)}
+                onClick={() => {
+                  setRosterEvent(null);
+                  setCompanionModalReg(null);
+                }}
                 className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800 transition-all"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ACCOMPANYING PERSONS DETAILS MODAL */}
+      {companionModalReg && (
+        <div
+          className="fixed inset-0 z-[60] overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center animate-fade-in"
+          onClick={() => setCompanionModalReg(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-green-tint space-y-4"
+          >
+            <div className="flex items-start justify-between border-b border-neutral-100 pb-3">
+              <div>
+                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-brand-green-dark">
+                  Accompanying Persons
+                </span>
+                <h4 className="font-bold text-neutral-ink text-base font-display mt-0.5">
+                  Accompanied by {companionModalReg.volunteer_name}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompanionModalReg(null)}
+                className="text-neutral-400 hover:text-neutral-700 text-xl font-bold leading-none p-1"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="space-y-2.5 max-h-80 overflow-y-auto">
+              {(companionModalReg.attendees || [])
+                .filter(a => !a.is_primary)
+                .map((att, i) => (
+                  <div key={att.ticket_id || i} className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-bold text-neutral-ink truncate">{att.name}</div>
+                      <div className="text-neutral-600">📱 {att.phone || '—'}</div>
+                      <div className="text-neutral-500 truncate">✉️ {att.email || '—'}</div>
+                      {att.ticket_id && (
+                        <div className="text-[0.625rem] font-mono text-neutral-400">{att.ticket_id}</div>
+                      )}
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold shrink-0 ${
+                      att.checked_in
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}>
+                      {att.checked_in ? '✓ Checked In' : 'Pending'}
+                    </span>
+                  </div>
+                ))}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-neutral-100">
+              <button
+                type="button"
+                onClick={() => setCompanionModalReg(null)}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800"
               >
                 Close
               </button>

@@ -5,6 +5,7 @@ import {
   registerForEvent,
   submitCheckout,
   lookupCertificate,
+  lookupEventPasses,
   STATUS_BADGES,
   eventPhase,
   PHASE_BADGES
@@ -16,6 +17,10 @@ import {
   matchesCategory,
   matchesDepartment
 } from '../lib/eventCategories.js';
+import {
+  normalizeEventImageUrl,
+  handleEventImageError
+} from '../lib/image.js';
 import { getToken } from '../lib/session.js';
 import { getCurrentUser } from '../lib/authService.js';
 import Spinner from '../components/Spinner.jsx';
@@ -84,11 +89,22 @@ export default function Events() {
   const [selectedEventId, setSelectedEventId] = useState(() => searchParams.get('event'));
   const [registerModalEvent, setRegisterModalEvent] = useState(null);
   const [isMemberRegMode, setIsMemberRegMode] = useState(false);
-  const [regForm, setRegForm] = useState({ name: '', phone: '', email: '', extra_members: [] });
+  const [regForm, setRegForm] = useState({
+    name: '',
+    phone: '',
+    email: '',
+    district: '',
+    emergency_phone: '',
+    address: '',
+    extra_members: []
+  });
   const [submittingReg, setSubmittingReg] = useState(false);
   const [regSuccessData, setRegSuccessData] = useState(null);
   const [successQrs, setSuccessQrs] = useState({});
   const [regError, setRegError] = useState('');
+  const [showQrLookupMode, setShowQrLookupMode] = useState(false);
+  const [qrLookupPhone, setQrLookupPhone] = useState('');
+  const [lookingUpQr, setLookingUpQr] = useState(false);
 
   // Checkout Modal State
   const [checkoutModalEvent, setCheckoutModalEvent] = useState(null);
@@ -176,11 +192,32 @@ export default function Events() {
     setTimeout(() => setToast(''), 6000);
   };
 
+  const handleShareEvent = async (evt, e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    const shareUrl = `${window.location.origin}/events?event=${encodeURIComponent(evt.id)}`;
+    const shareTitle = evt.title || 'TNV Event';
+    const shareText = `Join "${shareTitle}" (${evt.district || 'Tamil Nadu'}) on Tamil Nadu Volunteers!`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+        return;
+      } catch (_err) {
+        // User cancelled or share failed; fall back to clipboard copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Event share link copied to clipboard!');
+    } catch (_err) {
+      showToast(`Share link: ${shareUrl}`);
+    }
+  };
+
   // Open "Register if already a member"
-  const handleOpenMemberRegister = (evt) => {
+  const handleOpenMemberRegister = (evt, openQrTab = false) => {
     const token = getToken();
     const user = getCurrentUser();
-    if (!token) {
+    if (!token && !openQrTab) {
       navigate('/login', {
         state: {
           from: '/events',
@@ -196,24 +233,34 @@ export default function Events() {
       name: profile.full_name || user?.full_name || '',
       phone: profile.phone || '',
       email: profile.email || '',
+      district: profile.district_name || '',
+      emergency_phone: '',
+      address: profile.address || '',
       extra_members: []
     });
     setRegError('');
     setRegSuccessData(null);
+    setShowQrLookupMode(Boolean(openQrTab));
+    setQrLookupPhone(profile.phone || '');
     setRegisterModalEvent(evt);
   };
 
   // Open "Register only for this event" (Visitor)
-  const handleOpenVisitorRegister = (evt) => {
+  const handleOpenVisitorRegister = (evt, openQrTab = false) => {
     setIsMemberRegMode(false);
     setRegForm({
       name: '',
       phone: '',
       email: '',
+      district: '',
+      emergency_phone: '',
+      address: '',
       extra_members: []
     });
     setRegError('');
     setRegSuccessData(null);
+    setShowQrLookupMode(Boolean(openQrTab));
+    setQrLookupPhone('');
     setRegisterModalEvent(evt);
   };
 
@@ -221,14 +268,14 @@ export default function Events() {
   const handleAddExtraMember = () => {
     setRegForm(prev => ({
       ...prev,
-      extra_members: [...prev.extra_members, { name: '', phone: '' }]
+      extra_members: [...prev.extra_members, { name: '', phone: '', email: '' }]
     }));
   };
 
   const handleUpdateExtraMember = (index, field, val) => {
     setRegForm(prev => {
       const updated = [...prev.extra_members];
-      updated[index][field] = val;
+      updated[index] = { ...updated[index], [field]: val };
       return { ...prev, extra_members: updated };
     });
   };
@@ -238,6 +285,48 @@ export default function Events() {
       ...prev,
       extra_members: prev.extra_members.filter((_, i) => i !== index)
     }));
+  };
+
+  const generateQrMapForAttendees = async (attendees) => {
+    const qrs = {};
+    if (Array.isArray(attendees)) {
+      for (const att of attendees) {
+        try {
+          qrs[att.ticket_id] = await QRCode.toDataURL(att.ticket_id, {
+            width: 140,
+            margin: 1,
+            color: { dark: '#043424', light: '#ffffff' }
+          });
+        } catch (_e) {}
+      }
+    }
+    return qrs;
+  };
+
+  // Lookup existing QR passes by phone number (Item 14)
+  const handleLookupExistingQr = async (e) => {
+    e.preventDefault();
+    if (!registerModalEvent) return;
+    if (!qrLookupPhone.trim()) {
+      setRegError('Please enter the mobile phone number used during registration.');
+      return;
+    }
+
+    setLookingUpQr(true);
+    setRegError('');
+    const res = await lookupEventPasses(registerModalEvent.id, qrLookupPhone.trim());
+    setLookingUpQr(false);
+
+    if (res.ok && Array.isArray(res.data?.attendees)) {
+      const qrs = await generateQrMapForAttendees(res.data.attendees);
+      setSuccessQrs(qrs);
+      setRegSuccessData({
+        ...res.data,
+        is_lookup: true
+      });
+    } else {
+      setRegError(res.data?.error || 'No registration found for this mobile number.');
+    }
   };
 
   // Submit Registration
@@ -250,6 +339,18 @@ export default function Events() {
       return;
     }
 
+    if (!regForm.district || !regForm.district.trim()) {
+      setRegError('Please select your district.');
+      return;
+    }
+
+    const cleanPrimaryPhone = regForm.phone.replace(/\D/g, '').slice(-10);
+    const cleanEmergencyPhone = (regForm.emergency_phone || '').replace(/\D/g, '').slice(-10);
+    if (cleanEmergencyPhone && cleanPrimaryPhone && cleanEmergencyPhone === cleanPrimaryPhone) {
+      setRegError('Emergency phone number cannot be the same as your primary mobile phone number.');
+      return;
+    }
+
     setSubmittingReg(true);
     setRegError('');
 
@@ -257,6 +358,9 @@ export default function Events() {
       name: regForm.name.trim(),
       phone: regForm.phone.trim(),
       email: regForm.email.trim(),
+      district: regForm.district.trim(),
+      emergency_phone: regForm.emergency_phone.trim(),
+      address: regForm.address.trim(),
       extra_members: regForm.extra_members.filter(m => m.name && m.name.trim())
     });
 
@@ -264,18 +368,7 @@ export default function Events() {
 
     if (res.ok) {
       setRegSuccessData(res.data);
-      const qrs = {};
-      if (Array.isArray(res.data.attendees)) {
-        for (const att of res.data.attendees) {
-          try {
-            qrs[att.ticket_id] = await QRCode.toDataURL(att.ticket_id, {
-              width: 140,
-              margin: 1,
-              color: { dark: '#043424', light: '#ffffff' }
-            });
-          } catch (_e) {}
-        }
-      }
+      const qrs = await generateQrMapForAttendees(res.data.attendees);
       setSuccessQrs(qrs);
       // Update local events list
       setEvents(prev => prev.map(e => e.id === registerModalEvent.id ? {
@@ -685,13 +778,14 @@ export default function Events() {
             {filtered.map(evt => {
               const isOngoing = evt.status === 'Ongoing';
               const badge = STATUS_BADGES[evt.status] || STATUS_BADGES.Published;
-              const isFull = evt.capacity != null && (evt.registered_count || 0) >= evt.capacity;
-              const photo = evt.image_url || evt.banner_url;
+              const isFull = evt.capacity > 0 && (evt.registered_count || 0) >= evt.capacity;
+              const rawPhoto = evt.image_url || evt.banner_url;
+              const photo = normalizeEventImageUrl(rawPhoto);
 
-              // Organisers display format
-              const primaryOrg = Array.isArray(evt.organisers) && evt.organisers.length > 0
-                ? evt.organisers[0]
-                : { name: evt.organizer_name || 'TNV Lead', designation: 'Coordinator', phone: evt.organizer_contact || 'N/A' };
+              // All organisers display list
+              const organisersList = Array.isArray(evt.organisers) && evt.organisers.length > 0
+                ? evt.organisers
+                : [{ name: evt.organizer_name || 'TNV Lead', designation: 'Coordinator', phone: evt.organizer_contact || 'N/A', email: '' }];
 
               return (
                 <div
@@ -717,6 +811,7 @@ export default function Events() {
                         src={photo}
                         alt={evt.title}
                         className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
+                        onError={e => handleEventImageError(e, rawPhoto)}
                       />
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-brand-green to-brand-green-dark flex flex-col items-center justify-center p-4 text-center">
@@ -790,14 +885,22 @@ export default function Events() {
                           </span>
                         </div>
 
-                        {/* Organiser format: Name, role in the event, phone number */}
-                        <div className="flex items-center gap-2">
-                          <svg className="w-4 h-4 text-brand-green shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        {/* All Organisers Details */}
+                        <div className="flex items-start gap-2 pt-0.5">
+                          <svg className="w-4 h-4 text-brand-green shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                           </svg>
-                          <span className="truncate">
-                            <strong>Organiser:</strong> {primaryOrg.name}, {primaryOrg.designation || 'Lead'}, {primaryOrg.phone || 'N/A'}
-                          </span>
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <strong className="block text-neutral-800">Organisers:</strong>
+                            {organisersList.map((org, oi) => (
+                              <div key={oi} className="text-[0.6875rem] text-neutral-600 leading-snug break-words">
+                                <span className="font-semibold text-neutral-800">{org.name}</span>
+                                {org.designation ? ` · ${org.designation}` : ''}
+                                {org.phone ? ` · ${org.phone}` : ''}
+                                {org.email ? ` · ${org.email}` : ''}
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       </div>
 
@@ -818,10 +921,21 @@ export default function Events() {
                     <div className="pt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2">
                       <div className="text-[0.6875rem] font-semibold text-neutral-muted">
                         <span className="text-brand-green-dark font-bold">{evt.registered_count || 0}</span>
-                        <span> / {evt.capacity == null ? 'Unlimited' : evt.capacity} registered</span>
+                        {evt.capacity > 0 ? <span> / {evt.capacity} registered</span> : <span> Registered</span>}
                       </div>
 
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => handleShareEvent(evt, e)}
+                          className="p-2 rounded-lg border border-neutral-200 bg-white text-neutral-600 hover:text-brand-green-dark hover:border-brand-green/50 hover:bg-emerald-50/50 transition-colors"
+                          title="Share Event"
+                          aria-label={`Share ${evt.title}`}
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+                          </svg>
+                        </button>
                         {evt.status === 'Completed' ? (
                           <>
                             <button
@@ -902,9 +1016,10 @@ export default function Events() {
               <div className="relative h-56 sm:h-64 w-full bg-neutral-900 shrink-0">
                 {selectedEvent.image_url || selectedEvent.banner_url ? (
                   <img
-                    src={selectedEvent.image_url || selectedEvent.banner_url}
+                    src={normalizeEventImageUrl(selectedEvent.image_url || selectedEvent.banner_url)}
                     alt={selectedEvent.title}
                     className="w-full h-full object-cover"
+                    onError={e => handleEventImageError(e, selectedEvent.image_url || selectedEvent.banner_url)}
                   />
                 ) : (
                   <div className="w-full h-full bg-gradient-to-r from-brand-green-dark to-brand-green flex items-center justify-center p-6 text-center">
@@ -971,7 +1086,7 @@ export default function Events() {
                   )}
                 </div>
 
-                {/* Organisers Section (Name, role in the event, phone number) */}
+                {/* Organisers Section (Name, role in the event, phone number, email) */}
                 <div className="space-y-2">
                   <h4 className="font-bold text-xs uppercase tracking-wider text-brand-green-dark">
                     Official Event Organisers
@@ -979,10 +1094,15 @@ export default function Events() {
                   <div className="space-y-1.5">
                     {Array.isArray(selectedEvent.organisers) && selectedEvent.organisers.length > 0 ? (
                       selectedEvent.organisers.map((org, i) => (
-                        <div key={i} className="flex items-center justify-between text-xs p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
-                          <span className="font-semibold text-neutral-ink">
-                            {org.name} <span className="text-neutral-500 font-normal">({org.designation || 'Coordinator'})</span>
-                          </span>
+                        <div key={i} className="flex flex-wrap items-center justify-between gap-2 text-xs p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                          <div>
+                            <span className="font-semibold text-neutral-ink">
+                              {org.name} <span className="text-neutral-500 font-normal">({org.designation || 'Coordinator'})</span>
+                            </span>
+                            {org.email && (
+                              <div className="text-[0.6875rem] text-neutral-500">{org.email}</div>
+                            )}
+                          </div>
                           <span className="font-mono text-neutral-600">{org.phone || 'N/A'}</span>
                         </div>
                       ))
@@ -1015,7 +1135,10 @@ export default function Events() {
                 <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-3.5 text-xs text-emerald-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                   <div>
                     <strong className="block font-bold">Thinking long term?</strong>
-                    <span>Register as a permanent TNV Volunteer — this event registration will be automatically linked!</span>
+                    <span>
+                      Register as a permanent TNV Volunteer — this event registration will be automatically linked, and{' '}
+                      <strong>volunteer points ({selectedEvent.points ?? 50} pts) will be added on completion of this event!</strong>
+                    </span>
                   </div>
                   <Link
                     to="/register"
@@ -1027,7 +1150,34 @@ export default function Events() {
               </div>
 
               {/* Action Buttons Footer */}
-              <div className="p-4 sm:p-5 border-t border-neutral-100 bg-neutral-50/90 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-end">
+              <div className="p-4 sm:p-5 border-t border-neutral-100 bg-neutral-50/90 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => handleShareEvent(selectedEvent, e)}
+                    className="px-3 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 inline-flex items-center gap-1.5"
+                    title="Share Event"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+                    </svg>
+                    Share
+                  </button>
+                  {selectedEvent.status !== 'Completed' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleOpenVisitorRegister(selectedEvent, true);
+                        closeEventDetails();
+                      }}
+                      className="px-3 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"
+                    >
+                      🎟️ Show QR
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-end">
                 {selectedEvent.status === 'Completed' ? (
                   <div className="flex items-center gap-2">
                     <button
@@ -1071,26 +1221,27 @@ export default function Events() {
                     <button
                       type="button"
                       onClick={() => {
-                        handleOpenVisitorRegister(selectedEvent);
+                        handleOpenMemberRegister(selectedEvent);
                         closeEventDetails();
                       }}
-                      className="px-4 py-2.5 text-xs font-bold rounded-xl border border-brand-green text-brand-green-dark hover:bg-emerald-50 transition-colors"
+                      className="px-4 py-2.5 text-xs font-bold rounded-xl bg-white border border-brand-green text-brand-green-dark hover:bg-emerald-50 transition-colors"
                     >
-                      Register only for this event
+                      Register if already a member
                     </button>
 
                     <button
                       type="button"
                       onClick={() => {
-                        handleOpenMemberRegister(selectedEvent);
+                        handleOpenVisitorRegister(selectedEvent);
                         closeEventDetails();
                       }}
                       className="btn-primary px-5 py-2.5 text-xs font-bold shadow-sm"
                     >
-                      Register if already a member
+                      Register only for this event
                     </button>
                   </>
                 )}
+                </div>
               </div>
             </div>
           </div>
@@ -1111,7 +1262,9 @@ export default function Events() {
               <div className="p-5 border-b border-neutral-100 flex items-center justify-between bg-white shrink-0">
                 <div>
                   <h3 className="font-display font-bold text-lg text-neutral-ink">
-                    {isMemberRegMode ? 'Member Event Registration' : 'Event Pass Registration'}
+                    {showQrLookupMode
+                      ? 'Show Your Event QR Pass'
+                      : (isMemberRegMode ? 'Member Event Registration' : 'Event Pass Registration')}
                   </h3>
                   <p className="text-xs text-neutral-muted mt-0.5">{registerModalEvent.title}</p>
                 </div>
@@ -1124,16 +1277,45 @@ export default function Events() {
                 </button>
               </div>
 
+              {!regSuccessData && (
+                <div className="px-5 pt-3 pb-2 bg-neutral-50 border-b border-neutral-100 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQrLookupMode(false);
+                      setRegError('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      !showQrLookupMode ? 'bg-brand-green text-white shadow-xs' : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
+                    }`}
+                  >
+                    New Registration
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQrLookupMode(true);
+                      setRegError('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      showQrLookupMode ? 'bg-brand-green text-white shadow-xs' : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
+                    }`}
+                  >
+                    🎟️ Already Registered? Show QR
+                  </button>
+                </div>
+              )}
+
               {regSuccessData ? (
                 <div className="p-6 text-center space-y-4 overflow-y-auto max-h-[85vh]">
                   <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center text-2xl font-bold">
                     ✓
                   </div>
                   <h3 className="font-display text-xl font-bold text-neutral-ink">
-                    Registration Confirmed!
+                    {regSuccessData.is_lookup ? 'Your Event QR Pass(es)' : 'Registration Confirmed!'}
                   </h3>
                   <p className="text-xs text-neutral-600 max-w-md mx-auto">
-                    Check-in QR passes generated for <strong>{regSuccessData.attendees?.length || 1} participant(s)</strong>.
+                    Check-in QR passes for <strong>{regSuccessData.attendees?.length || 1} participant(s)</strong>.
                     You can show or scan these QR passes directly at the gate.
                   </p>
 
@@ -1155,6 +1337,7 @@ export default function Events() {
                           </div>
                           <div className="text-[0.6875rem] text-neutral-500">
                             Mobile: {att.phone || regForm.phone}
+                            {att.email ? ` · ${att.email}` : ''}
                           </div>
                         </div>
 
@@ -1168,12 +1351,14 @@ export default function Events() {
                     ))}
                   </div>
 
-                  <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-left text-xs text-amber-900 space-y-1">
-                    <p className="font-semibold">📧 Email Dispatch Status:</p>
-                    <p className="text-[0.6875rem] text-amber-800">
-                      Dispatched to <strong>{regForm.email}</strong>. If you don't see it in your inbox or spam folder, your server environment may be running in local/log mode without a configured outbound email API key (<code className="bg-amber-100 px-1 py-0.5 rounded">RESEND_API_KEY</code>). You can screenshot or save the QR passes above to check in at the event!
-                    </p>
-                  </div>
+                  {!regSuccessData.is_lookup && (
+                    <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-left text-xs text-amber-900 space-y-1">
+                      <p className="font-semibold">📧 Email Dispatch Status:</p>
+                      <p className="text-[0.6875rem] text-amber-800">
+                        Dispatched to <strong>{regForm.email}</strong>. If you don't see it in your inbox or spam folder, your server environment may be running in local/log mode without a configured outbound email API key (<code className="bg-amber-100 px-1 py-0.5 rounded">RESEND_API_KEY</code>). You can screenshot or save the QR passes above to check in at the event!
+                      </p>
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-2 pt-2">
                     <button
@@ -1195,6 +1380,47 @@ export default function Events() {
                     </button>
                   </div>
                 </div>
+              ) : showQrLookupMode ? (
+                <form onSubmit={handleLookupExistingQr} className="p-6 space-y-4">
+                  {regError && (
+                    <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
+                      {regError}
+                    </div>
+                  )}
+                  <p className="text-xs text-neutral-600">
+                    Already registered for this event? Enter your registered mobile phone number to view your QR check-in pass(es).
+                  </p>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      Registered Mobile Phone Number <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={qrLookupPhone}
+                      onChange={e => setQrLookupPhone(e.target.value)}
+                      placeholder="e.g. 9840112233"
+                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setRegisterModalEvent(null)}
+                      className="px-4 py-2 text-xs font-semibold rounded-lg text-neutral-600 hover:bg-neutral-100"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={lookingUpQr}
+                      className="btn-primary px-5 py-2 text-xs font-bold shadow-sm inline-flex items-center gap-1.5"
+                    >
+                      {lookingUpQr && <Spinner className="w-3.5 h-3.5" />}
+                      Show QR Pass
+                    </button>
+                  </div>
+                </form>
               ) : (
                 <form onSubmit={handleSubmitRegistration} className="flex flex-col flex-1 overflow-hidden">
                   <div className="p-6 overflow-y-auto space-y-4 flex-1">
@@ -1248,8 +1474,53 @@ export default function Events() {
                       </div>
                     </div>
 
-                    {/* Capacity status */}
-                    {registerModalEvent.capacity != null && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-neutral-ink mb-1">
+                          District <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                          required
+                          value={regForm.district}
+                          onChange={e => setRegForm({ ...regForm, district: e.target.value })}
+                          className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none bg-white"
+                        >
+                          <option value="">-- Select District --</option>
+                          {TN_DISTRICTS.filter(d => d !== 'All Districts').map(d => (
+                            <option key={d} value={d}>{d}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-neutral-ink mb-1">
+                          Emergency Phone Number
+                        </label>
+                        <input
+                          type="tel"
+                          value={regForm.emergency_phone}
+                          onChange={e => setRegForm({ ...regForm, emergency_phone: e.target.value })}
+                          placeholder="Must differ from primary mobile"
+                          className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-ink mb-1">
+                        Address
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={regForm.address}
+                        onChange={e => setRegForm({ ...regForm, address: e.target.value })}
+                        placeholder="Door no, street, locality, pincode..."
+                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Capacity status (hidden when unlimited: 0 or null) */}
+                    {registerModalEvent.capacity > 0 && (
                       <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200 text-xs flex items-center justify-between">
                         <span className="text-neutral-600">Event Capacity: <strong>{registerModalEvent.capacity}</strong></span>
                         <span className="text-brand-green-dark font-bold">
@@ -1279,26 +1550,34 @@ export default function Events() {
                       </div>
 
                       {regForm.extra_members.map((m, idx) => (
-                        <div key={idx} className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-neutral-50 rounded-xl border border-neutral-200">
+                        <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                           <input
                             type="text"
                             placeholder={`Member #${idx + 1} Name`}
                             value={m.name}
                             onChange={e => handleUpdateExtraMember(idx, 'name', e.target.value)}
-                            className="rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none"
+                            className="rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none bg-white"
+                          />
+                          <input
+                            type="tel"
+                            placeholder="Phone Number"
+                            value={m.phone}
+                            onChange={e => handleUpdateExtraMember(idx, 'phone', e.target.value)}
+                            className="rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none bg-white"
                           />
                           <div className="flex gap-2">
                             <input
-                              type="tel"
-                              placeholder="Phone Number"
-                              value={m.phone}
-                              onChange={e => handleUpdateExtraMember(idx, 'phone', e.target.value)}
-                              className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none"
+                              type="email"
+                              placeholder="Mail ID"
+                              value={m.email || ''}
+                              onChange={e => handleUpdateExtraMember(idx, 'email', e.target.value)}
+                              className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none bg-white"
                             />
                             <button
                               type="button"
                               onClick={() => handleRemoveExtraMember(idx)}
                               className="text-red-500 hover:text-red-700 font-bold px-2 text-xs"
+                              title="Remove Member"
                             >
                               &times;
                             </button>

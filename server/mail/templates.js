@@ -337,7 +337,7 @@ function eventTicketsConfirmation({ primary_name, event_title, event_date, event
 ${att.is_primary ? 'Primary Registrant' : `Accompanying Member #${idx}`}
 </span>
 <h3 style="margin:0 0 4px;font-size:16px;color:${BRAND.ink}">${esc(att.name)}</h3>
-<p style="margin:0;font-size:12px;color:${BRAND.muted}">Phone: ${esc(att.phone || 'N/A')}</p>
+<p style="margin:0;font-size:12px;color:${BRAND.muted}">Phone: ${esc(att.phone || 'N/A')}${att.email ? ` · Email: ${esc(att.email)}` : ''}</p>
 <p style="margin:6px 0 0;font-size:11px;color:${BRAND.greenMid};font-weight:bold">Present this QR code at the check-in desk.</p>
 </td>
 </tr>
