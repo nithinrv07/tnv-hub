@@ -1067,7 +1067,7 @@ export default function Events() {
                         showQrLookupMode ? 'bg-brand-green text-white shadow-xs' : 'text-neutral-700 hover:bg-white/70'
                       }`}
                     >
-                      🎟️ Already Registered? Show QR
+                      Already Registered? Show QR
                     </button>
                   </div>
                 )}
@@ -1087,9 +1087,16 @@ export default function Events() {
                   </p>
 
                   {/* QR Tickets Display */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-left">
+                  <div className="flex flex-wrap justify-center gap-4 text-left">
                     {regSuccessData.attendees?.map((att, i) => (
-                      <div key={i} className="flex items-center justify-between p-4 rounded-xl bg-neutral-50 border border-neutral-200 gap-4">
+                      <div
+                        key={i}
+                        className={`flex items-center justify-between p-4 rounded-xl bg-neutral-50 border border-neutral-200 gap-4 ${
+                          (regSuccessData.attendees?.length || 0) <= 1
+                            ? 'w-full max-w-md'
+                            : 'w-full md:w-[calc(50%-0.5rem)]'
+                        }`}
+                      >
                         <div className="space-y-1 flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-neutral-ink text-sm truncate">{att.name}</span>
@@ -1843,7 +1850,7 @@ export default function Events() {
                       }}
                       className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"
                     >
-                      🎟️ Show QR
+                      Show QR
                     </button>
                   )}
                 </div>
