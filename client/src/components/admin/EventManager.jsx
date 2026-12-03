@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo } from 'react';
+﻿import { Fragment, useState, useEffect, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
   getEvents,
@@ -135,8 +135,11 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   const [rosterSearch, setRosterSearch] = useState('');
   // user id -> 'present' | 'absent', as marked by the volunteers themselves
   const [rosterAttendance, setRosterAttendance] = useState({});
-  // Accompanying persons modal for a registration row
-  const [companionModalReg, setCompanionModalReg] = useState(null);
+  // Accompanying persons expanded registration IDs (inline row expansion)
+  const [expandedCompanionIds, setExpandedCompanionIds] = useState({});
+  const toggleCompanionRow = (regId) => {
+    setExpandedCompanionIds(prev => ({ ...prev, [regId]: !prev[regId] }));
+  };
 
   const loadRosterData = async (evtId, showSpinner = false) => {
     if (!evtId) return;
@@ -162,7 +165,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     setRosterError('');
     setRosterSearch('');
     setRosterAttendance({});
-    setCompanionModalReg(null);
+    setExpandedCompanionIds({});
     await loadRosterData(evt.id, true);
   };
 
@@ -612,6 +615,407 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       setError(res.data?.error || 'Failed to delete event.');
     }
   };
+
+  // Full-Page Volunteer Coordination Roster (Inline, no pop-up card)
+  if (rosterEvent) {
+    const totalRegistered = rosterParticipants.reduce(
+      (sum, p) => sum + (Array.isArray(p.attendees) && p.attendees.length > 0 ? p.attendees.length : 1),
+      0
+    );
+    const totalCheckedIn = rosterParticipants.reduce((sum, p) => {
+      if (Array.isArray(p.attendees) && p.attendees.length > 0) {
+        return sum + p.attendees.filter(a => a && a.checked_in).length;
+      }
+      return sum + (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
+    }, 0);
+
+    const filteredRoster = rosterParticipants.filter(p => {
+      if (!rosterSearch.trim()) return true;
+      const q = rosterSearch.toLowerCase();
+      const inPrimary =
+        (p.volunteer_name && p.volunteer_name.toLowerCase().includes(q)) ||
+        (p.volunteer_email && p.volunteer_email.toLowerCase().includes(q)) ||
+        (p.volunteer_phone && p.volunteer_phone.includes(q));
+      const inCompanions = Array.isArray(p.attendees) && p.attendees.some(a =>
+        (a.name && a.name.toLowerCase().includes(q)) ||
+        (a.phone && a.phone.includes(q)) ||
+        (a.email && a.email.toLowerCase().includes(q))
+      );
+      return inPrimary || inCompanions;
+    });
+
+    return (
+      <div className="space-y-6 w-full">
+        {/* Top Full-Page Header */}
+        <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                setRosterEvent(null);
+                setExpandedCompanionIds({});
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-green-dark hover:underline"
+            >
+              &larr; Back to Events Workbench
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl sm:text-2xl font-bold font-display text-neutral-ink">
+                {rosterEvent.title}
+              </h2>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold bg-emerald-100 text-emerald-800">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Live Sync
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-neutral-muted">
+              <span>📍 {rosterEvent.district}</span>
+              <span>•</span>
+              <span>📅 {rosterEvent.start_date}</span>
+              <span>•</span>
+              <span className="font-semibold text-brand-green-dark">
+                {totalRegistered}{rosterEvent.capacity > 0 ? ` / ${rosterEvent.capacity}` : ''} Registered
+              </span>
+              <span>•</span>
+              <span className="font-semibold text-emerald-700">
+                ✓ {totalCheckedIn} Checked In
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleExportParticipants(rosterEvent, 'csv', rosterParticipants)}
+              className="px-3.5 py-2 text-xs font-bold rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 transition-colors"
+            >
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportParticipants(rosterEvent, 'xlsx', rosterParticipants)}
+              className="px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+            >
+              Export Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRosterEvent(null);
+                setExpandedCompanionIds({});
+              }}
+              className="px-4 py-2 text-xs font-semibold rounded-xl border border-neutral-200 text-neutral-700 hover:bg-neutral-100 transition-colors"
+            >
+              Back
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
+          {rosterError && (
+            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
+              {rosterError}
+            </div>
+          )}
+
+          {loadingRoster ? (
+            <div className="py-16 text-center">
+              <Spinner className="mx-auto h-7 w-7 text-brand-green" />
+              <p className="mt-2 text-xs text-neutral-muted">Loading volunteer roster...</p>
+            </div>
+          ) : rosterParticipants.length === 0 ? (
+            <div className="py-16 text-center bg-neutral-50 rounded-xl border border-neutral-200">
+              <p className="text-sm font-semibold text-neutral-700">No Volunteers Registered Yet</p>
+              <p className="text-xs text-neutral-muted mt-1 max-w-md mx-auto">
+                Once volunteers click &quot;Volunteer Now&quot; on their dashboard or the events page, their registrations will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <input
+                  type="text"
+                  placeholder="Search volunteer by name, phone, email, or companion..."
+                  value={rosterSearch}
+                  onChange={e => setRosterSearch(e.target.value)}
+                  className="w-full sm:max-w-md text-xs sm:text-sm rounded-xl border border-neutral-200 px-3.5 py-2 focus:border-brand-green focus:outline-none"
+                />
+                <span className="text-xs text-neutral-muted font-medium">
+                  Showing {filteredRoster.length} of {rosterParticipants.length} registration(s)
+                </span>
+              </div>
+
+              <div className="overflow-x-auto border border-neutral-200 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-neutral-50 text-neutral-600 font-semibold border-b border-neutral-200">
+                    <tr>
+                      <th className="py-3 px-4">Registrant</th>
+                      <th className="py-3 px-4">Contact & Emergency</th>
+                      <th className="py-3 px-4">District & Address</th>
+                      <th className="py-3 px-4">Registered At</th>
+                      <th className="py-3 px-4">Gate Check-In</th>
+                      <th className="py-3 px-4">Self Attendance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100">
+                    {filteredRoster.map((p, idx) => {
+                      const attendees = Array.isArray(p.attendees) ? p.attendees : [];
+                      const accompanying = attendees.filter(a => !a.is_primary);
+                      const checkedCount = attendees.length > 0
+                        ? attendees.filter(a => a.checked_in).length
+                        : (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
+                      const totalCount = attendees.length > 0 ? attendees.length : 1;
+                      const primaryAtt = attendees.find(a => a.is_primary) || attendees[0];
+                      const anyCheckedIn = checkedCount > 0;
+                      const regKey = p.id || idx;
+                      const isExpanded = Boolean(expandedCompanionIds[regKey]);
+
+                      return (
+                        <Fragment key={regKey}>
+                          <tr className="hover:bg-neutral-50/60">
+                            <td className="py-3 px-4 font-semibold text-neutral-ink">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{p.volunteer_name}</span>
+                                {accompanying.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCompanionRow(regKey)}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold border transition-colors ${
+                                      isExpanded
+                                        ? 'bg-indigo-600 text-white border-indigo-600'
+                                        : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                                    }`}
+                                    title="View accompanying persons"
+                                  >
+                                    👥 +{accompanying.length} {isExpanded ? '▲' : '▼'}
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-neutral-600">
+                              <div>{p.volunteer_phone || '—'}</div>
+                              <div className="text-[0.6875rem] text-neutral-400">{p.volunteer_email || '—'}</div>
+                              {p.emergency_phone && (
+                                <div className="text-[0.625rem] text-amber-800 font-medium">SOS: {p.emergency_phone}</div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-neutral-600">
+                              <div>{p.district || '—'}</div>
+                              {p.address && (
+                                <div className="text-[0.625rem] text-neutral-400 max-w-[220px]" title={p.address}>
+                                  {p.address}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-neutral-500 whitespace-nowrap">
+                              {p.registered_at ? new Date(p.registered_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+                            </td>
+                            <td className="py-3 px-4">
+                              {anyCheckedIn ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                    ✓ Checked In{totalCount > 1 ? ` (${checkedCount}/${totalCount})` : ''}
+                                  </span>
+                                  {primaryAtt?.checked_in_at && (
+                                    <div className="text-[0.625rem] text-neutral-500">
+                                      {new Date(primaryAtt.checked_in_at).toLocaleTimeString('en-IN')}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Pending Gate
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              {rosterAttendance[p.user_id] ? (
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold ${rosterAttendance[p.user_id] === 'present' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                                  {rosterAttendance[p.user_id] === 'present' ? 'Present' : 'Absent'}
+                                </span>
+                              ) : (
+                                <span className="text-[0.6875rem] text-neutral-400">Not marked</span>
+                              )}
+                            </td>
+                          </tr>
+                          {isExpanded && accompanying.length > 0 && (
+                            <tr key={`${regKey}-companions`} className="bg-indigo-50/40">
+                              <td colSpan={6} className="px-4 py-3">
+                                <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-indigo-900 mb-2">
+                                  Accompanying Persons with {p.volunteer_name} ({accompanying.length})
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                  {accompanying.map((att, ai) => (
+                                    <div key={att.ticket_id || ai} className="p-3 rounded-xl bg-white border border-indigo-200 flex items-center justify-between gap-2 text-xs">
+                                      <div className="space-y-0.5 min-w-0">
+                                        <div className="font-bold text-neutral-ink truncate">{att.name}</div>
+                                        <div className="text-neutral-600">📱 {att.phone || '—'}</div>
+                                        <div className="text-neutral-500 truncate">✉️ {att.email || '—'}</div>
+                                        {att.ticket_id && (
+                                          <div className="text-[0.625rem] font-mono text-neutral-400">{att.ticket_id}</div>
+                                        )}
+                                      </div>
+                                      <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold shrink-0 ${
+                                        att.checked_in
+                                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                          : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                      }`}>
+                                        {att.checked_in ? '✓ Checked In' : 'Pending'}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Full-Page Event Completion Report & PDF (Inline, no pop-up card)
+  if (reportModalEvt) {
+    return (
+      <div className="space-y-6 w-full">
+        <div className="bg-white rounded-2xl border border-indigo-200 p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => setReportModalEvt(null)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-green-dark hover:underline"
+            >
+              &larr; Back to Events Workbench
+            </button>
+            <h2 className="text-xl sm:text-2xl font-bold font-display text-neutral-ink">
+              Event Completion Report &amp; PDF
+            </h2>
+            <p className="text-xs sm:text-sm text-neutral-muted">
+              {reportModalEvt.title} &bull; 4 event photographs, overview &amp; attendees roster
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={generatingPdf}
+              onClick={handleDownloadPdfReport}
+              className="px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-1.5 shadow-xs"
+            >
+              {generatingPdf ? <Spinner className="w-3.5 h-3.5" /> : '📥'} Download Single PDF Report
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-5">
+          <div>
+            <label className="block text-xs font-bold text-neutral-ink mb-1">
+              Complete Event Overview (Start to End) <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              rows={5}
+              value={reportOverview}
+              onChange={e => setReportOverview(e.target.value)}
+              placeholder="Document the highlights, community turnout, activities completed, key impact metrics..."
+              className="w-full text-xs sm:text-sm rounded-xl border border-neutral-300 p-3 focus:border-brand-green focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-neutral-ink mb-2">
+              4 Event Photographs (URLs or Data URIs)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {[0, 1, 2, 3].map(idx => (
+                <div key={idx} className="space-y-2">
+                  <div className="flex gap-1.5 items-center">
+                    <input
+                      type="text"
+                      placeholder={`Photo #${idx + 1} Image URL`}
+                      value={reportPhotos[idx] || ''}
+                      onChange={e => {
+                        const next = [...reportPhotos];
+                        next[idx] = e.target.value;
+                        setReportPhotos(next);
+                      }}
+                      className="flex-1 text-xs rounded-lg border border-neutral-300 px-3 py-2 focus:border-brand-green focus:outline-none"
+                    />
+                    <label className="cursor-pointer shrink-0 px-3 py-2 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-[0.6875rem] font-bold text-neutral-700 border border-neutral-300">
+                      📁 Upload
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const optimizedDataUri = await downscaleImageFile(file, 1280, 1280, 0.75);
+                            const next = [...reportPhotos];
+                            next[idx] = optimizedDataUri;
+                            setReportPhotos(next);
+                          } catch (err) {
+                            alert('Failed to optimize image: ' + err.message);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {reportPhotos[idx] && (
+                    <div className="relative h-32 w-full rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50 flex items-center justify-center">
+                      <img
+                        src={reportPhotos[idx]}
+                        alt={`Photo ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                        onError={e => { e.target.style.display = 'none'; }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = [...reportPhotos];
+                          next[idx] = '';
+                          setReportPhotos(next);
+                        }}
+                        className="absolute top-1.5 right-1.5 bg-black/60 hover:bg-red-600 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs leading-none"
+                        title="Remove photo"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-100">
+            <button
+              type="button"
+              onClick={() => setReportModalEvt(null)}
+              className="px-4 py-2 text-xs font-semibold rounded-xl border border-neutral-200 text-neutral-700 hover:bg-neutral-100"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={submittingReport}
+              onClick={handleSaveReport}
+              className="btn-primary px-6 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              {submittingReport && <Spinner className="w-3.5 h-3.5" />} Save Report
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Full-Page Create / Edit Event Workbench (Item 1)
   if (isModalOpen) {
@@ -1745,296 +2149,6 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
         </div>
       )}
 
-      {/* VOLUNTEERS ROSTER MODAL */}
-      {rosterEvent && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 md:p-6 flex items-center justify-center animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-brand-green-tint my-auto max-h-[92vh] flex flex-col overflow-hidden">
-            {/* Modal Header (Fixed at top) */}
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-brand-green">
-                    Volunteer Coordination Roster
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Live Sync
-                  </span>
-                </div>
-                <h3 className="text-lg sm:text-xl font-bold font-display text-neutral-ink mt-0.5">
-                  {rosterEvent.title}
-                </h3>
-                <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-neutral-muted">
-                  <span>📍 {rosterEvent.district}</span>
-                  <span>•</span>
-                  <span>📅 {rosterEvent.start_date}</span>
-                  <span>•</span>
-                  <span className="font-semibold text-brand-green-dark">
-                    {rosterParticipants.reduce((sum, p) => sum + (Array.isArray(p.attendees) && p.attendees.length > 0 ? p.attendees.length : 1), 0)}
-                    {rosterEvent.capacity > 0 ? ` / ${rosterEvent.capacity}` : ''} Registered
-                  </span>
-                  <span>•</span>
-                  <span className="font-semibold text-emerald-700">
-                    ✓ {rosterParticipants.reduce((sum, p) => {
-                      if (Array.isArray(p.attendees) && p.attendees.length > 0) {
-                        return sum + p.attendees.filter(a => a && a.checked_in).length;
-                      }
-                      return sum + (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
-                    }, 0)} Checked In
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleExportParticipants(rosterEvent, 'csv', rosterParticipants)}
-                  className="px-3 py-1.5 text-xs font-bold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 transition-colors"
-                >
-                  Export CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExportParticipants(rosterEvent, 'xlsx', rosterParticipants)}
-                  className="px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
-                >
-                  Export Excel
-                </button>
-                <button
-                  onClick={() => {
-                    setRosterEvent(null);
-                    setCompanionModalReg(null);
-                  }}
-                  className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1.5 rounded-lg hover:bg-neutral-100 transition-colors"
-                  aria-label="Close modal"
-                >
-                  &times;
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Body (Scrollable) */}
-            <div className="px-6 py-4 space-y-4 overflow-y-auto flex-1">
-              {rosterError && (
-                <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
-                  {rosterError}
-                </div>
-              )}
-
-              {loadingRoster ? (
-                <div className="py-12 text-center">
-                  <Spinner className="mx-auto h-6 w-6 text-brand-green" />
-                  <p className="mt-2 text-xs text-neutral-muted">Loading volunteer roster...</p>
-                </div>
-              ) : rosterParticipants.length === 0 ? (
-                <div className="py-12 text-center bg-neutral-50 rounded-xl border border-neutral-200">
-                  <p className="text-sm font-semibold text-neutral-700">No Volunteers Registered Yet</p>
-                  <p className="text-xs text-neutral-muted mt-1 max-w-md mx-auto">
-                    Once volunteers click "Volunteer Now" on their dashboard or the events page, their registrations will appear here.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <input
-                      type="text"
-                      placeholder="Search volunteer by name, phone, email, or companion..."
-                      value={rosterSearch}
-                      onChange={e => setRosterSearch(e.target.value)}
-                      className="w-full text-xs rounded-lg border border-neutral-200 px-3 py-2 focus:border-brand-green focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="overflow-x-auto border border-neutral-100 rounded-xl max-h-96 overflow-y-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-neutral-50 text-neutral-600 font-semibold border-b border-neutral-200 sticky top-0">
-                        <tr>
-                          <th className="py-2.5 px-3">Registrant</th>
-                          <th className="py-2.5 px-3">Contact & Emergency</th>
-                          <th className="py-2.5 px-3">District & Address</th>
-                          <th className="py-2.5 px-3">Registered At</th>
-                          <th className="py-2.5 px-3">Gate Check-In</th>
-                          <th className="py-2.5 px-3">Self Attendance</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-neutral-100">
-                        {rosterParticipants
-                          .filter(p => {
-                            if (!rosterSearch.trim()) return true;
-                            const q = rosterSearch.toLowerCase();
-                            const inPrimary =
-                              (p.volunteer_name && p.volunteer_name.toLowerCase().includes(q)) ||
-                              (p.volunteer_email && p.volunteer_email.toLowerCase().includes(q)) ||
-                              (p.volunteer_phone && p.volunteer_phone.includes(q));
-                            const inCompanions = Array.isArray(p.attendees) && p.attendees.some(a =>
-                              (a.name && a.name.toLowerCase().includes(q)) ||
-                              (a.phone && a.phone.includes(q)) ||
-                              (a.email && a.email.toLowerCase().includes(q))
-                            );
-                            return inPrimary || inCompanions;
-                          })
-                          .map((p, idx) => {
-                            const attendees = Array.isArray(p.attendees) ? p.attendees : [];
-                            const accompanying = attendees.filter(a => !a.is_primary);
-                            const checkedCount = attendees.length > 0
-                              ? attendees.filter(a => a.checked_in).length
-                              : (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
-                            const totalCount = attendees.length > 0 ? attendees.length : 1;
-                            const primaryAtt = attendees.find(a => a.is_primary) || attendees[0];
-                            const anyCheckedIn = checkedCount > 0;
-
-                            return (
-                              <tr key={p.id || idx} className="hover:bg-neutral-50/50">
-                                <td className="py-2.5 px-3 font-semibold text-neutral-ink">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span>{p.volunteer_name}</span>
-                                    {accompanying.length > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setCompanionModalReg(p)}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 transition-colors"
-                                        title="View accompanying persons"
-                                      >
-                                        👥 +{accompanying.length}
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="py-2.5 px-3 text-neutral-600">
-                                  <div>{p.volunteer_phone || '—'}</div>
-                                  <div className="text-[0.6875rem] text-neutral-400">{p.volunteer_email || '—'}</div>
-                                  {p.emergency_phone && (
-                                    <div className="text-[0.625rem] text-amber-800 font-medium">SOS: {p.emergency_phone}</div>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-3 text-neutral-600">
-                                  <div>{p.district || '—'}</div>
-                                  {p.address && (
-                                    <div className="text-[0.625rem] text-neutral-400 max-w-[160px] truncate" title={p.address}>
-                                      {p.address}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-3 text-neutral-500 whitespace-nowrap">
-                                  {p.registered_at ? new Date(p.registered_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  {anyCheckedIn ? (
-                                    <div className="space-y-0.5">
-                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                        ✓ Checked In{totalCount > 1 ? ` (${checkedCount}/${totalCount})` : ''}
-                                      </span>
-                                      {primaryAtt?.checked_in_at && (
-                                        <div className="text-[0.625rem] text-neutral-500">
-                                          {new Date(primaryAtt.checked_in_at).toLocaleTimeString('en-IN')}
-                                        </div>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                      Pending Gate
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  {rosterAttendance[p.user_id] ? (
-                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold ${rosterAttendance[p.user_id] === 'present' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                                      {rosterAttendance[p.user_id] === 'present' ? 'Present' : 'Absent'}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[0.6875rem] text-neutral-400">Not marked</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Modal Footer (Fixed at bottom) */}
-            <div className="border-t border-neutral-100 px-6 py-3.5 flex justify-end shrink-0 bg-neutral-50/80">
-              <button
-                onClick={() => {
-                  setRosterEvent(null);
-                  setCompanionModalReg(null);
-                }}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800 transition-all"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ACCOMPANYING PERSONS DETAILS MODAL */}
-      {companionModalReg && (
-        <div
-          className="fixed inset-0 z-[60] overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center animate-fade-in"
-          onClick={() => setCompanionModalReg(null)}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-green-tint space-y-4"
-          >
-            <div className="flex items-start justify-between border-b border-neutral-100 pb-3">
-              <div>
-                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-brand-green-dark">
-                  Accompanying Persons
-                </span>
-                <h4 className="font-bold text-neutral-ink text-base font-display mt-0.5">
-                  Accompanied by {companionModalReg.volunteer_name}
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCompanionModalReg(null)}
-                className="text-neutral-400 hover:text-neutral-700 text-xl font-bold leading-none p-1"
-              >
-                &times;
-              </button>
-            </div>
-
-            <div className="space-y-2.5 max-h-80 overflow-y-auto">
-              {(companionModalReg.attendees || [])
-                .filter(a => !a.is_primary)
-                .map((att, i) => (
-                  <div key={att.ticket_id || i} className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-3 text-xs">
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="font-bold text-neutral-ink truncate">{att.name}</div>
-                      <div className="text-neutral-600">📱 {att.phone || '—'}</div>
-                      <div className="text-neutral-500 truncate">✉️ {att.email || '—'}</div>
-                      {att.ticket_id && (
-                        <div className="text-[0.625rem] font-mono text-neutral-400">{att.ticket_id}</div>
-                      )}
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold shrink-0 ${
-                      att.checked_in
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                        : 'bg-amber-50 text-amber-800 border border-amber-200'
-                    }`}>
-                      {att.checked_in ? '✓ Checked In' : 'Pending'}
-                    </span>
-                  </div>
-                ))}
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-neutral-100">
-              <button
-                type="button"
-                onClick={() => setCompanionModalReg(null)}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* REJECT PROPOSAL MODAL */}
       {rejectModalEvt && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center animate-fade-in">
@@ -2120,139 +2234,6 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
         </div>
       )}
 
-      {/* COMPLETION REPORT & PDF MODAL */}
-      {reportModalEvt && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 md:p-6 flex items-center justify-center animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-indigo-200 my-auto max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
-              <div>
-                <h3 className="text-lg font-bold font-display text-neutral-ink">
-                  Event Completion Report & PDF
-                </h3>
-                <p className="text-xs text-neutral-muted mt-0.5">
-                  {reportModalEvt.title} • 4 event photographs, overview & attendees roster
-                </p>
-              </div>
-              <button
-                onClick={() => setReportModalEvt(null)}
-                className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1.5 rounded-lg hover:bg-neutral-100"
-              >
-                &times;
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-4 flex-1">
-              <div>
-                <label className="block text-xs font-bold text-neutral-ink mb-1">
-                  Complete Event Overview (Start to End) <span className="text-red-500">*</span>
-                </label>
-                <textarea
-                  rows={4}
-                  value={reportOverview}
-                  onChange={e => setReportOverview(e.target.value)}
-                  placeholder="Document the highlights, community turnout, activities completed, key impact metrics..."
-                  className="w-full text-xs rounded-xl border border-neutral-300 p-3 focus:border-brand-green focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-neutral-ink mb-1">
-                  4 Event Photographs (URLs or Data URIs)
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {[0, 1, 2, 3].map(idx => (
-                    <div key={idx} className="space-y-1.5">
-                      <div className="flex gap-1.5 items-center">
-                        <input
-                          type="text"
-                          placeholder={`Photo #${idx + 1} Image URL`}
-                          value={reportPhotos[idx] || ''}
-                          onChange={e => {
-                            const next = [...reportPhotos];
-                            next[idx] = e.target.value;
-                            setReportPhotos(next);
-                          }}
-                          className="flex-1 text-xs rounded-lg border border-neutral-300 px-3 py-1.5 focus:border-brand-green focus:outline-none"
-                        />
-                        <label className="cursor-pointer shrink-0 px-2.5 py-1.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-[0.6875rem] font-bold text-neutral-700 border border-neutral-300">
-                          📁 Upload
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              try {
-                                const optimizedDataUri = await downscaleImageFile(file, 1280, 1280, 0.75);
-                                const next = [...reportPhotos];
-                                next[idx] = optimizedDataUri;
-                                setReportPhotos(next);
-                              } catch (err) {
-                                alert('Failed to optimize image: ' + err.message);
-                              }
-                            }}
-                          />
-                        </label>
-                      </div>
-                      {reportPhotos[idx] && (
-                        <div className="relative h-24 w-full rounded-lg overflow-hidden border border-neutral-200 bg-neutral-50 flex items-center justify-center">
-                          <img
-                            src={reportPhotos[idx]}
-                            alt={`Photo ${idx + 1}`}
-                            className="h-full w-full object-cover"
-                            onError={e => { e.target.style.display = 'none'; }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = [...reportPhotos];
-                              next[idx] = '';
-                              setReportPhotos(next);
-                            }}
-                            className="absolute top-1 right-1 bg-black/60 hover:bg-red-600 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs leading-none"
-                            title="Remove photo"
-                          >
-                            &times;
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between px-6 py-4 border-t border-neutral-100 bg-neutral-50/80 shrink-0">
-              <button
-                type="button"
-                disabled={generatingPdf}
-                onClick={handleDownloadPdfReport}
-                className="px-4 py-2 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-1.5 shadow-xs"
-              >
-                {generatingPdf ? <Spinner className="w-3.5 h-3.5" /> : '📥'} Download Single PDF Report
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setReportModalEvt(null)}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg text-neutral-600 hover:bg-neutral-200/70"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  disabled={submittingReport}
-                  onClick={handleSaveReport}
-                  className="btn-primary px-5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  {submittingReport && <Spinner className="w-3.5 h-3.5" />} Save Report
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

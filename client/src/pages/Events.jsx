@@ -186,6 +186,12 @@ export default function Events() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [searchParams, setSearchParams]);
 
+  useEffect(() => {
+    if (selectedEventId || registerModalEvent || checkoutModalEvent || certModalEvent) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [selectedEventId, registerModalEvent, checkoutModalEvent, certModalEvent]);
+
   const showToast = (msg, event = null) => {
     setToast(msg);
     setToastMapsUrl(event ? getEventMapsUrl(event) : null);
@@ -624,6 +630,8 @@ export default function Events() {
           </div>
         )}
 
+        {!(selectedEvent || registerModalEvent || checkoutModalEvent || certModalEvent) ? (
+          <>
         {/* Hero Header */}
         <div className="text-center max-w-3xl mx-auto mb-10">
           <span className="inline-block rounded-full bg-brand-green-tint px-3 py-1 text-xs font-bold uppercase tracking-wider text-brand-green-dark">
@@ -999,333 +1007,92 @@ export default function Events() {
             })}
           </div>
         )}
-
-        {/* Modal: EVENT FULL DETAILS VIEW */}
-        {selectedEvent && (
-          <div
-            className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center animate-fade-in"
-            onClick={closeEventDetails}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-brand-green-tint max-h-[92vh] flex flex-col overflow-hidden"
-            >
-              {/* Header Picture at Top */}
-              <div className="relative h-56 sm:h-64 w-full bg-neutral-900 shrink-0">
-                {selectedEvent.image_url || selectedEvent.banner_url ? (
-                  <img
-                    src={normalizeEventImageUrl(selectedEvent.image_url || selectedEvent.banner_url)}
-                    alt={selectedEvent.title}
-                    className="w-full h-full object-cover"
-                    onError={e => handleEventImageError(e, selectedEvent.image_url || selectedEvent.banner_url)}
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-r from-brand-green-dark to-brand-green flex items-center justify-center p-6 text-center">
-                    <span className="text-white text-lg font-bold font-display uppercase tracking-wider">{selectedEvent.title}</span>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={closeEventDetails}
-                  className="absolute top-3 right-3 text-white bg-black/50 hover:bg-black/75 rounded-full p-2 text-xl font-bold leading-none transition-colors"
-                  aria-label="Close modal"
-                >
-                  &times;
-                </button>
-                <div className="absolute bottom-3 left-4">
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-white text-neutral-ink shadow-sm">
-                    📍 {selectedEvent.district}
-                  </span>
-                </div>
-              </div>
-
-              {/* Scrollable Body */}
-              <div className="p-6 overflow-y-auto space-y-5 flex-1">
-                <div>
-                  <div className="flex items-center justify-between text-xs font-bold text-brand-green-dark mb-1">
-                    <span>{getEventCategory(selectedEvent)}</span>
-                    <span>{selectedEvent.department || selectedEvent.wing}</span>
-                  </div>
-                  <h2 className="font-display text-2xl font-extrabold text-neutral-ink">
-                    {selectedEvent.title}
-                  </h2>
-                </div>
-
-                {/* Description */}
-                <div className="prose prose-sm text-neutral-ink max-w-none">
-                  <p className="whitespace-pre-line text-sm leading-relaxed text-neutral-700">
-                    {selectedEvent.description}
-                  </p>
-                </div>
-
-                {/* Details Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-neutral-50 rounded-xl border border-neutral-100 text-xs">
-                  <div>
-                    <span className="font-bold text-neutral-muted block mb-0.5">Date & Time</span>
-                    <span className="font-semibold text-neutral-ink">
-                      {formatEventDate(selectedEvent.start_date)} ({selectedEvent.start_time} - {selectedEvent.end_time})
-                    </span>
-                  </div>
-                  <div>
-                    <span className="font-bold text-neutral-muted block mb-0.5">Venue & Location</span>
-                    <span className="font-semibold text-neutral-ink">{selectedEvent.venue}</span>
-                  </div>
-                  {getEventMapsUrl(selectedEvent) && (
-                    <div className="sm:col-span-2 pt-1 border-t border-neutral-200">
-                      <a
-                        href={getEventMapsUrl(selectedEvent)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-brand-green-dark font-bold hover:underline inline-flex items-center gap-1"
-                      >
-                        📍 Open Location in Google Maps &rarr;
-                      </a>
-                    </div>
-                  )}
-                </div>
-
-                {/* Organisers Section (Name, role in the event, phone number, email) */}
-                <div className="space-y-2">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-brand-green-dark">
-                    Official Event Organisers
-                  </h4>
-                  <div className="space-y-1.5">
-                    {Array.isArray(selectedEvent.organisers) && selectedEvent.organisers.length > 0 ? (
-                      selectedEvent.organisers.map((org, i) => (
-                        <div key={i} className="flex flex-wrap items-center justify-between gap-2 text-xs p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
-                          <div>
-                            <span className="font-semibold text-neutral-ink">
-                              {org.name} <span className="text-neutral-500 font-normal">({org.designation || 'Coordinator'})</span>
-                            </span>
-                            {org.email && (
-                              <div className="text-[0.6875rem] text-neutral-500">{org.email}</div>
-                            )}
-                          </div>
-                          <span className="font-mono text-neutral-600">{org.phone || 'N/A'}</span>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="text-xs p-2 rounded-lg bg-neutral-50 text-neutral-600">
-                        {selectedEvent.organizer_name || 'TNV State Coordinator'}, Phone: {selectedEvent.organizer_contact || 'N/A'}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Distinguished Guests Section */}
-                {Array.isArray(selectedEvent.guests) && selectedEvent.guests.length > 0 && (
-                  <div className="space-y-2">
-                    <h4 className="font-bold text-xs uppercase tracking-wider text-amber-900">
-                      Distinguished Guests
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {selectedEvent.guests.map((g, i) => (
-                        <div key={i} className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-xs">
-                          <p className="font-bold text-amber-950 text-sm">⭐ {g.name}</p>
-                          <p className="text-amber-800 font-medium mt-0.5">{g.designation}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Long Term Volunteer Notice Banner */}
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-3.5 text-xs text-emerald-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                  <div>
-                    <strong className="block font-bold">Thinking long term?</strong>
-                    <span>
-                      Register as a permanent TNV Volunteer — this event registration will be automatically linked, and{' '}
-                      <strong>volunteer points ({selectedEvent.points ?? 50} pts) will be added on completion of this event!</strong>
-                    </span>
-                  </div>
-                  <Link
-                    to="/register"
-                    className="shrink-0 px-3.5 py-1.5 rounded-lg bg-brand-green text-white font-bold text-xs hover:bg-brand-green-dark transition-colors shadow-xs"
-                  >
-                    Register as Volunteer
-                  </Link>
-                </div>
-              </div>
-
-              {/* Action Buttons Footer */}
-              <div className="p-4 sm:p-5 border-t border-neutral-100 bg-neutral-50/90 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={(e) => handleShareEvent(selectedEvent, e)}
-                    className="px-3 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 inline-flex items-center gap-1.5"
-                    title="Share Event"
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
-                    </svg>
-                    Share
-                  </button>
-                  {selectedEvent.status !== 'Completed' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleOpenVisitorRegister(selectedEvent, true);
-                        closeEventDetails();
-                      }}
-                      className="px-3 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"
-                    >
-                      🎟️ Show QR
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-end">
-                {selectedEvent.status === 'Completed' ? (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCertModalEvent(selectedEvent);
-                        setCertPhone('');
-                        setCertError('');
-                        setCertResult(null);
-                        setCertMultipleAttendees(null);
-                        setCertSelectedTicketId('');
-                        closeEventDetails();
-                      }}
-                      className="px-4 py-2.5 text-xs font-bold rounded-xl bg-emerald-100 text-emerald-900 hover:bg-emerald-200 transition-colors"
-                    >
-                      🎓 Get Participation Certificate
-                    </button>
-                    <span className="text-xs font-semibold text-neutral-500 py-2">
-                      Event Concluded · Registration Closed
-                    </span>
-                  </div>
-                ) : (
-                  <>
-                    {selectedEvent.is_checkout_open && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCheckoutModalEvent(selectedEvent);
-                          setCheckoutSuccessMsg('');
-                          setCheckoutError('');
-                          setCheckoutMultipleAttendees(null);
-                          setCheckoutSelectedTicketId('');
-                          closeEventDetails();
-                        }}
-                        className="px-4 py-2 text-xs font-bold rounded-xl bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
-                      >
-                        ⭐ Attendee Checkout & Rating
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleOpenMemberRegister(selectedEvent);
-                        closeEventDetails();
-                      }}
-                      className="px-4 py-2.5 text-xs font-bold rounded-xl bg-white border border-brand-green text-brand-green-dark hover:bg-emerald-50 transition-colors"
-                    >
-                      Register if already a member
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleOpenVisitorRegister(selectedEvent);
-                        closeEventDetails();
-                      }}
-                      className="btn-primary px-5 py-2.5 text-xs font-bold shadow-sm"
-                    >
-                      Register only for this event
-                    </button>
-                  </>
-                )}
-                </div>
-              </div>
+          </>
+        ) : registerModalEvent ? (
+          /* FULL-PAGE INLINE: REGISTRATION OR SHOW QR PASS */
+          <div className="space-y-6 animate-fade-in">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setRegisterModalEvent(null);
+                  setRegSuccessData(null);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-bold text-neutral-700 hover:bg-neutral-100 shadow-2xs transition-colors"
+              >
+                &larr; Back to All Events
+              </button>
+              <span className="text-xs font-semibold text-neutral-muted">
+                📍 {registerModalEvent.district} · 📅 {formatEventDate(registerModalEvent.start_date)}
+              </span>
             </div>
-          </div>
-        )}
 
-        {/* Modal: REGISTRATION (Temporary Visitor or Registered Member) */}
-        {registerModalEvent && (
-          <div
-            className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center animate-fade-in"
-            onClick={() => setRegisterModalEvent(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-brand-green-tint max-h-[92vh] flex flex-col overflow-hidden"
-            >
-              <div className="p-5 border-b border-neutral-100 flex items-center justify-between bg-white shrink-0">
+            <div className="bg-white rounded-2xl border border-brand-green-tint shadow-sm overflow-hidden">
+              <div className="p-6 sm:p-8 border-b border-neutral-100 flex flex-wrap items-center justify-between gap-4 bg-white">
                 <div>
-                  <h3 className="font-display font-bold text-lg text-neutral-ink">
+                  <span className="inline-block rounded-full bg-brand-green-tint px-3 py-1 text-[0.6875rem] font-bold uppercase tracking-wider text-brand-green-dark mb-1.5">
+                    {showQrLookupMode
+                      ? 'Gate Pass Retrieval'
+                      : (isMemberRegMode ? 'TNV Member Registration' : 'Event Registration')}
+                  </span>
+                  <h2 className="font-display font-extrabold text-xl sm:text-2xl text-neutral-ink">
                     {showQrLookupMode
                       ? 'Show Your Event QR Pass'
                       : (isMemberRegMode ? 'Member Event Registration' : 'Event Pass Registration')}
-                  </h3>
-                  <p className="text-xs text-neutral-muted mt-0.5">{registerModalEvent.title}</p>
+                  </h2>
+                  <p className="text-sm text-neutral-muted mt-1">{registerModalEvent.title}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setRegisterModalEvent(null)}
-                  className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1"
-                >
-                  &times;
-                </button>
+
+                {!regSuccessData && (
+                  <div className="flex items-center gap-2 bg-neutral-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQrLookupMode(false);
+                        setRegError('');
+                      }}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                        !showQrLookupMode ? 'bg-brand-green text-white shadow-xs' : 'text-neutral-700 hover:bg-white/70'
+                      }`}
+                    >
+                      New Registration
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQrLookupMode(true);
+                        setRegError('');
+                      }}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                        showQrLookupMode ? 'bg-brand-green text-white shadow-xs' : 'text-neutral-700 hover:bg-white/70'
+                      }`}
+                    >
+                      🎟️ Already Registered? Show QR
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {!regSuccessData && (
-                <div className="px-5 pt-3 pb-2 bg-neutral-50 border-b border-neutral-100 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowQrLookupMode(false);
-                      setRegError('');
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                      !showQrLookupMode ? 'bg-brand-green text-white shadow-xs' : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-                    }`}
-                  >
-                    New Registration
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowQrLookupMode(true);
-                      setRegError('');
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                      showQrLookupMode ? 'bg-brand-green text-white shadow-xs' : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-                    }`}
-                  >
-                    🎟️ Already Registered? Show QR
-                  </button>
-                </div>
-              )}
-
               {regSuccessData ? (
-                <div className="p-6 text-center space-y-4 overflow-y-auto max-h-[85vh]">
-                  <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center text-2xl font-bold">
+                <div className="p-6 sm:p-8 text-center space-y-5 max-w-3xl mx-auto">
+                  <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center text-3xl font-bold">
                     ✓
                   </div>
-                  <h3 className="font-display text-xl font-bold text-neutral-ink">
+                  <h3 className="font-display text-2xl font-bold text-neutral-ink">
                     {regSuccessData.is_lookup ? 'Your Event QR Pass(es)' : 'Registration Confirmed!'}
                   </h3>
-                  <p className="text-xs text-neutral-600 max-w-md mx-auto">
+                  <p className="text-sm text-neutral-600 max-w-lg mx-auto">
                     Check-in QR passes for <strong>{regSuccessData.attendees?.length || 1} participant(s)</strong>.
                     You can show or scan these QR passes directly at the gate.
                   </p>
 
                   {/* QR Tickets Display */}
-                  <div className="space-y-3 max-h-72 overflow-y-auto text-left">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-left">
                     {regSuccessData.attendees?.map((att, i) => (
-                      <div key={i} className="flex flex-col sm:flex-row items-center justify-between p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 gap-3">
-                        <div className="space-y-1 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-neutral-ink text-sm">{att.name}</span>
+                      <div key={i} className="flex items-center justify-between p-4 rounded-xl bg-neutral-50 border border-neutral-200 gap-4">
+                        <div className="space-y-1 flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-neutral-ink text-sm truncate">{att.name}</span>
                             {att.is_primary && (
                               <span className="text-[0.625rem] font-bold px-1.5 py-0.5 rounded bg-brand-green-tint text-brand-green-dark">
                                 Primary Registrant
@@ -1335,7 +1102,7 @@ export default function Events() {
                           <div className="text-xs text-neutral-600 font-mono">
                             Ticket: <strong>{att.ticket_id}</strong>
                           </div>
-                          <div className="text-[0.6875rem] text-neutral-500">
+                          <div className="text-[0.6875rem] text-neutral-500 break-words">
                             Mobile: {att.phone || regForm.phone}
                             {att.email ? ` · ${att.email}` : ''}
                           </div>
@@ -1352,7 +1119,7 @@ export default function Events() {
                   </div>
 
                   {!regSuccessData.is_lookup && (
-                    <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-left text-xs text-amber-900 space-y-1">
+                    <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-left text-xs text-amber-900 space-y-1">
                       <p className="font-semibold">📧 Email Dispatch Status:</p>
                       <p className="text-[0.6875rem] text-amber-800">
                         Dispatched to <strong>{regForm.email}</strong>. If you don't see it in your inbox or spam folder, your server environment may be running in local/log mode without a configured outbound email API key (<code className="bg-amber-100 px-1 py-0.5 rounded">RESEND_API_KEY</code>). You can screenshot or save the QR passes above to check in at the event!
@@ -1360,11 +1127,11 @@ export default function Events() {
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2 pt-2">
+                  <div className="flex items-center justify-center gap-3 pt-2 max-w-md mx-auto">
                     <button
                       type="button"
                       onClick={() => window.print()}
-                      className="flex-1 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold transition-all"
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold transition-all"
                     >
                       🖨️ Print / Save Passes
                     </button>
@@ -1374,20 +1141,20 @@ export default function Events() {
                         setRegisterModalEvent(null);
                         setRegSuccessData(null);
                       }}
-                      className="btn-primary flex-1 py-2 text-xs font-bold"
+                      className="btn-primary flex-1 py-2.5 px-4 text-xs font-bold"
                     >
                       Done
                     </button>
                   </div>
                 </div>
               ) : showQrLookupMode ? (
-                <form onSubmit={handleLookupExistingQr} className="p-6 space-y-4">
+                <form onSubmit={handleLookupExistingQr} className="p-6 sm:p-8 max-w-xl mx-auto space-y-4">
                   {regError && (
                     <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
                       {regError}
                     </div>
                   )}
-                  <p className="text-xs text-neutral-600">
+                  <p className="text-sm text-neutral-600">
                     Already registered for this event? Enter your registered mobile phone number to view your QR check-in pass(es).
                   </p>
                   <div>
@@ -1400,7 +1167,7 @@ export default function Events() {
                       value={qrLookupPhone}
                       onChange={e => setQrLookupPhone(e.target.value)}
                       placeholder="e.g. 9840112233"
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2.5 text-sm focus:border-brand-green focus:outline-none"
                     />
                   </div>
                   <div className="flex items-center justify-end gap-3 pt-2">
@@ -1414,7 +1181,7 @@ export default function Events() {
                     <button
                       type="submit"
                       disabled={lookingUpQr}
-                      className="btn-primary px-5 py-2 text-xs font-bold shadow-sm inline-flex items-center gap-1.5"
+                      className="btn-primary px-5 py-2.5 text-xs font-bold shadow-sm inline-flex items-center gap-1.5"
                     >
                       {lookingUpQr && <Spinner className="w-3.5 h-3.5" />}
                       Show QR Pass
@@ -1422,14 +1189,14 @@ export default function Events() {
                   </div>
                 </form>
               ) : (
-                <form onSubmit={handleSubmitRegistration} className="flex flex-col flex-1 overflow-hidden">
-                  <div className="p-6 overflow-y-auto space-y-4 flex-1">
-                    {regError && (
-                      <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
-                        {regError}
-                      </div>
-                    )}
+                <form onSubmit={handleSubmitRegistration} className="p-6 sm:p-8 space-y-5">
+                  {regError && (
+                    <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
+                      {regError}
+                    </div>
+                  )}
 
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-xs font-bold text-neutral-ink mb-1">
                         Full Name <span className="text-red-500">*</span>
@@ -1444,161 +1211,157 @@ export default function Events() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold text-neutral-ink mb-1">
-                          Mobile Phone <span className="text-red-500">*</span>
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          value={regForm.phone}
-                          onChange={e => setRegForm({ ...regForm, phone: e.target.value })}
-                          placeholder="e.g. 9840112233"
-                          className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-neutral-ink mb-1">
-                          Email (for QR Passes) <span className="text-red-500">*</span>
-                        </label>
-                        <input
-                          type="email"
-                          required
-                          value={regForm.email}
-                          onChange={e => setRegForm({ ...regForm, email: e.target.value })}
-                          placeholder="name@example.com"
-                          className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                        />
-                      </div>
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-ink mb-1">
+                        Mobile Phone <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={regForm.phone}
+                        onChange={e => setRegForm({ ...regForm, phone: e.target.value })}
+                        placeholder="e.g. 9840112233"
+                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold text-neutral-ink mb-1">
-                          District <span className="text-red-500">*</span>
-                        </label>
-                        <select
-                          required
-                          value={regForm.district}
-                          onChange={e => setRegForm({ ...regForm, district: e.target.value })}
-                          className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none bg-white"
-                        >
-                          <option value="">-- Select District --</option>
-                          {TN_DISTRICTS.filter(d => d !== 'All Districts').map(d => (
-                            <option key={d} value={d}>{d}</option>
-                          ))}
-                        </select>
-                      </div>
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-ink mb-1">
+                        Email (for QR Passes) <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={regForm.email}
+                        onChange={e => setRegForm({ ...regForm, email: e.target.value })}
+                        placeholder="name@example.com"
+                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      />
+                    </div>
 
-                      <div>
-                        <label className="block text-xs font-bold text-neutral-ink mb-1">
-                          Emergency Phone Number
-                        </label>
-                        <input
-                          type="tel"
-                          value={regForm.emergency_phone}
-                          onChange={e => setRegForm({ ...regForm, emergency_phone: e.target.value })}
-                          placeholder="Must differ from primary mobile"
-                          className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
-                        />
-                      </div>
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-ink mb-1">
+                        District <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        required
+                        value={regForm.district}
+                        onChange={e => setRegForm({ ...regForm, district: e.target.value })}
+                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none bg-white"
+                      >
+                        <option value="">-- Select District --</option>
+                        {TN_DISTRICTS.filter(d => d !== 'All Districts').map(d => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-ink mb-1">
+                        Emergency Phone Number
+                      </label>
+                      <input
+                        type="tel"
+                        value={regForm.emergency_phone}
+                        onChange={e => setRegForm({ ...regForm, emergency_phone: e.target.value })}
+                        placeholder="Must differ from primary mobile"
+                        className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      />
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-neutral-ink mb-1">
                         Address
                       </label>
-                      <textarea
-                        rows={2}
+                      <input
+                        type="text"
                         value={regForm.address}
                         onChange={e => setRegForm({ ...regForm, address: e.target.value })}
                         placeholder="Door no, street, locality, pincode..."
                         className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
                       />
                     </div>
-
-                    {/* Capacity status (hidden when unlimited: 0 or null) */}
-                    {registerModalEvent.capacity > 0 && (
-                      <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200 text-xs flex items-center justify-between">
-                        <span className="text-neutral-600">Event Capacity: <strong>{registerModalEvent.capacity}</strong></span>
-                        <span className="text-brand-green-dark font-bold">
-                          Available: {Math.max(0, registerModalEvent.capacity - (registerModalEvent.registered_count || 0))} spots
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Extra Accompanying Members (Unlimited) */}
-                    <div className="pt-2 border-t border-neutral-100 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <label className="text-xs font-bold text-neutral-ink block">
-                            Extra Accompanying Members ({regForm.extra_members.length})
-                          </label>
-                          <span className="text-[0.6875rem] text-neutral-muted">
-                            Accommodate any number of persons with you — individual QR passes will be generated.
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleAddExtraMember}
-                          className="text-xs font-bold text-brand-green hover:underline px-2 py-1 bg-brand-green-tint rounded-lg"
-                        >
-                          + Add Member
-                        </button>
-                      </div>
-
-                      {regForm.extra_members.map((m, idx) => (
-                        <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                          <input
-                            type="text"
-                            placeholder={`Member #${idx + 1} Name`}
-                            value={m.name}
-                            onChange={e => handleUpdateExtraMember(idx, 'name', e.target.value)}
-                            className="rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none bg-white"
-                          />
-                          <input
-                            type="tel"
-                            placeholder="Phone Number"
-                            value={m.phone}
-                            onChange={e => handleUpdateExtraMember(idx, 'phone', e.target.value)}
-                            className="rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none bg-white"
-                          />
-                          <div className="flex gap-2">
-                            <input
-                              type="email"
-                              placeholder="Mail ID"
-                              value={m.email || ''}
-                              onChange={e => handleUpdateExtraMember(idx, 'email', e.target.value)}
-                              className="w-full rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs focus:border-brand-green focus:outline-none bg-white"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveExtraMember(idx)}
-                              className="text-red-500 hover:text-red-700 font-bold px-2 text-xs"
-                              title="Remove Member"
-                            >
-                              &times;
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
                   </div>
 
-                  <div className="p-4 border-t border-neutral-100 bg-neutral-50/80 flex items-center justify-end gap-3 shrink-0">
+                  {/* Capacity status (hidden when unlimited: 0 or null) */}
+                  {registerModalEvent.capacity > 0 && (
+                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200 text-xs flex items-center justify-between">
+                      <span className="text-neutral-600">Event Capacity: <strong>{registerModalEvent.capacity}</strong></span>
+                      <span className="text-brand-green-dark font-bold">
+                        Available: {Math.max(0, registerModalEvent.capacity - (registerModalEvent.registered_count || 0))} spots
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Extra Accompanying Members (Unlimited) */}
+                  <div className="pt-4 border-t border-neutral-100 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="text-xs font-bold text-neutral-ink block">
+                          Extra Accompanying Members ({regForm.extra_members.length})
+                        </label>
+                        <span className="text-[0.6875rem] text-neutral-muted">
+                          Accommodate any number of persons with you — individual QR passes will be generated.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddExtraMember}
+                        className="text-xs font-bold text-brand-green hover:underline px-3 py-1.5 bg-brand-green-tint rounded-lg"
+                      >
+                        + Add Member
+                      </button>
+                    </div>
+
+                    {regForm.extra_members.map((m, idx) => (
+                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 bg-neutral-50 rounded-xl border border-neutral-200">
+                        <input
+                          type="text"
+                          placeholder={`Member #${idx + 1} Name`}
+                          value={m.name}
+                          onChange={e => handleUpdateExtraMember(idx, 'name', e.target.value)}
+                          className="rounded-lg border border-neutral-muted/30 px-3 py-2 text-xs focus:border-brand-green focus:outline-none bg-white"
+                        />
+                        <input
+                          type="tel"
+                          placeholder="Phone Number"
+                          value={m.phone}
+                          onChange={e => handleUpdateExtraMember(idx, 'phone', e.target.value)}
+                          className="rounded-lg border border-neutral-muted/30 px-3 py-2 text-xs focus:border-brand-green focus:outline-none bg-white"
+                        />
+                        <div className="flex gap-2">
+                          <input
+                            type="email"
+                            placeholder="Mail ID"
+                            value={m.email || ''}
+                            onChange={e => handleUpdateExtraMember(idx, 'email', e.target.value)}
+                            className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-xs focus:border-brand-green focus:outline-none bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveExtraMember(idx)}
+                            className="text-red-500 hover:text-red-700 font-bold px-2.5 text-sm"
+                            title="Remove Member"
+                          >
+                            &times;
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="pt-4 border-t border-neutral-100 flex items-center justify-end gap-3">
                     <button
                       type="button"
                       onClick={() => setRegisterModalEvent(null)}
-                      className="px-4 py-2 text-xs font-semibold rounded-lg text-neutral-600 hover:bg-neutral-200 transition-colors"
+                      className="px-4 py-2 text-xs font-semibold rounded-lg text-neutral-600 hover:bg-neutral-100 transition-colors"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={submittingReg}
-                      className="btn-primary px-5 py-2 text-xs font-bold shadow-sm inline-flex items-center gap-1.5"
+                      className="btn-primary px-6 py-2.5 text-xs font-bold shadow-sm inline-flex items-center gap-1.5"
                     >
                       {submittingReg && <Spinner className="w-3.5 h-3.5" />}
                       Confirm Registration ({1 + regForm.extra_members.length} Passes)
@@ -1608,39 +1371,36 @@ export default function Events() {
               )}
             </div>
           </div>
-        )}
+        ) : checkoutModalEvent ? (
+          /* FULL-PAGE INLINE: ATTENDEE CHECKOUT & STAR RATING */
+          <div className="space-y-6 animate-fade-in">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setCheckoutModalEvent(null)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-bold text-neutral-700 hover:bg-neutral-100 shadow-2xs transition-colors"
+              >
+                &larr; Back to All Events
+              </button>
+              <span className="text-xs font-semibold text-neutral-muted">
+                {checkoutModalEvent.title}
+              </span>
+            </div>
 
-        {/* Modal: ATTENDEE CHECKOUT & STAR RATING */}
-        {checkoutModalEvent && (
-          <div
-            className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center animate-fade-in"
-            onClick={() => setCheckoutModalEvent(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-brand-green-tint p-6 space-y-4"
-            >
-              <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-                <h3 className="font-display font-bold text-lg text-neutral-ink">
+            <div className="bg-white rounded-2xl border border-brand-green-tint shadow-sm p-6 sm:p-8 max-w-2xl mx-auto space-y-5">
+              <div className="border-b border-neutral-100 pb-4">
+                <h2 className="font-display font-extrabold text-xl text-neutral-ink">
                   Event Checkout & Feedback
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setCheckoutModalEvent(null)}
-                  className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1"
-                >
-                  &times;
-                </button>
+                </h2>
+                <p className="text-xs text-neutral-muted mt-1">{checkoutModalEvent.title}</p>
               </div>
 
               {checkoutSuccessMsg ? (
-                <div className="text-center py-4 space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center text-xl font-bold">
+                <div className="text-center py-6 space-y-4">
+                  <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center text-2xl font-bold">
                     ✓
                   </div>
-                  <h4 className="font-bold text-neutral-ink">Checkout Complete!</h4>
+                  <h4 className="font-bold text-lg text-neutral-ink">Checkout Complete!</h4>
                   <p className="text-xs text-neutral-600">{checkoutSuccessMsg}</p>
                   <button
                     type="button"
@@ -1649,7 +1409,7 @@ export default function Events() {
                       setCertPhone(checkoutPhone);
                       setCheckoutModalEvent(null);
                     }}
-                    className="btn-primary w-full py-2 text-xs font-bold mt-2"
+                    className="btn-primary px-6 py-2.5 text-xs font-bold mt-2"
                   >
                     Check / Download Certificate &rarr;
                   </button>
@@ -1685,7 +1445,7 @@ export default function Events() {
                       <p className="text-xs font-bold text-amber-900">
                         Multiple participants found under this mobile. Choose participant:
                       </p>
-                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
                         {checkoutMultipleAttendees.map((att) => (
                           <div
                             key={att.ticket_id}
@@ -1765,31 +1525,28 @@ export default function Events() {
               )}
             </div>
           </div>
-        )}
+        ) : certModalEvent ? (
+          /* FULL-PAGE INLINE: CERTIFICATE PREVIEW & DOWNLOAD */
+          <div className="space-y-6 animate-fade-in">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setCertModalEvent(null)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-bold text-neutral-700 hover:bg-neutral-100 shadow-2xs transition-colors"
+              >
+                &larr; Back to All Events
+              </button>
+              <span className="text-xs font-semibold text-neutral-muted">
+                {certModalEvent.title}
+              </span>
+            </div>
 
-        {/* Modal: CERTIFICATE PREVIEW & DOWNLOAD */}
-        {certModalEvent && (
-          <div
-            className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center animate-fade-in"
-            onClick={() => setCertModalEvent(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-brand-green-tint p-6 space-y-4"
-            >
-              <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-                <h3 className="font-display font-bold text-lg text-neutral-ink">
+            <div className="bg-white rounded-2xl border border-brand-green-tint shadow-sm p-6 sm:p-8 max-w-2xl mx-auto space-y-5">
+              <div className="border-b border-neutral-100 pb-4">
+                <h2 className="font-display font-extrabold text-xl text-neutral-ink">
                   Download Participation Certificate
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setCertModalEvent(null)}
-                  className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1"
-                >
-                  &times;
-                </button>
+                </h2>
+                <p className="text-xs text-neutral-muted mt-1">{certModalEvent.title}</p>
               </div>
 
               {certError && (
@@ -1858,7 +1615,7 @@ export default function Events() {
                       <p className="text-xs font-bold text-amber-900">
                         Multiple participants found under this mobile. Choose participant:
                       </p>
-                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
                         {certMultipleAttendees.map((att) => (
                           <div
                             key={att.ticket_id}
@@ -1904,7 +1661,262 @@ export default function Events() {
               )}
             </div>
           </div>
-        )}
+        ) : selectedEvent ? (
+          /* FULL-PAGE INLINE: EVENT FULL DETAILS VIEW */
+          <div className="space-y-6 animate-fade-in">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={closeEventDetails}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-bold text-neutral-700 hover:bg-neutral-100 shadow-2xs transition-colors"
+              >
+                &larr; Back to All Events
+              </button>
+              <div className="flex items-center gap-2">
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-brand-green-tint text-brand-green-dark">
+                  {getEventCategory(selectedEvent)}
+                </span>
+                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-white border border-neutral-200 text-neutral-700">
+                  📍 {selectedEvent.district}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-brand-green-tint shadow-sm overflow-hidden">
+              {/* Hero Banner */}
+              <div className="relative h-64 sm:h-80 lg:h-96 w-full bg-neutral-900">
+                {selectedEvent.image_url || selectedEvent.banner_url ? (
+                  <img
+                    src={normalizeEventImageUrl(selectedEvent.image_url || selectedEvent.banner_url)}
+                    alt={selectedEvent.title}
+                    className="w-full h-full object-cover"
+                    onError={e => handleEventImageError(e, selectedEvent.image_url || selectedEvent.banner_url)}
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-r from-brand-green-dark to-brand-green flex items-center justify-center p-6 text-center">
+                    <span className="text-white text-2xl font-bold font-display uppercase tracking-wider">{selectedEvent.title}</span>
+                  </div>
+                )}
+                <div className="absolute bottom-4 left-6 flex flex-wrap items-center gap-2">
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-white text-neutral-ink shadow-sm">
+                    📍 {selectedEvent.district}
+                  </span>
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-black/70 text-white backdrop-blur-xs">
+                    👥 {selectedEvent.registered_count || 0}
+                    {selectedEvent.capacity > 0 ? ` / ${selectedEvent.capacity}` : ''} registered
+                  </span>
+                </div>
+              </div>
+
+              {/* Body */}
+              <div className="p-6 sm:p-8 space-y-6">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-brand-green-dark mb-1.5">
+                    <span>{getEventCategory(selectedEvent)}</span>
+                    <span>{selectedEvent.department || selectedEvent.wing}</span>
+                  </div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-neutral-ink">
+                    {selectedEvent.title}
+                  </h1>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div className="lg:col-span-2 space-y-6">
+                    {/* Description */}
+                    <div className="prose prose-sm text-neutral-ink max-w-none">
+                      <p className="whitespace-pre-line text-sm sm:text-base leading-relaxed text-neutral-700">
+                        {selectedEvent.description}
+                      </p>
+                    </div>
+
+                    {/* Details Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-neutral-50 rounded-xl border border-neutral-100 text-xs sm:text-sm">
+                      <div>
+                        <span className="font-bold text-neutral-muted block mb-0.5 text-xs">Date & Time</span>
+                        <span className="font-semibold text-neutral-ink">
+                          {formatEventDate(selectedEvent.start_date)} ({selectedEvent.start_time} - {selectedEvent.end_time})
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-neutral-muted block mb-0.5 text-xs">Venue & Location</span>
+                        <span className="font-semibold text-neutral-ink">{selectedEvent.venue}</span>
+                      </div>
+                      {getEventMapsUrl(selectedEvent) && (
+                        <div className="sm:col-span-2 pt-2 border-t border-neutral-200">
+                          <a
+                            href={getEventMapsUrl(selectedEvent)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-brand-green-dark font-bold hover:underline inline-flex items-center gap-1 text-xs"
+                          >
+                            📍 Open Location in Google Maps &rarr;
+                          </a>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Distinguished Guests Section */}
+                    {Array.isArray(selectedEvent.guests) && selectedEvent.guests.length > 0 && (
+                      <div className="space-y-2.5">
+                        <h4 className="font-bold text-xs uppercase tracking-wider text-amber-900">
+                          Distinguished Guests
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {selectedEvent.guests.map((g, i) => (
+                            <div key={i} className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 text-xs">
+                              <p className="font-bold text-amber-950 text-sm">⭐ {g.name}</p>
+                              <p className="text-amber-800 font-medium mt-0.5">{g.designation}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Sidebar: Official Event Organisers */}
+                  <div className="space-y-4">
+                    <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-3">
+                      <h4 className="font-bold text-xs uppercase tracking-wider text-brand-green-dark">
+                        Official Event Organisers
+                      </h4>
+                      <div className="space-y-2">
+                        {Array.isArray(selectedEvent.organisers) && selectedEvent.organisers.length > 0 ? (
+                          selectedEvent.organisers.map((org, i) => (
+                            <div key={i} className="text-xs p-3 rounded-lg bg-white border border-neutral-100 space-y-1">
+                              <div className="font-semibold text-neutral-ink">
+                                {org.name} <span className="text-neutral-500 font-normal">({org.designation || 'Coordinator'})</span>
+                              </div>
+                              <div className="font-mono text-neutral-700">{org.phone || 'N/A'}</div>
+                              {org.email && (
+                                <div className="text-[0.6875rem] text-neutral-500 break-all">{org.email}</div>
+                              )}
+                            </div>
+                          ))
+                        ) : (
+                          <div className="text-xs p-2.5 rounded-lg bg-white text-neutral-600">
+                            {selectedEvent.organizer_name || 'TNV State Coordinator'}, Phone: {selectedEvent.organizer_contact || 'N/A'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Long Term Volunteer Notice Banner */}
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 text-xs text-emerald-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <strong className="block font-bold">Thinking long term?</strong>
+                    <span>
+                      Register as a permanent TNV Volunteer — this event registration will be automatically linked, and{' '}
+                      <strong>volunteer points ({selectedEvent.points ?? 50} pts) will be added on completion of this event!</strong>
+                    </span>
+                  </div>
+                  <Link
+                    to="/register"
+                    className="shrink-0 px-4 py-2 rounded-lg bg-brand-green text-white font-bold text-xs hover:bg-brand-green-dark transition-colors shadow-xs"
+                  >
+                    Register as Volunteer
+                  </Link>
+                </div>
+              </div>
+
+              {/* Action Buttons Footer */}
+              <div className="p-5 sm:p-6 border-t border-neutral-100 bg-neutral-50/90 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => handleShareEvent(selectedEvent, e)}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 inline-flex items-center gap-1.5"
+                    title="Share Event"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+                    </svg>
+                    Share
+                  </button>
+                  {selectedEvent.status !== 'Completed' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleOpenVisitorRegister(selectedEvent, true);
+                        closeEventDetails();
+                      }}
+                      className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"
+                    >
+                      🎟️ Show QR
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-end">
+                  {selectedEvent.status === 'Completed' ? (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCertModalEvent(selectedEvent);
+                          setCertPhone('');
+                          setCertError('');
+                          setCertResult(null);
+                          setCertMultipleAttendees(null);
+                          setCertSelectedTicketId('');
+                          closeEventDetails();
+                        }}
+                        className="px-4 py-2.5 text-xs font-bold rounded-xl bg-emerald-100 text-emerald-900 hover:bg-emerald-200 transition-colors"
+                      >
+                        🎓 Get Participation Certificate
+                      </button>
+                      <span className="text-xs font-semibold text-neutral-500 py-2">
+                        Event Concluded · Registration Closed
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      {selectedEvent.is_checkout_open && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckoutModalEvent(selectedEvent);
+                            setCheckoutSuccessMsg('');
+                            setCheckoutError('');
+                            setCheckoutMultipleAttendees(null);
+                            setCheckoutSelectedTicketId('');
+                            closeEventDetails();
+                          }}
+                          className="px-4 py-2.5 text-xs font-bold rounded-xl bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
+                        >
+                          ⭐ Attendee Checkout & Rating
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleOpenMemberRegister(selectedEvent);
+                          closeEventDetails();
+                        }}
+                        className="px-4 py-2.5 text-xs font-bold rounded-xl bg-white border border-brand-green text-brand-green-dark hover:bg-emerald-50 transition-colors"
+                      >
+                        Register if already a member
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleOpenVisitorRegister(selectedEvent);
+                          closeEventDetails();
+                        }}
+                        className="btn-primary px-5 py-2.5 text-xs font-bold shadow-sm"
+                      >
+                        Register only for this event
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

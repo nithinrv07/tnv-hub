@@ -1,5 +1,5 @@
 import ModeSwitch from '../components/ModeSwitch.jsx';
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { Fragment, useEffect, useState, useMemo, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { getMyProfile, getMyLinks, getMemberDocuments, recordPayment } from '../lib/volunteerService.js';
 import { logout } from '../lib/authService.js';
@@ -224,12 +224,21 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
     ]
   });
 
-  // Organiser Volunteers Roster Modal state (Item 16 & 18)
+  // Organiser Volunteers Roster Inline View state (Item 16 & 18)
   const [orgRosterEvt, setOrgRosterEvt] = useState(null);
   const [orgRosterList, setOrgRosterList] = useState([]);
   const [loadingOrgRoster, setLoadingOrgRoster] = useState(false);
   const [orgRosterSearch, setOrgRosterSearch] = useState('');
-  const [orgCompanionModalReg, setOrgCompanionModalReg] = useState(null);
+  const [expandedOrgCompanionIds, setExpandedOrgCompanionIds] = useState(() => new Set());
+
+  const toggleOrgCompanionRow = (regId) => {
+    setExpandedOrgCompanionIds(prev => {
+      const next = new Set(prev);
+      if (next.has(regId)) next.delete(regId);
+      else next.add(regId);
+      return next;
+    });
+  };
 
   const loadOrgRoster = async (evtId, showSpinner = false) => {
     if (!evtId) return;
@@ -244,7 +253,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
   const handleOpenOrgRoster = async (evt) => {
     setOrgRosterEvt(evt);
     setOrgRosterSearch('');
-    setOrgCompanionModalReg(null);
+    setExpandedOrgCompanionIds(new Set());
     await loadOrgRoster(evt.id, true);
   };
 
@@ -984,7 +993,177 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
       {/* TAB 3: EVENTS I'M ORGANISING */}
       {feedTab === 'organising' && (
         <div className="space-y-3">
-          {organisingEvents.length === 0 ? (
+          {orgRosterEvt ? (
+            <div className="bg-white rounded-2xl border border-brand-green-tint shadow-sm overflow-hidden animate-fade-in">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 px-5 sm:px-6 py-4 bg-white">
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrgRosterEvt(null);
+                      setExpandedOrgCompanionIds(new Set());
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 transition-colors shrink-0 mt-0.5"
+                  >
+                    &larr; Back
+                  </button>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-brand-green">
+                        Organiser Volunteers Roster
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Live Sync
+                      </span>
+                    </div>
+                    <h3 className="text-base sm:text-lg font-bold font-display text-neutral-ink mt-0.5">
+                      {orgRosterEvt.title}
+                    </h3>
+                    <div className="text-xs text-neutral-muted mt-0.5">
+                      {orgRosterList.reduce((s, r) => s + (Array.isArray(r.attendees) && r.attendees.length > 0 ? r.attendees.length : 1), 0)} Registered •{' '}
+                      {orgRosterList.reduce((s, r) => s + (Array.isArray(r.attendees) ? r.attendees.filter(a => a.checked_in).length : (r.checked_in ? 1 : 0)), 0)} Checked In
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-5 sm:p-6 space-y-4">
+                {loadingOrgRoster ? (
+                  <div className="py-12 text-center">
+                    <Spinner className="mx-auto h-6 w-6 text-brand-green" />
+                    <p className="mt-2 text-xs text-neutral-muted">Loading participants...</p>
+                  </div>
+                ) : orgRosterList.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-neutral-500 bg-neutral-50 rounded-xl border border-neutral-200">
+                    No participants registered yet.
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      placeholder="Search registrant or companion by name, phone, email..."
+                      value={orgRosterSearch}
+                      onChange={e => setOrgRosterSearch(e.target.value)}
+                      className="w-full text-xs rounded-lg border border-neutral-200 px-3 py-2 focus:border-brand-green focus:outline-none"
+                    />
+
+                    <div className="overflow-x-auto border border-neutral-100 rounded-xl">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-neutral-50 text-neutral-600 font-semibold border-b border-neutral-200">
+                          <tr>
+                            <th className="py-2.5 px-3">Registrant</th>
+                            <th className="py-2.5 px-3">Contact & Emergency</th>
+                            <th className="py-2.5 px-3">District</th>
+                            <th className="py-2.5 px-3">Gate Check-In</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-100">
+                          {orgRosterList
+                            .filter(p => {
+                              if (!orgRosterSearch.trim()) return true;
+                              const q = orgRosterSearch.toLowerCase();
+                              return (
+                                (p.volunteer_name && p.volunteer_name.toLowerCase().includes(q)) ||
+                                (p.volunteer_email && p.volunteer_email.toLowerCase().includes(q)) ||
+                                (p.volunteer_phone && p.volunteer_phone.includes(q)) ||
+                                (Array.isArray(p.attendees) && p.attendees.some(a =>
+                                  (a.name && a.name.toLowerCase().includes(q)) ||
+                                  (a.phone && a.phone.includes(q)) ||
+                                  (a.email && a.email.toLowerCase().includes(q))
+                                ))
+                              );
+                            })
+                            .map((p, idx) => {
+                              const rowId = p.id || idx;
+                              const isExpanded = expandedOrgCompanionIds.has(rowId);
+                              const attendees = Array.isArray(p.attendees) ? p.attendees : [];
+                              const accompanying = attendees.filter(a => !a.is_primary);
+                              const checkedCount = attendees.length > 0
+                                ? attendees.filter(a => a.checked_in).length
+                                : (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
+                              const totalCount = attendees.length > 0 ? attendees.length : 1;
+
+                              return (
+                                <Fragment key={rowId}>
+                                  <tr className="hover:bg-neutral-50/50">
+                                    <td className="py-2.5 px-3 font-semibold text-neutral-ink">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span>{p.volunteer_name}</span>
+                                        {accompanying.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleOrgCompanionRow(rowId)}
+                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold border transition-colors ${
+                                              isExpanded
+                                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                                : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                                            }`}
+                                            title="Toggle accompanying persons details"
+                                          >
+                                            👥 +{accompanying.length} {isExpanded ? '▴' : '▾'}
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-neutral-600">
+                                      <div>{p.volunteer_phone || '—'}</div>
+                                      <div className="text-[0.6875rem] text-neutral-400">{p.volunteer_email || '—'}</div>
+                                      {p.emergency_phone && (
+                                        <div className="text-[0.625rem] text-amber-800">SOS: {p.emergency_phone}</div>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-neutral-600">{p.district || '—'}</td>
+                                    <td className="py-2.5 px-3">
+                                      {checkedCount > 0 ? (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                          ✓ Checked In{totalCount > 1 ? ` (${checkedCount}/${totalCount})` : ''}
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                          Pending
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                  {isExpanded && accompanying.length > 0 && (
+                                    <tr className="bg-indigo-50/40">
+                                      <td colSpan={4} className="px-4 py-3 border-t border-indigo-100">
+                                        <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-indigo-900 mb-2">
+                                          Accompanying Persons with {p.volunteer_name} ({accompanying.length})
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                          {accompanying.map((att, cIdx) => (
+                                            <div key={att.ticket_id || cIdx} className="p-2.5 rounded-xl bg-white border border-indigo-100 flex items-start justify-between gap-2 text-xs shadow-2xs">
+                                              <div className="space-y-0.5 min-w-0">
+                                                <div className="font-bold text-neutral-ink truncate">{att.name}</div>
+                                                <div className="text-neutral-600">📱 {att.phone || '—'}</div>
+                                                <div className="text-neutral-500 truncate">✉️ {att.email || '—'}</div>
+                                              </div>
+                                              <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold shrink-0 ${
+                                                att.checked_in
+                                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                              }`}>
+                                                {att.checked_in ? '✓ Checked In' : 'Pending'}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  )}
+                                </Fragment>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : organisingEvents.length === 0 ? (
             <div className="py-12 text-center bg-white rounded-2xl border border-brand-green-tint p-6">
               <span className="text-3xl">👥</span>
               <h4 className="font-bold text-neutral-800 text-sm mt-2 font-display">No Organised Events Assigned</h4>
@@ -1836,219 +2015,6 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* ORGANISER VOLUNTEERS ROSTER MODAL (Items 16 & 18) */}
-      {orgRosterEvt && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 md:p-6 flex items-center justify-center animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-brand-green-tint my-auto max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="flex items-start justify-between border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-brand-green">
-                    Organiser Volunteers Roster
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Live Sync
-                  </span>
-                </div>
-                <h3 className="text-lg font-bold font-display text-neutral-ink mt-0.5">
-                  {orgRosterEvt.title}
-                </h3>
-                <div className="text-xs text-neutral-muted mt-0.5">
-                  {orgRosterList.reduce((s, r) => s + (Array.isArray(r.attendees) && r.attendees.length > 0 ? r.attendees.length : 1), 0)} Registered •{' '}
-                  {orgRosterList.reduce((s, r) => s + (Array.isArray(r.attendees) ? r.attendees.filter(a => a.checked_in).length : (r.checked_in ? 1 : 0)), 0)} Checked In
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setOrgRosterEvt(null);
-                  setOrgCompanionModalReg(null);
-                }}
-                className="text-neutral-400 hover:text-neutral-700 text-2xl font-bold leading-none p-1.5 rounded-lg hover:bg-neutral-100"
-              >
-                &times;
-              </button>
-            </div>
-
-            <div className="px-6 py-4 overflow-y-auto space-y-3 flex-1">
-              {loadingOrgRoster ? (
-                <div className="py-12 text-center">
-                  <Spinner className="mx-auto h-6 w-6 text-brand-green" />
-                  <p className="mt-2 text-xs text-neutral-muted">Loading participants...</p>
-                </div>
-              ) : orgRosterList.length === 0 ? (
-                <div className="py-10 text-center text-xs text-neutral-500 bg-neutral-50 rounded-xl border border-neutral-200">
-                  No participants registered yet.
-                </div>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    placeholder="Search registrant or companion by name, phone, email..."
-                    value={orgRosterSearch}
-                    onChange={e => setOrgRosterSearch(e.target.value)}
-                    className="w-full text-xs rounded-lg border border-neutral-200 px-3 py-2 focus:border-brand-green focus:outline-none"
-                  />
-
-                  <div className="overflow-x-auto border border-neutral-100 rounded-xl max-h-80 overflow-y-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-neutral-50 text-neutral-600 font-semibold border-b border-neutral-200 sticky top-0">
-                        <tr>
-                          <th className="py-2.5 px-3">Registrant</th>
-                          <th className="py-2.5 px-3">Contact & Emergency</th>
-                          <th className="py-2.5 px-3">District</th>
-                          <th className="py-2.5 px-3">Gate Check-In</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-neutral-100">
-                        {orgRosterList
-                          .filter(p => {
-                            if (!orgRosterSearch.trim()) return true;
-                            const q = orgRosterSearch.toLowerCase();
-                            return (
-                              (p.volunteer_name && p.volunteer_name.toLowerCase().includes(q)) ||
-                              (p.volunteer_email && p.volunteer_email.toLowerCase().includes(q)) ||
-                              (p.volunteer_phone && p.volunteer_phone.includes(q)) ||
-                              (Array.isArray(p.attendees) && p.attendees.some(a =>
-                                (a.name && a.name.toLowerCase().includes(q)) ||
-                                (a.phone && a.phone.includes(q)) ||
-                                (a.email && a.email.toLowerCase().includes(q))
-                              ))
-                            );
-                          })
-                          .map((p, idx) => {
-                            const attendees = Array.isArray(p.attendees) ? p.attendees : [];
-                            const accompanying = attendees.filter(a => !a.is_primary);
-                            const checkedCount = attendees.length > 0
-                              ? attendees.filter(a => a.checked_in).length
-                              : (p.status === 'ATTENDED' || p.checked_in ? 1 : 0);
-                            const totalCount = attendees.length > 0 ? attendees.length : 1;
-
-                            return (
-                              <tr key={p.id || idx} className="hover:bg-neutral-50/50">
-                                <td className="py-2.5 px-3 font-semibold text-neutral-ink">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span>{p.volunteer_name}</span>
-                                    {accompanying.length > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setOrgCompanionModalReg(p)}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100"
-                                        title="View accompanying persons"
-                                      >
-                                        👥 +{accompanying.length}
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="py-2.5 px-3 text-neutral-600">
-                                  <div>{p.volunteer_phone || '—'}</div>
-                                  <div className="text-[0.6875rem] text-neutral-400">{p.volunteer_email || '—'}</div>
-                                  {p.emergency_phone && (
-                                    <div className="text-[0.625rem] text-amber-800">SOS: {p.emergency_phone}</div>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-3 text-neutral-600">{p.district || '—'}</td>
-                                <td className="py-2.5 px-3">
-                                  {checkedCount > 0 ? (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                      ✓ Checked In{totalCount > 1 ? ` (${checkedCount}/${totalCount})` : ''}
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                      Pending
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="border-t border-neutral-100 px-6 py-3 flex justify-end bg-neutral-50/80">
-              <button
-                type="button"
-                onClick={() => {
-                  setOrgRosterEvt(null);
-                  setOrgCompanionModalReg(null);
-                }}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ORGANISER ACCOMPANYING PERSONS MODAL */}
-      {orgCompanionModalReg && (
-        <div
-          className="fixed inset-0 z-[60] overflow-y-auto bg-black/60 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
-          onClick={() => setOrgCompanionModalReg(null)}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-green-tint space-y-4"
-          >
-            <div className="flex items-start justify-between border-b border-neutral-100 pb-3">
-              <div>
-                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-brand-green-dark">
-                  Accompanying Persons
-                </span>
-                <h4 className="font-bold text-neutral-ink text-base font-display mt-0.5">
-                  Accompanied by {orgCompanionModalReg.volunteer_name}
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOrgCompanionModalReg(null)}
-                className="text-neutral-400 hover:text-neutral-700 text-xl font-bold leading-none p-1"
-              >
-                &times;
-              </button>
-            </div>
-
-            <div className="space-y-2.5 max-h-80 overflow-y-auto">
-              {(orgCompanionModalReg.attendees || [])
-                .filter(a => !a.is_primary)
-                .map((att, i) => (
-                  <div key={att.ticket_id || i} className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-3 text-xs">
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="font-bold text-neutral-ink truncate">{att.name}</div>
-                      <div className="text-neutral-600">📱 {att.phone || '—'}</div>
-                      <div className="text-neutral-500 truncate">✉️ {att.email || '—'}</div>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold shrink-0 ${
-                      att.checked_in
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                        : 'bg-amber-50 text-amber-800 border border-amber-200'
-                    }`}>
-                      {att.checked_in ? '✓ Checked In' : 'Pending'}
-                    </span>
-                  </div>
-                ))}
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-neutral-100">
-              <button
-                type="button"
-                onClick={() => setOrgCompanionModalReg(null)}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800"
-              >
-                Close
-              </button>
-            </div>
           </div>
         </div>
       )}
