@@ -306,3 +306,15 @@ export async function searchEventOrganisers(query = '') {
   const token = getToken();
   return await api(`/api/events/organisers/search?search=${encodeURIComponent(query)}`, { token });
 }
+
+/**
+ * Bulk import event registrations from Master Admin Excel upload (chunked batch)
+ */
+export async function bulkImportEventRegistrations(id, registrations = []) {
+  const token = getToken();
+  return await api(`/api/events/${encodeURIComponent(id)}/bulk-import`, {
+    method: 'POST',
+    token,
+    body: { registrations }
+  });
+}

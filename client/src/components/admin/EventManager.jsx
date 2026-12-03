@@ -15,8 +15,13 @@ import {
   eventPhase,
   PHASE_BADGES,
   EVENT_STATUSES,
-  STATUS_BADGES
+  STATUS_BADGES,
+  bulkImportEventRegistrations
 } from '../../lib/eventService.js';
+import {
+  downloadEventRegistrationTemplate,
+  parseEventRegistrationSheet
+} from '../../lib/eventExcelTemplate.js';
 import {
   TN_DISTRICTS as BASE_DISTRICTS,
   EVENT_CATEGORIES,
@@ -141,6 +146,14 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     setExpandedCompanionIds(prev => ({ ...prev, [regId]: !prev[regId] }));
   };
 
+  // Excel Bulk Import state (Template download + Preview + Chunked upload)
+  const [showImportPanel, setShowImportPanel] = useState(false);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importingBulk, setImportingBulk] = useState(false);
+  const [importProgress, setImportProgress] = useState(null);
+  const [importResult, setImportResult] = useState(null);
+  const [importError, setImportError] = useState('');
+
   const loadRosterData = async (evtId, showSpinner = false) => {
     if (!evtId) return;
     if (showSpinner) setLoadingRoster(true);
@@ -160,13 +173,121 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     }
   };
 
-  const handleOpenRoster = async (evt) => {
+  const handleOpenRoster = async (evt, { openImport = false } = {}) => {
     setRosterEvent(evt);
     setRosterError('');
     setRosterSearch('');
     setRosterAttendance({});
     setExpandedCompanionIds({});
+    setShowImportPanel(Boolean(openImport));
+    setImportPreview(null);
+    setImportProgress(null);
+    setImportResult(null);
+    setImportError('');
     await loadRosterData(evt.id, true);
+  };
+
+  const handleSelectImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !rosterEvent) return;
+
+    setImportError('');
+    setImportResult(null);
+    try {
+      const parsed = await parseEventRegistrationSheet(file, rosterParticipants);
+      if (!parsed.rows || parsed.rows.length === 0) {
+        setImportError('No data rows found in the uploaded Excel sheet.');
+        setImportPreview(null);
+        return;
+      }
+      setImportPreview({
+        fileName: file.name,
+        sheetName: parsed.sheetName,
+        rows: parsed.rows
+      });
+    } catch (err) {
+      setImportError(err.message || 'Could not read Excel file. Ensure it uses the .xlsx, .xls, or .csv format.');
+      setImportPreview(null);
+    }
+  };
+
+  const handleConfirmBulkImport = async () => {
+    if (!rosterEvent || !importPreview) return;
+    const readyRows = importPreview.rows.filter(r => r.status === 'ready');
+    const preSkippedDuplicates = importPreview.rows.filter(r => r.status === 'duplicate').length;
+
+    if (readyRows.length === 0) {
+      setImportError('There are no valid non-duplicate rows ready to upload.');
+      return;
+    }
+
+    const totalNewAttendees = readyRows.reduce((s, r) => s + (r.attendeeCount || 1), 0);
+    const currentHeadcount = rosterParticipants.reduce(
+      (sum, p) => sum + (Array.isArray(p.attendees) && p.attendees.length > 0 ? p.attendees.length : 1),
+      0
+    );
+    const cap = Number(rosterEvent.capacity) || 0;
+    if (cap > 0 && (currentHeadcount + totalNewAttendees) > cap) {
+      setImportError(
+        `Upload stopped: event capacity (${cap}) would be exceeded. Remaining spots: ${Math.max(0, cap - currentHeadcount)}, uploaded rows require ${totalNewAttendees} attendee spots.`
+      );
+      return;
+    }
+
+    setImportingBulk(true);
+    setImportError('');
+    setImportResult(null);
+
+    const BATCH_SIZE = 20;
+    const batches = [];
+    for (let i = 0; i < readyRows.length; i += BATCH_SIZE) {
+      batches.push(readyRows.slice(i, i + BATCH_SIZE));
+    }
+
+    const totals = {
+      addedRegs: 0,
+      addedAttendees: 0,
+      linkedMembers: 0,
+      skippedDups: preSkippedDuplicates,
+      errorsCount: 0,
+      emailSummary: { total: 0, sent: 0, logged: 0, queued: 0, failed: 0, skipped: 0 }
+    };
+
+    for (let b = 0; b < batches.length; b++) {
+      setImportProgress({ doneBatches: b, totalBatches: batches.length });
+      const res = await bulkImportEventRegistrations(rosterEvent.id, batches[b]);
+      if (!res.ok) {
+        setImportingBulk(false);
+        setImportProgress(null);
+        setImportError(res.data?.error || `Batch ${b + 1} failed during upload.`);
+        await loadRosterData(rosterEvent.id, false);
+        await loadEvents(false);
+        return;
+      }
+
+      totals.addedRegs += res.data?.added_registrations || 0;
+      totals.addedAttendees += res.data?.added_attendees || 0;
+      totals.linkedMembers += res.data?.linked_members || 0;
+      totals.skippedDups += Array.isArray(res.data?.skipped_duplicates) ? res.data.skipped_duplicates.length : 0;
+      totals.errorsCount += Array.isArray(res.data?.errors) ? res.data.errors.length : 0;
+
+      const es = res.data?.email_summary || {};
+      totals.emailSummary.total += es.total || 0;
+      totals.emailSummary.sent += es.sent || 0;
+      totals.emailSummary.logged += es.logged || 0;
+      totals.emailSummary.queued += es.queued || 0;
+      totals.emailSummary.failed += es.failed || 0;
+      totals.emailSummary.skipped += es.skipped || 0;
+    }
+
+    setImportingBulk(false);
+    setImportProgress(null);
+    setImportResult(totals);
+    setImportPreview(null);
+    await loadRosterData(rosterEvent.id, false);
+    await loadEvents(false);
+    showToast(`Imported ${totals.addedRegs} registration(s) (${totals.addedAttendees} QR passes generated)!`);
   };
 
   // Real-time 2s polling while Volunteers Roster modal is open
@@ -686,6 +807,26 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => downloadEventRegistrationTemplate(rosterEvent)}
+              className="px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors"
+            >
+              Download Excel Template
+            </button>
+            {(rosterEvent.status === 'Published' || rosterEvent.status === 'Ongoing') && (
+              <button
+                type="button"
+                onClick={() => setShowImportPanel(v => !v)}
+                className={`px-3.5 py-2 text-xs font-bold rounded-xl border transition-colors ${
+                  showImportPanel
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-brand-green-tint text-brand-green-dark border-brand-green/30 hover:bg-emerald-100'
+                }`}
+              >
+                {showImportPanel ? 'Hide Excel Import' : 'Import Excel'}
+              </button>
+            )}
+            <button
+              type="button"
               onClick={() => handleExportParticipants(rosterEvent, 'csv', rosterParticipants)}
               className="px-3.5 py-2 text-xs font-bold rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 transition-colors"
             >
@@ -710,6 +851,190 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
             </button>
           </div>
         </div>
+
+        {/* Excel Bulk Import Panel */}
+        {showImportPanel && (
+          <div className="bg-white rounded-2xl border border-indigo-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-100 pb-4">
+              <div>
+                <h3 className="text-base font-bold font-display text-neutral-ink">
+                  Bulk Add Participants from Excel
+                </h3>
+                <p className="text-xs text-neutral-muted mt-0.5">
+                  Download the template, fill rows (primary + optional Companion 1..N columns on the same row), and upload. Unique QR check-in passes are emailed to every email ID automatically.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => downloadEventRegistrationTemplate(rosterEvent)}
+                  className="px-3.5 py-2 text-xs font-bold rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200"
+                >
+                  Download .xlsx Template
+                </button>
+                <label className="cursor-pointer px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs inline-flex items-center gap-1.5">
+                  Choose Filled Excel (.xlsx / .csv)
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                    disabled={importingBulk}
+                    onChange={handleSelectImportFile}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {importError && (
+              <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
+                {importError}
+              </div>
+            )}
+
+            {importProgress && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-indigo-900">
+                  <span>Uploading registrations & dispatching QR pass emails...</span>
+                  <span>Batch {importProgress.doneBatches + 1} of {importProgress.totalBatches}</span>
+                </div>
+                <div className="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-600 transition-all"
+                    style={{ width: `${Math.round(((importProgress.doneBatches + 1) / importProgress.totalBatches) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {importResult && (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1.5">
+                <div className="font-bold text-sm text-emerald-900">
+                  Excel Import Complete!
+                </div>
+                <div className="flex flex-wrap gap-3 font-medium">
+                  <span>Added Registrations: <strong>{importResult.addedRegs}</strong></span>
+                  <span>Total QR Passes Generated: <strong>{importResult.addedAttendees}</strong></span>
+                  <span>TNV Members Linked: <strong>{importResult.linkedMembers}</strong></span>
+                  <span>Duplicates Skipped: <strong>{importResult.skippedDups}</strong></span>
+                </div>
+                <div className="text-[0.6875rem] text-emerald-800">
+                  Emails queued/dispatched ({importResult.emailSummary.total} total):{' '}
+                  {importResult.emailSummary.sent > 0 && <strong>{importResult.emailSummary.sent} sent </strong>}
+                  {importResult.emailSummary.logged > 0 && <strong>{importResult.emailSummary.logged} logged (dev mode) </strong>}
+                  {importResult.emailSummary.queued > 0 && (
+                    <strong className="text-amber-900">{importResult.emailSummary.queued} queued for daily flush (daily mail limit reached) </strong>
+                  )}
+                  {importResult.emailSummary.failed > 0 && (
+                    <strong className="text-red-700">{importResult.emailSummary.failed} failed </strong>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {importPreview && (() => {
+              const readyList = importPreview.rows.filter(r => r.status === 'ready');
+              const dupList = importPreview.rows.filter(r => r.status === 'duplicate');
+              const errList = importPreview.rows.filter(r => r.status === 'invalid');
+              const totalNewAttendees = readyList.reduce((s, r) => s + (r.attendeeCount || 1), 0);
+              const cap = Number(rosterEvent.capacity) || 0;
+              const exceedsCapacity = cap > 0 && (totalRegistered + totalNewAttendees) > cap;
+
+              return (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-neutral-50 border border-neutral-200 rounded-xl p-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-bold text-neutral-ink">File: {importPreview.fileName}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                        {readyList.length} Ready ({totalNewAttendees} passes)
+                      </span>
+                      {dupList.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
+                          {dupList.length} Duplicates (Auto-skip)
+                        </span>
+                      )}
+                      {errList.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold">
+                          {errList.length} Invalid (Skipped)
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={importingBulk}
+                        onClick={() => setImportPreview(null)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-neutral-600 hover:bg-neutral-200"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        disabled={importingBulk || readyList.length === 0 || exceedsCapacity}
+                        onClick={handleConfirmBulkImport}
+                        className="btn-primary px-4 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {importingBulk && <Spinner className="w-3.5 h-3.5" />}
+                        Confirm Upload & Send QR Emails ({readyList.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  {exceedsCapacity && (
+                    <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-red-800">
+                      Capacity limit ({cap}) would be exceeded. Remaining spots: {Math.max(0, cap - totalRegistered)}, while ready rows require {totalNewAttendees} spots. Remove extra rows or increase event capacity first.
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto border border-neutral-200 rounded-xl max-h-72 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-neutral-50 text-neutral-600 font-semibold border-b border-neutral-200 sticky top-0">
+                        <tr>
+                          <th className="py-2 px-3">Row</th>
+                          <th className="py-2 px-3">Name</th>
+                          <th className="py-2 px-3">Phone & Email</th>
+                          <th className="py-2 px-3">District</th>
+                          <th className="py-2 px-3">Companions</th>
+                          <th className="py-2 px-3">Validation</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100">
+                        {importPreview.rows.map((r, i) => (
+                          <tr key={i} className={r.status === 'invalid' ? 'bg-red-50/40' : r.status === 'duplicate' ? 'bg-amber-50/40' : ''}>
+                            <td className="py-2 px-3 font-mono text-neutral-500">#{r.rowNumber}</td>
+                            <td className="py-2 px-3 font-semibold text-neutral-ink">{r.name || '—'}</td>
+                            <td className="py-2 px-3 text-neutral-600">
+                              <div>{r.phone || '—'}</div>
+                              <div className="text-[0.6875rem] text-neutral-500">{r.email || '—'}</div>
+                            </td>
+                            <td className="py-2 px-3 text-neutral-600">{r.district || '—'}</td>
+                            <td className="py-2 px-3 text-neutral-600">
+                              {r.extra_members.length > 0 ? `+${r.extra_members.length} (${r.extra_members.map(m => m.name).join(', ')})` : '0'}
+                            </td>
+                            <td className="py-2 px-3">
+                              {r.status === 'ready' ? (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
+                                  Ready ({r.attendeeCount} pass{r.attendeeCount > 1 ? 'es' : ''})
+                                </span>
+                              ) : r.status === 'duplicate' ? (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-amber-100 text-amber-900">
+                                  Duplicate · {r.skipReason}
+                                </span>
+                              ) : (
+                                <span className="text-[0.6875rem] font-semibold text-red-700">
+                                  {r.errors.join('; ')}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        )}
 
         {/* Body */}
         <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-4">
@@ -2074,6 +2399,17 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       >
                         👥 Volunteers ({evt.registered_count || 0})
                       </button>
+
+                      {(evt.status === 'Published' || evt.status === 'Ongoing') && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenRoster(evt, { openImport: true })}
+                          className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-all inline-flex items-center gap-1 shadow-xs"
+                          title="Download Template & Bulk Import Participants from Excel"
+                        >
+                          📤 Import Excel
+                        </button>
+                      )}
 
                       <button
                         type="button"

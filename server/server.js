@@ -2948,6 +2948,307 @@ async function handleRequest(req, res) {
       return;
     }
 
+    // POST /api/events/:id/bulk-import (Master Admin Excel Bulk Registration + QR Email Dispatch)
+    if (req.method === 'POST' && subAction === 'bulk-import') {
+      const authUser = await getAuthUser(req);
+      const isMasterAdmin = authUser && (authUser.role === 'master_admin' || authUser.role === 'admin');
+      if (!isMasterAdmin) {
+        return sendJson(res, 403, { ok: false, error: 'Access denied: Master Admin access required for bulk Excel import.' });
+      }
+
+      let bodyStr = '';
+      req.on('data', chunk => { bodyStr += chunk; });
+      req.on('end', async () => {
+        try {
+          const body = JSON.parse(bodyStr || '{}');
+          const rows = Array.isArray(body.registrations) ? body.registrations : [];
+          if (rows.length === 0) {
+            return sendJson(res, 400, { ok: false, error: 'No registration rows provided in upload batch.' });
+          }
+
+          const currentStatus = resolveEventStatus(currentEvent);
+          if (currentStatus !== 'Published' && currentStatus !== 'Ongoing') {
+            return sendJson(res, 400, {
+              ok: false,
+              error: `Bulk import is only allowed for Published or Ongoing events (current status: ${currentStatus}).`
+            });
+          }
+
+          // Fresh sync before checking capacity & duplicates
+          await syncEventsFromStorage({ bypassCache: true });
+
+          // Build profile lookup maps for auto-linking existing TNV members
+          let allProfiles = inMemoryProfiles.slice();
+          if (supabaseBridge.isConfigured()) {
+            try {
+              const liveProfiles = await supabaseBridge.searchMemberProfiles('', 1000);
+              if (Array.isArray(liveProfiles) && liveProfiles.length > 0) {
+                const byId = new Map();
+                allProfiles.forEach(p => { if (p && p.id) byId.set(p.id, p); });
+                liveProfiles.forEach(p => { if (p && p.id) byId.set(p.id, p); });
+                allProfiles = Array.from(byId.values());
+              }
+            } catch (_e) {}
+          }
+
+          const profileByEmail = new Map();
+          const profileByPhone = new Map();
+          allProfiles.forEach(p => {
+            if (!p) return;
+            const pe = String(p.email || '').trim().toLowerCase();
+            const pp = String(p.phone || '').replace(/\D/g, '').slice(-10);
+            if (pe && !profileByEmail.has(pe)) profileByEmail.set(pe, p);
+            if (pp.length >= 10 && !profileByPhone.has(pp)) profileByPhone.set(pp, p);
+          });
+
+          const existingRegs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
+          const existingEmails = new Set();
+          const existingPhones = new Set();
+          let currentHeadcount = 0;
+
+          existingRegs.forEach(r => {
+            currentHeadcount += (Array.isArray(r.attendees) && r.attendees.length > 0) ? r.attendees.length : 1;
+            const re = String(r.volunteer_email || '').trim().toLowerCase();
+            const rp = String(r.volunteer_phone || '').replace(/\D/g, '').slice(-10);
+            if (re) existingEmails.add(re);
+            if (rp.length >= 10) existingPhones.add(rp);
+          });
+
+          const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+          const skippedDuplicates = [];
+          const rowErrors = [];
+          const acceptedItems = [];
+          let batchNewHeadcount = 0;
+
+          rows.forEach((raw, idx) => {
+            const name = String(raw?.name || '').trim();
+            const phone = String(raw?.phone || '').trim();
+            const email = String(raw?.email || '').trim();
+            const district = String(raw?.district || '').trim();
+            const emergencyPhone = String(raw?.emergency_phone || '').trim();
+            const address = String(raw?.address || '').trim();
+            const rowRef = raw?.rowNumber || (idx + 1);
+
+            const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+            const cleanEmergency = emergencyPhone.replace(/\D/g, '').slice(-10);
+            const cleanEmail = email.toLowerCase();
+
+            if (!name || cleanPhone.length < 10 || !EMAIL_RE.test(cleanEmail) || !district) {
+              rowErrors.push({
+                row: rowRef,
+                name: name || '(unnamed)',
+                error: 'Missing required field (Name, 10-digit Phone, valid Email, or District).'
+              });
+              return;
+            }
+            if (cleanEmergency && cleanPhone && cleanEmergency === cleanPhone) {
+              rowErrors.push({
+                row: rowRef,
+                name,
+                error: 'Emergency phone number cannot match primary mobile phone number.'
+              });
+              return;
+            }
+
+            if (existingEmails.has(cleanEmail) || existingPhones.has(cleanPhone)) {
+              skippedDuplicates.push({
+                row: rowRef,
+                name,
+                email,
+                phone,
+                reason: 'Already registered for this event'
+              });
+              return;
+            }
+
+            const rawExtra = Array.isArray(raw?.extra_members) ? raw.extra_members : [];
+            const validExtra = [];
+            for (const m of rawExtra) {
+              if (!m || typeof m.name !== 'string' || !m.name.trim()) continue;
+              const mEmail = String(m.email || '').trim();
+              if (mEmail && !EMAIL_RE.test(mEmail)) {
+                rowErrors.push({
+                  row: rowRef,
+                  name,
+                  error: `Invalid companion email "${mEmail}" for ${m.name.trim()}.`
+                });
+                return;
+              }
+              validExtra.push({
+                name: m.name.trim(),
+                phone: String(m.phone || phone).trim(),
+                email: mEmail
+              });
+            }
+
+            existingEmails.add(cleanEmail);
+            existingPhones.add(cleanPhone);
+
+            const matchedProfile = profileByEmail.get(cleanEmail) || profileByPhone.get(cleanPhone) || null;
+            const totalRowAttendees = 1 + validExtra.length;
+            batchNewHeadcount += totalRowAttendees;
+
+            acceptedItems.push({
+              matchedProfile,
+              name,
+              phone,
+              email,
+              district,
+              emergencyPhone,
+              address,
+              validExtra
+            });
+          });
+
+          // Strict capacity check before saving any registrations from this batch
+          const cap = parseEventCapacity(currentEvent.capacity);
+          if (cap > 0 && (currentHeadcount + batchNewHeadcount) > cap) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: `Event capacity limit exceeded (${cap}). Remaining spots: ${Math.max(0, cap - currentHeadcount)}, upload requires: ${batchNewHeadcount}.`,
+              remaining_spots: Math.max(0, cap - currentHeadcount),
+              required_spots: batchNewHeadcount
+            });
+          }
+
+          const timestamp = Date.now();
+          const nowIso = new Date().toISOString();
+          const createdRegistrations = [];
+          const mailBatch = [];
+          let linkedMembersCount = 0;
+
+          acceptedItems.forEach((item, rIdx) => {
+            const isMember = Boolean(item.matchedProfile);
+            if (isMember) linkedMembersCount += 1;
+
+            const attendees = [
+              {
+                ticket_id: `tkt-${eventId.slice(-4)}-${timestamp}-${rIdx}-0`,
+                name: item.name,
+                phone: item.phone,
+                email: item.email,
+                emergency_phone: item.emergencyPhone,
+                is_primary: true,
+                checked_in: false,
+                checked_out: false
+              }
+            ];
+
+            item.validExtra.forEach((m, cIdx) => {
+              attendees.push({
+                ticket_id: `tkt-${eventId.slice(-4)}-${timestamp}-${rIdx}-${cIdx + 1}`,
+                name: m.name,
+                phone: m.phone,
+                email: m.email || item.email,
+                emergency_phone: item.emergencyPhone,
+                is_primary: false,
+                checked_in: false,
+                checked_out: false
+              });
+            });
+
+            const registration = {
+              id: `reg-${timestamp}-${rIdx}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`,
+              event_id: eventId,
+              user_id: item.matchedProfile ? item.matchedProfile.id : null,
+              is_temporary: !isMember,
+              volunteer_name: item.name,
+              volunteer_email: item.email,
+              volunteer_phone: item.phone,
+              emergency_phone: item.emergencyPhone,
+              address: item.address,
+              district: item.district,
+              wing: (item.matchedProfile && item.matchedProfile.wing_name) || currentEvent.wing || '',
+              attendees,
+              registered_count: attendees.length,
+              status: 'REGISTERED',
+              registered_at: nowIso,
+              import_source: 'excel_bulk'
+            };
+
+            inMemoryEventRegistrations.push(registration);
+            createdRegistrations.push(registration);
+
+            // Queue confirmation email with all passes to primary email
+            mailBatch.push({
+              to: item.email,
+              toName: item.name,
+              kind: 'event_tickets',
+              idempotencyKey: `evt-bulk-${eventId}-${registration.id}-primary`,
+              ...mailTemplates.eventTicketsConfirmation({
+                primary_name: item.name,
+                event_title: currentEvent.title,
+                event_date: currentEvent.start_date,
+                event_time: `${currentEvent.start_time || '09:00'} - ${currentEvent.end_time || '17:00'}`,
+                venue: currentEvent.venue,
+                district: currentEvent.district,
+                attendees,
+                is_temporary: !isMember
+              })
+            });
+
+            // Queue individual pass emails for companions with distinct email IDs
+            const seenBatchEmails = new Set([item.email.toLowerCase()]);
+            attendees.slice(1).forEach(att => {
+              const extraEmail = (att.email || '').trim().toLowerCase();
+              if (extraEmail && !seenBatchEmails.has(extraEmail)) {
+                seenBatchEmails.add(extraEmail);
+                mailBatch.push({
+                  to: att.email.trim(),
+                  toName: att.name,
+                  kind: 'event_tickets',
+                  idempotencyKey: `evt-bulk-${eventId}-${att.ticket_id}`,
+                  ...mailTemplates.eventTicketsConfirmation({
+                    primary_name: att.name,
+                    event_title: currentEvent.title,
+                    event_date: currentEvent.start_date,
+                    event_time: `${currentEvent.start_time || '09:00'} - ${currentEvent.end_time || '17:00'}`,
+                    venue: currentEvent.venue,
+                    district: currentEvent.district,
+                    attendees: [att],
+                    is_temporary: true
+                  })
+                });
+              }
+            });
+          });
+
+          const updatedTotal = currentHeadcount + batchNewHeadcount;
+          if (createdRegistrations.length > 0) {
+            currentEvent.registered_count = updatedTotal;
+            currentEvent.updated_at = nowIso;
+            await syncEventsToStorage();
+          }
+
+          let emailSummary = { total: mailBatch.length, sent: 0, logged: 0, queued: 0, failed: 0, skipped: 0 };
+          if (mailBatch.length > 0) {
+            const records = await mailer.sendMany(mailBatch);
+            records.forEach(rec => {
+              if (rec.status === 'sent') emailSummary.sent += 1;
+              else if (rec.status === 'logged') emailSummary.logged += 1;
+              else if (rec.status === 'queued') emailSummary.queued += 1;
+              else if (rec.status === 'failed') emailSummary.failed += 1;
+              else emailSummary.skipped += 1;
+            });
+          }
+
+          return sendJson(res, 200, {
+            ok: true,
+            added_registrations: createdRegistrations.length,
+            added_attendees: batchNewHeadcount,
+            linked_members: linkedMembersCount,
+            skipped_duplicates: skippedDuplicates,
+            errors: rowErrors,
+            email_summary: emailSummary,
+            total_registered: updatedTotal
+          });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: 'Bulk import error: ' + err.message });
+        }
+      });
+      return;
+    }
+
     // PUT /api/events/:id (Update Event Details - Master Admin or Event Organiser)
     if (req.method === 'PUT' && !subAction) {
       const authUser = await getAuthUser(req);

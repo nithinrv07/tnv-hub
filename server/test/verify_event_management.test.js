@@ -635,8 +635,141 @@ async function runTests() {
   }
   console.log('✓ Event deleted and 404 verified.');
 
+  // 17. Master Admin Bulk Excel Import, Email Dispatch, Capacity Enforcement & Full Flow
+  console.log('\n[TEST 17] Master Admin bulk Excel import + emails + check-in/checkout/certificate...');
+  const bulkEvtRes = await mockRequest('POST', '/api/events', {
+    title: 'Bulk Excel Imported Event',
+    district: 'Coimbatore',
+    venue: 'CODISSIA Grounds',
+    capacity: 4,
+    start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    end_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    organisers: [
+      { name: 'Kavitha S', phone: '9840111111', email: `${vol1Username}@tnv.org` },
+      { name: 'Saravanan M', phone: '9840222222', email: `${vol2Username}@tnv.org` }
+    ]
+  }, adminHeaders);
+  if (bulkEvtRes.status !== 201 || !bulkEvtRes.data.event?.id) {
+    throw new Error(`Failed creating bulk test event: ${JSON.stringify(bulkEvtRes)}`);
+  }
+  const bulkEvtId = bulkEvtRes.data.event.id;
+
+  // Non-admin must be blocked (403)
+  const nonAdminBulk = await mockRequest('POST', `/api/events/${bulkEvtId}/bulk-import`, {
+    registrations: [{ name: 'Unauth', phone: '9000011111', email: 'u@test.com', district: 'Chennai' }]
+  }, vol1Headers);
+  if (nonAdminBulk.status !== 403) {
+    throw new Error(`Expected 403 for non-admin bulk import, got: ${nonAdminBulk.status}`);
+  }
+
+  // Upload batch: 1 TNV member + 1 companion (distinct email), 1 non-member, 1 duplicate
+  const bulkRes = await mockRequest('POST', `/api/events/${bulkEvtId}/bulk-import`, {
+    registrations: [
+      {
+        rowNumber: 2,
+        name: 'Saravanan Member',
+        phone: '9840222222',
+        email: `${vol2Username}@tnv.org`,
+        district: 'Coimbatore',
+        emergency_phone: '9840999888',
+        address: 'RS Puram, Coimbatore',
+        extra_members: [
+          { name: 'Priya Excel', phone: '9888001122', email: 'priya.excel@example.com' }
+        ]
+      },
+      {
+        rowNumber: 3,
+        name: 'Suresh Guest',
+        phone: '9777001122',
+        email: 'suresh.guest@example.com',
+        district: 'Erode',
+        emergency_phone: '9777009988',
+        address: 'Perundurai Rd, Erode'
+      },
+      {
+        rowNumber: 4,
+        name: 'Duplicate Row',
+        phone: '9840222222',
+        email: `${vol2Username}@tnv.org`,
+        district: 'Coimbatore'
+      }
+    ]
+  }, adminHeaders);
+
+  if (
+    bulkRes.status !== 200 ||
+    bulkRes.data.added_registrations !== 2 ||
+    bulkRes.data.added_attendees !== 3 ||
+    bulkRes.data.linked_members !== 1 ||
+    bulkRes.data.skipped_duplicates?.length !== 1 ||
+    bulkRes.data.email_summary?.total !== 3
+  ) {
+    throw new Error(`Bulk import counts mismatch: ${JSON.stringify(bulkRes)}`);
+  }
+
+  // Strict capacity enforcement: remaining capacity is 4 - 3 = 1; uploading 2 spots must fail with 400
+  const capOverflowRes = await mockRequest('POST', `/api/events/${bulkEvtId}/bulk-import`, {
+    registrations: [
+      { rowNumber: 2, name: 'Extra 1', phone: '9666001122', email: 'e1@example.com', district: 'Salem' },
+      { rowNumber: 3, name: 'Extra 2', phone: '9666001133', email: 'e2@example.com', district: 'Salem' }
+    ]
+  }, adminHeaders);
+  if (capOverflowRes.status !== 400) {
+    throw new Error(`Expected 400 for bulk capacity overflow, got: ${capOverflowRes.status}`);
+  }
+
+  // Verify roster retrieval & distinct ticket_ids -> Check-In -> Checkout -> Certificate Lookup
+  const bulkRosterRes = await mockRequest('GET', `/api/events/${bulkEvtId}/participants`, null, adminHeaders);
+  const compReg = bulkRosterRes.data.participants.find(p => p.volunteer_email === `${vol2Username}@tnv.org`);
+  const priyaAtt = compReg?.attendees?.find(a => a.name === 'Priya Excel');
+  if (!compReg || !compReg.user_id || compReg.is_temporary !== false || !priyaAtt?.ticket_id) {
+    throw new Error(`Expected linked member & companion ticket in roster: ${JSON.stringify(compReg)}`);
+  }
+
+  const bulkCheckin = await mockRequest('POST', `/api/events/${bulkEvtId}/checkin`, {
+    ticket_id: priyaAtt.ticket_id
+  }, adminHeaders);
+  if (bulkCheckin.status !== 200 || bulkCheckin.data.attendee?.email !== 'priya.excel@example.com') {
+    throw new Error(`Bulk companion check-in failed: ${JSON.stringify(bulkCheckin)}`);
+  }
+
+  await mockRequest('POST', `/api/events/${bulkEvtId}/checkout-toggle`, { open: true }, adminHeaders);
+  const bulkCheckout = await mockRequest('POST', `/api/events/${bulkEvtId}/checkout`, {
+    ticket_id: priyaAtt.ticket_id,
+    rating: 5,
+    feedback: 'Seamless Excel onboarding!'
+  });
+  if (bulkCheckout.status !== 200 || !bulkCheckout.data.ok) {
+    throw new Error(`Bulk companion checkout failed: ${JSON.stringify(bulkCheckout)}`);
+  }
+
+  // Publish certificate template for bulkEvtId and look up certificate
+  const bulkTmplRes = await mockRequest('POST', '/api/certificates/templates', {
+    eventId: bulkEvtId,
+    imageBase64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    imageName: 'bulk-template.png',
+    namePosition: { x: 50, y: 50, fontSize: 24, fontColor: '#000000' },
+    qrPosition: { x: 200, y: 200, size: 80 }
+  }, adminHeaders);
+  if (bulkTmplRes.status !== 200) {
+    throw new Error(`Failed to create certificate template for bulkEvtId: ${JSON.stringify(bulkTmplRes)}`);
+  }
+  const bulkPubRes = await mockRequest('POST', `/api/certificates/templates/${bulkEvtId}/publish`, {}, adminHeaders);
+  if (bulkPubRes.status !== 200) {
+    throw new Error(`Failed to publish certificate template for bulkEvtId: ${JSON.stringify(bulkPubRes)}`);
+  }
+
+  const bulkCertLookup = await mockRequest(
+    'GET',
+    `/api/events/${bulkEvtId}/certificates/lookup?ticket_id=${encodeURIComponent(priyaAtt.ticket_id)}`
+  );
+  if (bulkCertLookup.status !== 200 || !bulkCertLookup.data.eligible) {
+    throw new Error(`Bulk companion certificate lookup failed: ${JSON.stringify(bulkCertLookup)}`);
+  }
+  console.log('✓ Bulk Excel import, member auto-linking, email dispatch, strict capacity, check-in, checkout, and certificate lookup verified.');
+
   console.log('\n===============================================================');
-  console.log('   ALL 16 EVENT MANAGEMENT & COORDINATION TESTS PASSED!        ');
+  console.log('   ALL 17 EVENT MANAGEMENT & COORDINATION TESTS PASSED!        ');
   console.log('===============================================================');
 }
 
