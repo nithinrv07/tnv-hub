@@ -150,6 +150,19 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     });
   };
 
+  // Inline Event Detail & Management Workspace
+  const [detailEventId, setDetailEventId] = useState(null);
+  const detailEvent = useMemo(
+    () => events.find(e => e.id === detailEventId) || null,
+    [events, detailEventId]
+  );
+
+  useEffect(() => {
+    if (detailEventId) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [detailEventId]);
+
   // Delete Confirmation
   const [deleteId, setDeleteId] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -740,8 +753,10 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     setDeleting(false);
     if (res.ok) {
       showToast('Event removed successfully.');
-      setEvents(prev => prev.filter(e => e.id !== deleteId));
+      const deleted = deleteId;
+      setEvents(prev => prev.filter(e => e.id !== deleted));
       setDeleteId(null);
+      if (detailEventId === deleted) setDetailEventId(null);
     } else {
       setError(res.data?.error || 'Failed to delete event.');
     }
@@ -2051,6 +2066,381 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
         </div>
       )}
 
+      {detailEvent ? (() => {
+        const badge = STATUS_BADGES[detailEvent.status] || STATUS_BADGES.Draft;
+        const isUpdatingThis = updatingStatusId === detailEvent.id;
+        return (
+          <div className="space-y-6 animate-fade-in">
+            {/* Inline Page Top Header & Primary Actions */}
+            <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDetailEventId(null)}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-green-dark hover:underline"
+                >
+                  &larr; Back to Events Workbench
+                </button>
+                <span className="text-xs text-neutral-muted font-mono">{detailEvent.id}</span>
+              </div>
+
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div className="space-y-2 flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${badge.bg} ${badge.text} ${badge.border}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
+                      {detailEvent.status}
+                    </span>
+
+                    {['upcoming', 'live'].includes(eventPhase(detailEvent)) && (detailEvent.status === 'Published' || detailEvent.status === 'Ongoing') && (
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${PHASE_BADGES[eventPhase(detailEvent)].bg} ${PHASE_BADGES[eventPhase(detailEvent)].text} ${PHASE_BADGES[eventPhase(detailEvent)].border}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${PHASE_BADGES[eventPhase(detailEvent)].dot}`} />
+                        {PHASE_BADGES[eventPhase(detailEvent)].label}
+                      </span>
+                    )}
+
+                    <span className="inline-block px-2.5 py-0.5 rounded-md text-xs font-medium bg-neutral-100 text-neutral-700">
+                      📍 {detailEvent.district}
+                    </span>
+
+                    <span className="inline-block px-2.5 py-0.5 rounded-md text-xs font-medium bg-brand-green-tint text-brand-green-dark">
+                      🏛️ {detailEvent.department || detailEvent.wing}
+                    </span>
+                  </div>
+
+                  <h2 className={`text-xl sm:text-2xl font-bold font-display leading-snug ${
+                    detailEvent.status === 'Completed' ? 'line-through text-neutral-500' : 'text-neutral-ink'
+                  }`}>
+                    {detailEvent.title}
+                  </h2>
+                </div>
+
+                {/* Management Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenRoster(detailEvent)}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-all inline-flex items-center gap-1.5 shadow-xs"
+                    title="Open Participants Roster, Excel Template / Import & Export Data"
+                  >
+                    📊 Participants &amp; Data ({detailEvent.registered_count || 0})
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenReport(detailEvent)}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-all inline-flex items-center gap-1.5 shadow-xs"
+                    title="View or upload 4-photo completion report and generate PDF"
+                  >
+                    📄 Report {detailEvent.completion_report ? '✓' : ''}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEdit(detailEvent)}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 transition-all"
+                  >
+                    Edit Details
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteId(detailEvent.id)}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-xl text-red-600 hover:bg-red-50 border border-red-200 transition-all"
+                    title="Delete Event"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              {/* Lifecycle Transition Controls */}
+              <div className="pt-3 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[0.6875rem] font-bold text-neutral-muted uppercase tracking-wider">
+                    Transition:
+                  </span>
+
+                  {detailEvent.status === 'Draft' && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingThis}
+                      onClick={() => handleStatusChange(detailEvent.id, 'Published')}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 shadow-xs transition-all"
+                    >
+                      Publish Event
+                    </button>
+                  )}
+
+                  {detailEvent.status === 'Published' && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingThis}
+                      onClick={() => handleStatusChange(detailEvent.id, 'Ongoing')}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs transition-all"
+                    >
+                      Start Drive (Ongoing)
+                    </button>
+                  )}
+
+                  {detailEvent.status === 'Ongoing' && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingThis}
+                      onClick={() => handleStatusChange(detailEvent.id, 'Completed')}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700 shadow-xs transition-all"
+                    >
+                      Mark Completed
+                    </button>
+                  )}
+
+                  {detailEvent.status === 'Completed' && (
+                    <>
+                      <span className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300">
+                        ✓ Completed
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isUpdatingThis}
+                        onClick={() => handleStatusChange(detailEvent.id, 'Ongoing')}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg text-neutral-700 hover:bg-neutral-100 border border-neutral-200 transition-all"
+                      >
+                        Reopen Drive
+                      </button>
+                    </>
+                  )}
+
+                  {detailEvent.status !== 'Cancelled' && detailEvent.status !== 'Completed' && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingThis}
+                      onClick={() => handleStatusChange(detailEvent.id, 'Cancelled')}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg text-red-700 hover:bg-red-50 border border-red-200 transition-all"
+                    >
+                      Cancel
+                    </button>
+                  )}
+
+                  {detailEvent.status === 'Cancelled' && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingThis}
+                      onClick={() => handleStatusChange(detailEvent.id, 'Draft')}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg text-neutral-700 hover:bg-neutral-100 border border-neutral-200 transition-all"
+                    >
+                      Reset to Draft
+                    </button>
+                  )}
+
+                  <select
+                    disabled={isUpdatingThis}
+                    value={detailEvent.status}
+                    onChange={e => handleStatusChange(detailEvent.id, e.target.value)}
+                    className="rounded-lg border border-neutral-muted/30 px-2.5 py-1.5 text-xs text-neutral-ink bg-white focus:outline-none"
+                  >
+                    {EVENT_STATUSES.map(st => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Member Proposal Review Banner */}
+              {detailEvent.status === 'Pending Approval' && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div className="text-xs text-amber-900">
+                    <span className="font-bold">Event Proposal submitted by: </span>
+                    <span className="font-semibold">{detailEvent.created_by_name || 'Registered Member'}</span>
+                    {detailEvent.created_by_email && <span className="text-amber-800"> ({detailEvent.created_by_email})</span>}
+                    <p className="text-[0.6875rem] text-amber-700 mt-0.5">
+                      Approving publishes the event to the public landing page and generates scanner credentials for organizers.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={reviewingId === detailEvent.id}
+                      onClick={() => handleApproveProposal(detailEvent)}
+                      className="px-4 py-2 text-xs font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs inline-flex items-center gap-1 transition-all"
+                    >
+                      {reviewingId === detailEvent.id ? <Spinner className="w-3 h-3" /> : '✓'} Approve &amp; Publish
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingId === detailEvent.id}
+                      onClick={() => {
+                        setRejectModalEvt(detailEvent);
+                        setRejectReason('');
+                      }}
+                      className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-red-100 text-red-700 hover:bg-red-200 transition-all"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Rejection notice banner */}
+              {detailEvent.status === 'Rejected' && detailEvent.rejection_reason && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                  <span className="font-bold">Rejection Reason: </span> {detailEvent.rejection_reason}
+                </div>
+              )}
+
+              {/* Scanner Desk & Checkout strip for Published/Ongoing */}
+              {(detailEvent.status === 'Published' || detailEvent.status === 'Ongoing') && detailEvent.scanner_username && (
+                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs flex-wrap">
+                    <span className="font-bold text-neutral-700">📱 QR Scanner:</span>
+                    <span className="font-mono bg-white px-2.5 py-1 rounded border border-neutral-200 text-neutral-800">
+                      User: <strong>{detailEvent.scanner_username}</strong>
+                    </span>
+                    <span className="font-mono bg-white px-2.5 py-1 rounded border border-neutral-200 text-neutral-800">
+                      Pass: <strong>{detailEvent.scanner_password}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(`Event: ${detailEvent.title}\nScanner User: ${detailEvent.scanner_username}\nScanner Pass: ${detailEvent.scanner_password}`);
+                        showToast('Scanner credentials copied!');
+                      }}
+                      className="text-xs font-bold text-brand-green hover:underline ml-1"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleCheckout(detailEvent)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all ${
+                      detailEvent.is_checkout_open
+                        ? 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
+                        : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                    }`}
+                    title="When open, attendees can check out with rating & feedback to get certificate"
+                  >
+                    {detailEvent.is_checkout_open ? '🔓 Checkout Open' : '🔒 Open Checkout'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Event Details Body Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-7 space-y-6">
+                <div className="bg-white rounded-2xl border border-brand-green-tint overflow-hidden shadow-xs">
+                  {(detailEvent.image_url || detailEvent.banner_url) && (
+                    <div className="h-56 sm:h-72 w-full bg-neutral-100 border-b border-neutral-100">
+                      <img
+                        src={normalizeEventImageUrl(detailEvent.image_url || detailEvent.banner_url)}
+                        alt={detailEvent.title}
+                        className="w-full h-full object-cover"
+                        onError={e => handleEventImageError(e, detailEvent.image_url || detailEvent.banner_url)}
+                      />
+                    </div>
+                  )}
+                  <div className="p-5 sm:p-6 space-y-4">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-brand-green-dark mb-1.5">
+                        Event Description &amp; Agenda
+                      </h3>
+                      <p className="whitespace-pre-line text-sm text-neutral-700 leading-relaxed">
+                        {detailEvent.description || 'No description provided.'}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-neutral-50 rounded-xl border border-neutral-100 text-xs">
+                      <div>
+                        <span className="font-bold text-neutral-muted block mb-0.5">Date &amp; Time</span>
+                        <span className="font-semibold text-neutral-ink">
+                          {detailEvent.start_date}
+                          {detailEvent.end_date && detailEvent.end_date !== detailEvent.start_date ? ` to ${detailEvent.end_date}` : ''}{' '}
+                          ({detailEvent.start_time} - {detailEvent.end_time})
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-neutral-muted block mb-0.5">Venue</span>
+                        <span className="font-semibold text-neutral-ink">{detailEvent.venue}</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-neutral-muted block mb-0.5">Registrations &amp; Check-In</span>
+                        <span className="font-semibold text-brand-green-dark">
+                          👥 {detailEvent.registered_count || 0}{detailEvent.capacity > 0 ? ` / ${detailEvent.capacity}` : ''} Registered
+                        </span>
+                        <span className="mx-1.5 text-neutral-400">•</span>
+                        <span className="font-semibold text-emerald-700">✓ {detailEvent.checked_in_count || 0} Checked In</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-neutral-muted block mb-0.5">Volunteer Completion Points</span>
+                        <span className="font-semibold text-neutral-ink">{detailEvent.points ?? 50} pts</span>
+                      </div>
+                      {detailEvent.location_url && (
+                        <div className="sm:col-span-2 pt-2 border-t border-neutral-200">
+                          <a
+                            href={detailEvent.location_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-brand-green hover:underline font-semibold"
+                          >
+                            📍 Open Map Location &rarr;
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 space-y-6">
+                {/* Organisers Card */}
+                <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-brand-green-dark border-b border-neutral-100 pb-2">
+                    Official Event Organisers
+                  </h3>
+                  {Array.isArray(detailEvent.organisers) && detailEvent.organisers.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {detailEvent.organisers.map((org, i) => (
+                        <div key={i} className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/70 text-xs space-y-1">
+                          <div className="font-bold text-neutral-ink">
+                            {org.name}{' '}
+                            {org.designation && (
+                              <span className="font-normal text-neutral-500">({org.designation})</span>
+                            )}
+                          </div>
+                          <div className="font-mono text-neutral-700">📱 {org.phone || 'N/A'}</div>
+                          {org.email && <div className="text-neutral-500 break-all">✉️ {org.email}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-neutral-500">No organiser details listed.</p>
+                  )}
+                </div>
+
+                {/* Special Guests Card */}
+                {Array.isArray(detailEvent.guests) && detailEvent.guests.some(g => g.name) && (
+                  <div className="bg-white rounded-2xl border border-brand-green-tint p-5 sm:p-6 shadow-xs space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900 border-b border-neutral-100 pb-2">
+                      🌟 Special Guests &amp; Dignitaries
+                    </h3>
+                    <div className="space-y-2">
+                      {detailEvent.guests.filter(g => g.name).map((g, i) => (
+                        <div key={i} className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs">
+                          <div className="font-bold text-emerald-950">{g.name}</div>
+                          <div className="text-emerald-800 mt-0.5">
+                            {g.designation || 'Honored Guest'}{g.organization ? `, ${g.organization}` : ''}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })() : (
+        <>
       {/* Top Banner & Primary Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-brand-green-tint shadow-sm">
         <div>
@@ -2206,23 +2596,29 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
           <div className="grid grid-cols-1 gap-4">
             {filteredEvents.map(evt => {
               const badge = STATUS_BADGES[evt.status] || STATUS_BADGES.Draft;
-              const isUpdatingThis = updatingStatusId === evt.id;
 
               return (
                 <div
                   key={evt.id}
-                  className="bg-white rounded-2xl border border-brand-green-tint p-5 shadow-xs hover:shadow-sm transition-all flex flex-col lg:flex-row gap-5 items-start lg:items-center justify-between"
+                  onClick={() => setDetailEventId(evt.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDetailEventId(evt.id);
+                    }
+                  }}
+                  className="bg-white rounded-2xl border border-brand-green-tint p-5 shadow-xs hover:shadow-md hover:border-brand-green/50 transition-all cursor-pointer flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between group"
                 >
-                  {/* Left Column: Event Details */}
+                  {/* Clean Event Card Summary */}
                   <div className="space-y-2 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      {/* Status Badge */}
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${badge.bg} ${badge.text} ${badge.border}`}>
                         <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
                         {evt.status}
                       </span>
 
-                      {/* Timing: Upcoming until the event date, then Live */}
                       {['upcoming', 'live'].includes(eventPhase(evt)) && (evt.status === 'Published' || evt.status === 'Ongoing') && (
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${PHASE_BADGES[eventPhase(evt)].bg} ${PHASE_BADGES[eventPhase(evt)].text} ${PHASE_BADGES[eventPhase(evt)].border}`}>
                           <span className={`h-1.5 w-1.5 rounded-full ${PHASE_BADGES[eventPhase(evt)].dot}`} />
@@ -2230,12 +2626,10 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         </span>
                       )}
 
-                      {/* District Pill */}
                       <span className="inline-block px-2.5 py-0.5 rounded-md text-xs font-medium bg-neutral-100 text-neutral-700">
                         📍 {evt.district}
                       </span>
 
-                      {/* Wing / Department Pill */}
                       <span className="inline-block px-2.5 py-0.5 rounded-md text-xs font-medium bg-brand-green-tint text-brand-green-dark">
                         🏛️ {evt.department || evt.wing}
                       </span>
@@ -2257,11 +2651,18 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         </div>
                       )}
                       <div>
-                        <h3 className={`text-base sm:text-lg font-bold font-display leading-snug ${
-                          evt.status === 'Completed' ? 'line-through text-neutral-500' : 'text-neutral-ink'
-                        }`}>
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setDetailEventId(evt.id);
+                          }}
+                          className={`text-left text-base sm:text-lg font-bold font-display leading-snug group-hover:text-brand-green-dark group-hover:underline transition-colors ${
+                            evt.status === 'Completed' ? 'line-through text-neutral-500' : 'text-neutral-ink'
+                          }`}
+                        >
                           {evt.title}
-                        </h3>
+                        </button>
 
                         {evt.description && (
                           <p className="text-xs sm:text-sm text-neutral-muted line-clamp-2 leading-relaxed mt-0.5">
@@ -2274,40 +2675,16 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     {/* Metadata strip */}
                     <div className="flex flex-wrap items-center gap-y-1 gap-x-4 text-xs text-neutral-muted pt-1">
                       <span className="inline-flex items-center gap-1">
-                        <svg className="w-3.5 h-3.5 text-brand-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                        </svg>
-                        {evt.start_date} {evt.end_date && evt.end_date !== evt.start_date ? `to ${evt.end_date}` : ''}
+                        📅 {evt.start_date} {evt.end_date && evt.end_date !== evt.start_date ? `to ${evt.end_date}` : ''}
                       </span>
 
                       <span className="inline-flex items-center gap-1">
-                        <svg className="w-3.5 h-3.5 text-brand-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        {evt.start_time} - {evt.end_time}
+                        🕒 {evt.start_time} - {evt.end_time}
                       </span>
 
                       <span className="inline-flex items-center gap-1">
-                        <svg className="w-3.5 h-3.5 text-brand-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                        </svg>
-                        {evt.venue}
+                        📍 {evt.venue}
                       </span>
-
-                      {evt.location_url && (
-                        <a
-                          href={evt.location_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-brand-green hover:underline font-semibold"
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                          </svg>
-                          Map View
-                        </a>
-                      )}
 
                       <span className="inline-flex items-center gap-1 font-semibold text-brand-green-dark">
                         👥 {evt.registered_count || 0}{evt.capacity > 0 ? ` / ${evt.capacity}` : ''} Registered
@@ -2317,239 +2694,18 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         ✓ {evt.checked_in_count || 0} Checked In
                       </span>
                     </div>
-
-                    {/* Organisers Line: Name, role, phone, email */}
-                    {Array.isArray(evt.organisers) && evt.organisers.length > 0 && (
-                      <div className="text-xs text-neutral-600 pt-0.5">
-                        <span className="font-bold text-neutral-700">Organisers: </span>
-                        {evt.organisers.map((org, i) => (
-                          <span key={i} className="inline-block mr-2">
-                            {org.name}{org.designation ? `, ${org.designation}` : ''}{org.phone ? `, ${org.phone}` : ''}{org.email ? ` (${org.email})` : ''}{i < evt.organisers.length - 1 ? ' • ' : ''}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Special Guests highlight */}
-                    {Array.isArray(evt.guests) && evt.guests.some(g => g.name) && (
-                      <div className="text-xs text-emerald-900 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 inline-block mt-0.5">
-                        <span className="font-bold">🌟 Special Guests: </span>
-                        {evt.guests.filter(g => g.name).map((g, i, arr) => (
-                          <span key={i} className="font-medium">
-                            {g.name} ({g.designation || 'Honored Guest'}{g.organization ? `, ${g.organization}` : ''}){i < arr.length - 1 ? ', ' : ''}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Member Proposal Banner */}
-                    {evt.status === 'Pending Approval' && (
-                      <div className="mt-3 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                        <div className="text-xs text-amber-900">
-                          <span className="font-bold">Event Proposal submitted by: </span>
-                          <span className="font-semibold">{evt.created_by_name || 'Registered Member'}</span>
-                          {evt.created_by_email && <span className="text-amber-800"> ({evt.created_by_email})</span>}
-                          <p className="text-[0.6875rem] text-amber-700 mt-0.5">
-                            Approving publishes the event to the public landing page and generates scanner credentials for organizers.
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={reviewingId === evt.id}
-                            onClick={() => handleApproveProposal(evt)}
-                            className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs inline-flex items-center gap-1 transition-all"
-                          >
-                            {reviewingId === evt.id ? <Spinner className="w-3 h-3" /> : '✓'} Approve & Publish
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewingId === evt.id}
-                            onClick={() => {
-                              setRejectModalEvt(evt);
-                              setRejectReason('');
-                            }}
-                            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-100 text-red-700 hover:bg-red-200 transition-all"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Rejection notice banner */}
-                    {evt.status === 'Rejected' && evt.rejection_reason && (
-                      <div className="mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-                        <span className="font-bold">Rejection Reason: </span> {evt.rejection_reason}
-                      </div>
-                    )}
-
-                    {/* Scanner Desk & Checkout strip for Published/Ongoing */}
-                    {(evt.status === 'Published' || evt.status === 'Ongoing') && evt.scanner_username && (
-                      <div className="mt-2.5 p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-wrap items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-2 text-xs flex-wrap">
-                          <span className="font-bold text-neutral-700">📱 QR Scanner:</span>
-                          <span className="font-mono bg-white px-2 py-0.5 rounded border border-neutral-200 text-neutral-800">
-                            User: <strong>{evt.scanner_username}</strong>
-                          </span>
-                          <span className="font-mono bg-white px-2 py-0.5 rounded border border-neutral-200 text-neutral-800">
-                            Pass: <strong>{evt.scanner_password}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(`Event: ${evt.title}\nScanner User: ${evt.scanner_username}\nScanner Pass: ${evt.scanner_password}`);
-                              showToast('Scanner credentials copied!');
-                            }}
-                            className="text-[0.6875rem] font-bold text-brand-green hover:underline ml-1"
-                          >
-                            Copy
-                          </button>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleCheckout(evt)}
-                            className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-all ${
-                              evt.is_checkout_open
-                                ? 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
-                                : 'bg-neutral-100 text-neutral-700 border-neutral-200 hover:bg-neutral-200'
-                            }`}
-                            title="When open, attendees can check out with rating & feedback to get certificate"
-                          >
-                            {evt.is_checkout_open ? '🔓 Checkout Open' : '🔒 Open Checkout'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
                   </div>
 
-                  {/* Right Column: Lifecycle Actions & Controls */}
-                  <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end gap-2.5 shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-neutral-100 w-full lg:w-auto">
-                    {/* Lifecycle Status Quick Buttons */}
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[0.6875rem] font-bold text-neutral-muted uppercase tracking-wider block sm:inline">
-                        Transition:
-                      </span>
-
-                      {evt.status === 'Draft' && (
-                        <button
-                          disabled={isUpdatingThis}
-                          onClick={() => handleStatusChange(evt.id, 'Published')}
-                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 shadow-xs transition-all"
-                        >
-                          Publish Event
-                        </button>
-                      )}
-
-                      {evt.status === 'Published' && (
-                        <button
-                          disabled={isUpdatingThis}
-                          onClick={() => handleStatusChange(evt.id, 'Ongoing')}
-                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs transition-all"
-                        >
-                          Start Drive (Ongoing)
-                        </button>
-                      )}
-
-                      {evt.status === 'Ongoing' && (
-                        <button
-                          disabled={isUpdatingThis}
-                          onClick={() => handleStatusChange(evt.id, 'Completed')}
-                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700 shadow-xs transition-all"
-                        >
-                          Mark Completed
-                        </button>
-                      )}
-
-                      {evt.status === 'Completed' && (
-                        <>
-                          <span className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300">
-                            ✓ Completed
-                          </span>
-                          <button
-                            disabled={isUpdatingThis}
-                            onClick={() => handleStatusChange(evt.id, 'Ongoing')}
-                            className="px-2 py-1 text-xs font-medium rounded-lg text-neutral-700 hover:bg-neutral-100 border border-neutral-200 transition-all"
-                          >
-                            Reopen Drive
-                          </button>
-                        </>
-                      )}
-
-                      {evt.status !== 'Cancelled' && evt.status !== 'Completed' && (
-                        <button
-                          disabled={isUpdatingThis}
-                          onClick={() => handleStatusChange(evt.id, 'Cancelled')}
-                          className="px-2 py-1 text-xs font-medium rounded-lg text-red-700 hover:bg-red-50 border border-red-200 transition-all"
-                        >
-                          Cancel
-                        </button>
-                      )}
-
-                      {evt.status === 'Cancelled' && (
-                        <button
-                          disabled={isUpdatingThis}
-                          onClick={() => handleStatusChange(evt.id, 'Draft')}
-                          className="px-2.5 py-1 text-xs font-medium rounded-lg text-neutral-700 hover:bg-neutral-100 border border-neutral-200 transition-all"
-                        >
-                          Reset to Draft
-                        </button>
-                      )}
-
-                      {/* Dropdown for arbitrary status override */}
-                      <select
-                        disabled={isUpdatingThis}
-                        value={evt.status}
-                        onChange={e => handleStatusChange(evt.id, e.target.value)}
-                        className="rounded-lg border border-neutral-muted/30 px-2 py-1 text-xs text-neutral-ink bg-white focus:outline-none"
-                      >
-                        {EVENT_STATUSES.map(st => (
-                          <option key={st} value={st}>{st}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Secondary Management Buttons */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenRoster(evt)}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-all inline-flex items-center gap-1 shadow-xs"
-                        title="Open Participants Roster, Excel Template / Import & Export Data"
-                      >
-                        📊 Participants &amp; Data ({evt.registered_count || 0})
-                      </button>
-
-                      <button
-                        onClick={() => handleOpenReport(evt)}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-all inline-flex items-center gap-1 shadow-xs"
-                        title="View or upload 4-photo completion report and generate PDF"
-                      >
-                        📄 Report {evt.completion_report ? '✓' : ''}
-                      </button>
-
-                      <button
-                        onClick={() => handleOpenEdit(evt)}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800 transition-all"
-                      >
-                        Edit Details
-                      </button>
-
-                      <button
-                        onClick={() => setDeleteId(evt.id)}
-                        className="px-2.5 py-1.5 text-xs font-semibold rounded-lg text-red-600 hover:bg-red-50 transition-all"
-                        title="Delete Event"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
+                  <span className="text-xs font-bold text-brand-green-dark shrink-0 inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                    Open &amp; Manage &rarr;
+                  </span>
                 </div>
               );
             })}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* DELETE CONFIRMATION MODAL */}
