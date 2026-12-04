@@ -1946,6 +1946,8 @@ async function handleRequest(req, res) {
       ));
 
       const isOrganiser = isEventOrganiser(authUser, evt);
+      const isAdminUser = Boolean(authUser && (authUser.role === 'master_admin' || authUser.role === 'admin'));
+      const showAverageRating = Boolean(evt.show_average_rating);
 
       const resObj = {
         ...evt,
@@ -1957,11 +1959,14 @@ async function handleRequest(req, res) {
         checked_in_count: checkedInCount,
         is_registered: isRegistered,
         is_organiser: isOrganiser,
-        is_full: cap > 0 && count >= cap
+        is_full: cap > 0 && count >= cap,
+        show_average_rating: showAverageRating,
+        average_rating: (isAdminUser || showAverageRating) ? (evt.average_rating || null) : null,
+        rating_count: (isAdminUser || showAverageRating) ? (evt.rating_count || 0) : 0
       };
 
       // Expose scanner credentials only to organizers or admins
-      if (isOrganiser || (authUser && (authUser.role === 'master_admin' || authUser.role === 'admin'))) {
+      if (isOrganiser || isAdminUser) {
         resObj.scanner_username = evt.scanner_username || null;
         resObj.scanner_password = evt.scanner_password || null;
       } else {
@@ -2091,6 +2096,7 @@ async function handleRequest(req, res) {
           scanner_username: scannerUsername,
           scanner_password: scannerPassword,
           checkout_open: false,
+          show_average_rating: isAdmin ? Boolean(body.show_average_rating) : false,
           completion_report: null,
           tags: Array.isArray(body.tags) ? body.tags : (body.tags ? body.tags.split(',').map(t => t.trim()) : []),
           created_at: new Date().toISOString(),
@@ -2188,6 +2194,8 @@ async function handleRequest(req, res) {
       ));
 
       const isOrganiser = isEventOrganiser(authUser, currentEvent);
+      const isAdminUser = Boolean(authUser && (authUser.role === 'master_admin' || authUser.role === 'admin'));
+      const showAverageRating = Boolean(currentEvent.show_average_rating);
 
       const evtCopy = {
         ...currentEvent,
@@ -2199,10 +2207,13 @@ async function handleRequest(req, res) {
         checked_in_count: checkedInCount,
         is_registered: isRegistered,
         is_organiser: isOrganiser,
-        is_full: cap > 0 && count >= cap
+        is_full: cap > 0 && count >= cap,
+        show_average_rating: showAverageRating,
+        average_rating: (isAdminUser || showAverageRating) ? (currentEvent.average_rating || null) : null,
+        rating_count: (isAdminUser || showAverageRating) ? (currentEvent.rating_count || 0) : 0
       };
 
-      if (isOrganiser || (authUser && (authUser.role === 'master_admin' || authUser.role === 'admin'))) {
+      if (isOrganiser || isAdminUser) {
         evtCopy.scanner_username = currentEvent.scanner_username;
         evtCopy.scanner_password = currentEvent.scanner_password;
       } else {
@@ -2461,6 +2472,36 @@ async function handleRequest(req, res) {
       return;
     }
 
+    // POST /api/events/:id/rating-toggle (Master Admin Only - Show/Hide average star rating publicly)
+    if (req.method === 'POST' && subAction === 'rating-toggle') {
+      const authUser = await getAuthUser(req);
+      if (!authUser || (authUser.role !== 'master_admin' && authUser.role !== 'admin')) {
+        return sendJson(res, 403, { ok: false, error: 'Access denied: Master Admin role required to toggle public rating visibility.' });
+      }
+
+      let bodyStr = '';
+      req.on('data', chunk => { bodyStr += chunk; });
+      req.on('end', async () => {
+        try {
+          const body = JSON.parse(bodyStr || '{}');
+          currentEvent.show_average_rating = Boolean(body.show);
+          currentEvent.updated_at = new Date().toISOString();
+          await syncEventsToStorage();
+
+          return sendJson(res, 200, {
+            ok: true,
+            show_average_rating: currentEvent.show_average_rating,
+            message: currentEvent.show_average_rating
+              ? 'Average star rating is now visible on the public events page.'
+              : 'Average star rating is now hidden on the public events page.'
+          });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
+        }
+      });
+      return;
+    }
+
     // POST /api/events/:id/checkout-toggle (Open/Close Checkout desk manually)
     if (req.method === 'POST' && subAction === 'checkout-toggle') {
       const authUser = await getAuthUser(req);
@@ -2597,8 +2638,9 @@ async function handleRequest(req, res) {
             ok: true,
             message: `Checkout completed successfully for ${matchedAttendee.name}. Thank you for your feedback!`,
             attendee: matchedAttendee,
-            average_rating: currentEvent.average_rating,
-            rating_count: currentEvent.rating_count
+            average_rating: currentEvent.show_average_rating ? currentEvent.average_rating : null,
+            rating_count: currentEvent.show_average_rating ? currentEvent.rating_count : 0,
+            show_average_rating: Boolean(currentEvent.show_average_rating)
           });
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
@@ -3560,6 +3602,9 @@ async function handleRequest(req, res) {
               ? Math.max(0, parseInt(body.points, 10) || 0)
               : (currentEvent.points !== undefined ? currentEvent.points : 50),
             status: (body.status && EVENT_STATUSES.includes(body.status)) ? body.status : currentEvent.status,
+            show_average_rating: (authUser && (authUser.role === 'master_admin' || authUser.role === 'admin') && body.show_average_rating !== undefined)
+              ? Boolean(body.show_average_rating)
+              : Boolean(currentEvent.show_average_rating),
             organizer_name: body.organizer_name !== undefined ? body.organizer_name.trim() : (nextOrganisers[0]?.name || currentEvent.organizer_name),
             organizer_contact: body.organizer_contact !== undefined ? body.organizer_contact.trim() : (nextOrganisers[0]?.phone || currentEvent.organizer_contact),
             organisers: nextOrganisers,

@@ -543,10 +543,11 @@ export default function Events() {
       setCheckoutMultipleAttendees(null);
       setCheckoutSelectedTicketId('');
       setCheckoutSuccessMsg(res.data?.message || 'Thank you! Your feedback has been recorded.');
-      // Refresh event rating if returned
-      if (res.data?.average_rating !== undefined) {
+      // Refresh event rating only if public rating display is enabled
+      if (res.data?.show_average_rating && res.data?.average_rating !== undefined) {
         setEvents(prev => prev.map(e => e.id === checkoutModalEvent.id ? {
           ...e,
+          show_average_rating: Boolean(res.data.show_average_rating),
           average_rating: res.data.average_rating,
           rating_count: res.data.rating_count
         } : e));
@@ -1044,7 +1045,7 @@ export default function Events() {
                       <div className="flex items-center justify-between text-[0.6875rem] font-bold uppercase tracking-wider text-brand-green-dark">
                         <span>{getEventCategory(evt)}</span>
                         <div className="flex items-center gap-2">
-                          {evt.average_rating && (
+                          {evt.show_average_rating && evt.average_rating && (
                             <span className="inline-flex items-center gap-1 text-[0.6875rem] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                               ★ {evt.average_rating} ({evt.rating_count || 1})
                             </span>

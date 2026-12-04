@@ -9,6 +9,7 @@ import {
   getEventAttendance,
   reviewEventProposal,
   toggleCheckout,
+  toggleEventRatingVisibility,
   submitEventReport,
   getEventReport,
   eventPhase,
@@ -58,6 +59,7 @@ const INITIAL_FORM = {
   capacity: 0,
   points: 50,
   status: 'Published',
+  show_average_rating: false,
   organizer_name: '',
   image_url: '',
   tags: '',
@@ -496,6 +498,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       capacity: evt.capacity === null || evt.capacity === undefined || evt.capacity === '' ? 0 : evt.capacity,
       points: evt.points !== undefined ? evt.points : 50,
       status: evt.status || 'Published',
+      show_average_rating: Boolean(evt.show_average_rating),
       organizer_name: evt.organizer_name || '',
       image_url: evt.image_url || evt.banner_url || '',
       tags: Array.isArray(evt.tags) ? evt.tags.join(', ') : (evt.tags || ''),
@@ -634,6 +637,22 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       loadEvents(false);
     } else {
       setError(res.data?.error || 'Failed to update checkout state.');
+    }
+  };
+
+  // Public Average Star Rating Visibility Toggle (Admin Only)
+  const handleToggleRatingVisibility = async (evt) => {
+    const nextShow = !evt.show_average_rating;
+    const res = await toggleEventRatingVisibility(evt.id, nextShow);
+    if (res.ok) {
+      showToast(
+        nextShow
+          ? 'Average star rating is now visible on the public Events page.'
+          : 'Average star rating is now hidden on the public Events page.'
+      );
+      loadEvents(false);
+    } else {
+      setError(res.data?.error || 'Failed to update public rating visibility.');
     }
   };
 
@@ -1815,6 +1834,21 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     ))}
                   </select>
                 </div>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-neutral-200 bg-neutral-50 cursor-pointer hover:bg-neutral-100/70 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formData.show_average_rating)}
+                    onChange={e => setFormData({ ...formData, show_average_rating: e.target.checked })}
+                    className="mt-0.5 rounded border-neutral-300 text-brand-green focus:ring-brand-green"
+                  />
+                  <span className="text-xs leading-snug">
+                    <strong className="block text-neutral-ink">Show average star rating on public Events page</strong>
+                    <span className="text-neutral-muted text-[0.6875rem]">
+                      Hidden by default when an event is created. Enable when you want visitors to see collected checkout star ratings.
+                    </span>
+                  </span>
+                </label>
               </div>
 
               {/* Special Guests Section */}
@@ -2214,6 +2248,26 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       <option key={st} value={st}>{st}</option>
                     ))}
                   </select>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRatingVisibility(detailEvent)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all inline-flex items-center gap-1.5 ${
+                      detailEvent.show_average_rating
+                        ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                        : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                    }`}
+                    title="Control whether the average star rating is visible on the public Events page"
+                  >
+                    <span>
+                      {detailEvent.show_average_rating ? '★ Public Rating: Visible' : '☆ Public Rating: Hidden'}
+                    </span>
+                    {detailEvent.average_rating && (
+                      <span className="text-[0.6875rem] font-bold opacity-80">
+                        ({detailEvent.average_rating} · {detailEvent.rating_count || 1})
+                      </span>
+                    )}
+                  </button>
                 </div>
               </div>
 
@@ -2665,6 +2719,16 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
                         ✓ {evt.checked_in_count || 0} Checked In
                       </span>
+
+                      {evt.average_rating && (
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-bold border ${
+                          evt.show_average_rating
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                        }`}>
+                          ★ {evt.average_rating} ({evt.rating_count || 1}) · {evt.show_average_rating ? 'Visible' : 'Hidden'}
+                        </span>
+                      )}
                     </div>
                   </div>
 

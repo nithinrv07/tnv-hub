@@ -189,6 +189,17 @@ export async function toggleCheckout(id, open, scannerToken = null) {
 }
 
 /**
+ * Toggle whether average star rating is publicly visible on the Events page (Admin only)
+ */
+export async function toggleEventRatingVisibility(id, show) {
+  return await api(`/api/events/${encodeURIComponent(id)}/rating-toggle`, {
+    method: 'POST',
+    token: getToken(),
+    body: { show: Boolean(show) }
+  });
+}
+
+/**
  * Participant checkout submission (phone, ticket_id, 1-5 rating, feedback)
  */
 export async function submitCheckout(id, { phone, ticket_id, rating, feedback }) {

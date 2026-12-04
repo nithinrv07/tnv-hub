@@ -1061,8 +1061,48 @@ async function runTests() {
   }
   console.log('✓ Participant Category validation/persistence, mandatory checkout feedback + 1-star default, event banner endpoint, and OG share meta verified.');
 
+  // 21. Admin-Only Average Star Rating Visibility (Hidden by Default)
+  console.log('\n[TEST 21] Verifying average star rating defaults to hidden and only Master Admin can toggle visibility...');
+  if (shareEvtRes.data.event.show_average_rating !== false) {
+    throw new Error(`Expected new event to default show_average_rating=false, got: ${JSON.stringify(shareEvtRes.data.event.show_average_rating)}`);
+  }
+
+  // Public feed & detail must hide average_rating while show_average_rating === false
+  const pubFeedHidden = await mockRequest('GET', '/api/events?public=true');
+  const pubEvtHidden = (pubFeedHidden.data.events || []).find(e => e.id === shareEvtId);
+  const pubDetailHidden = await mockRequest('GET', `/api/events/${shareEvtId}`);
+  if (!pubEvtHidden || pubEvtHidden.show_average_rating !== false || pubEvtHidden.average_rating !== null ||
+      pubDetailHidden.data.event?.show_average_rating !== false || pubDetailHidden.data.event?.average_rating !== null) {
+    throw new Error(`Expected public rating to be masked when hidden: feed=${JSON.stringify(pubEvtHidden)}, detail=${JSON.stringify(pubDetailHidden)}`);
+  }
+
+  // Admin list still sees computed rating alongside show_average_rating=false
+  const adminListHidden = await mockRequest('GET', '/api/events', null, adminHeaders);
+  const adminEvtHidden = (adminListHidden.data.events || []).find(e => e.id === shareEvtId);
+  if (!adminEvtHidden || adminEvtHidden.average_rating !== 1 || adminEvtHidden.show_average_rating !== false) {
+    throw new Error(`Expected admin list to still see computed average_rating=1 with show_average_rating=false, got: ${JSON.stringify(adminEvtHidden)}`);
+  }
+
+  // Volunteer cannot toggle rating visibility (403)
+  const nonAdminToggle = await mockRequest('POST', `/api/events/${shareEvtId}/rating-toggle`, { show: true }, vol1Headers);
+  if (nonAdminToggle.status !== 403) {
+    throw new Error(`Expected 403 for non-admin rating-toggle, got: ${JSON.stringify(nonAdminToggle)}`);
+  }
+
+  // Admin enables public star rating visibility -> public feed exposes rating
+  const adminEnableRating = await mockRequest('POST', `/api/events/${shareEvtId}/rating-toggle`, { show: true }, adminHeaders);
+  if (adminEnableRating.status !== 200 || adminEnableRating.data.show_average_rating !== true) {
+    throw new Error(`Failed admin rating-toggle enable: ${JSON.stringify(adminEnableRating)}`);
+  }
+  const pubFeedShown = await mockRequest('GET', '/api/events?public=true');
+  const pubEvtShown = (pubFeedShown.data.events || []).find(e => e.id === shareEvtId);
+  if (!pubEvtShown || pubEvtShown.show_average_rating !== true || pubEvtShown.average_rating !== 1 || pubEvtShown.rating_count !== 1) {
+    throw new Error(`Expected public feed to expose rating once admin enabled it, got: ${JSON.stringify(pubEvtShown)}`);
+  }
+  console.log('✓ Default hidden rating, public masking, 403 non-admin guard, and Admin show/hide toggle verified.');
+
   console.log('\n===============================================================');
-  console.log('   ALL 20 EVENT MANAGEMENT & EMAIL TESTS PASSED!               ');
+  console.log('   ALL 21 EVENT MANAGEMENT & EMAIL TESTS PASSED!               ');
   console.log('===============================================================');
 }
 
