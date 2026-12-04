@@ -324,7 +324,10 @@ ${button(eventLink, 'Open Event Page')}`
 
 // ---- Event Tickets with Multi-Participant QR Codes ----
 function eventTicketsConfirmation({ primary_name, event_title, event_date, event_time, venue, district, attendees = [], is_temporary = false, event_id = '', portal_base_url = null }) {
-  const subject = `Your Event Check-in Tickets: "${event_title}"`;
+  const isIndividualCompanion = attendees.length === 1 && attendees[0] && attendees[0].is_primary === false;
+  const subject = isIndividualCompanion
+    ? `Your Event Registration Pass: "${event_title}"`
+    : `Your Event Check-in Tickets: "${event_title}"`;
   const inlineImages = [];
   const registerLink = portalUrl('/register', portal_base_url);
 
@@ -350,6 +353,10 @@ function eventTicketsConfirmation({ primary_name, event_title, event_date, event
       }
     } catch (_e) {}
 
+    const badgeLabel = att.is_primary
+      ? 'Primary Registrant'
+      : (isIndividualCompanion ? 'Participant Pass' : `Accompanying Member #${idx}`);
+
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff;border:1px solid #D1D5DB;border-radius:10px;margin-bottom:16px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.06)">
 <tr>
 <td style="padding:16px;vertical-align:middle;width:140px;text-align:center;background:#F9FAFB;border-right:1px dashed #E5E7EB">
@@ -359,10 +366,10 @@ function eventTicketsConfirmation({ primary_name, event_title, event_date, event
 </td>
 <td style="padding:16px;vertical-align:middle">
 <span style="display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:bold;background:${att.is_primary ? '#DCFCE7' : '#F3E8FF'};color:${att.is_primary ? '#166534' : '#6B21A8'};margin-bottom:6px">
-${att.is_primary ? 'Primary Registrant' : `Accompanying Member #${idx}`}
+${badgeLabel}
 </span>
 <h3 style="margin:0 0 4px;font-size:16px;color:${BRAND.ink}">${esc(att.name)}</h3>
-<p style="margin:0;font-size:12px;color:${BRAND.muted}">Phone: ${esc(att.phone || 'N/A')}${att.email ? ` · Email: ${esc(att.email)}` : ''}</p>
+<p style="margin:0;font-size:12px;color:${BRAND.muted}">Phone: ${esc(att.phone || 'N/A')}${att.email ? ` · Email: ${esc(att.email)}` : ''}${att.participant_category ? ` · Category: ${esc(att.participant_category)}` : ''}</p>
 <p style="margin:6px 0 0;font-size:11px;color:${BRAND.greenMid};font-weight:bold">Present this QR code at the check-in desk.</p>
 </td>
 </tr>
@@ -378,28 +385,35 @@ Thinking long term? Convert to a permanent TNV Volunteer in 2 minutes to get vol
 </td></tr>
 </table>` : '';
 
+  const introText = isIndividualCompanion
+    ? `Vanakkam ${esc(firstName(primary_name))}, you have been registered for <strong>"${esc(event_title)}"</strong>. Below are your registration details and check-in QR pass.`
+    : `Vanakkam ${esc(firstName(primary_name))}, your registration for <strong>"${esc(event_title)}"</strong> is confirmed. Below are your check-in passes for all <strong>${attendees.length} attendee(s)</strong>.`;
+
   const html = layout({
     baseUrl: portal_base_url,
-    preheader: `Your tickets for "${event_title}" are ready. Total attendees: ${attendees.length}.`,
+    preheader: isIndividualCompanion
+      ? `Your registration QR pass for "${event_title}" is ready.`
+      : `Your tickets for "${event_title}" are ready. Total attendees: ${attendees.length}.`,
     body: `<h1 style="margin:0 0 12px;font-size:20px;color:${BRAND.green}">Registration Confirmed!</h1>
-<p style="margin:0 0 12px">Vanakkam ${esc(firstName(primary_name))}, your registration for <strong>"${esc(event_title)}"</strong> is confirmed. Below are your check-in passes for all <strong>${attendees.length} attendee(s)</strong>.</p>
+<p style="margin:0 0 12px">${introText}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:14px;margin-bottom:20px">
 <tr><td style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:${BRAND.ink}">
 <strong>Event:</strong> ${esc(event_title)}<br>
 <strong>Date & Time:</strong> ${esc(event_date)} (${esc(event_time)})<br>
-<strong>Venue:</strong> ${esc(venue)}${district ? `, ${esc(district)}` : ''}<br>
-<strong>Total Passes:</strong> ${attendees.length}
+<strong>Venue:</strong> ${esc(venue)}${district ? `, ${esc(district)}` : ''}${isIndividualCompanion ? '' : `<br>\n<strong>Total Passes:</strong> ${attendees.length}`}
 </td></tr>
 </table>
 
-<h2 style="margin:16px 0 10px;font-size:15px;color:${BRAND.ink};border-bottom:1px solid #E5E7EB;padding-bottom:6px">Attendee Passes</h2>
+<h2 style="margin:16px 0 10px;font-size:15px;color:${BRAND.ink};border-bottom:1px solid #E5E7EB;padding-bottom:6px">${isIndividualCompanion ? 'Your Registration Pass' : 'Attendee Passes'}</h2>
 ${ticketCardsHtml}
 
 ${volunteerBanner}
-<p style="margin:14px 0 0;font-size:12px;color:${BRAND.muted}">Please arrive 15 minutes before event commencement. Show the QR codes to our reception volunteer team for fast check-in.</p>`
+<p style="margin:14px 0 0;font-size:12px;color:${BRAND.muted}">Please arrive 15 minutes before event commencement. Show the QR code to our reception volunteer team for fast check-in.</p>`
   });
 
-  const text = `Registration Confirmed: "${event_title}"\n\nVanakkam ${firstName(primary_name)},\nYour passes for ${attendees.length} attendee(s) are ready.\n\nDate: ${event_date} (${event_time})\nVenue: ${venue}, ${district}\n\nAttendees:\n${attendees.map((a, i) => `${i + 1}. ${a.name} (Ticket: ${a.ticket_id}) — ${portalUrl(event_id ? `/events?event=${encodeURIComponent(event_id)}&pass=${encodeURIComponent(a.ticket_id)}` : `/events?pass=${encodeURIComponent(a.ticket_id)}`, portal_base_url)}`).join('\n')}\n\nPlease present your ticket codes at the check-in desk.\n\n– Tamil Nadu Volunteers`;
+  const text = isIndividualCompanion
+    ? `Registration Confirmed: "${event_title}"\n\nVanakkam ${firstName(primary_name)},\nYour registration pass for "${event_title}" is ready.\n\nDate: ${event_date} (${event_time})\nVenue: ${venue}, ${district}\n\nParticipant:\n${attendees[0].name}${attendees[0].phone ? ` (${attendees[0].phone})` : ''}${attendees[0].participant_category ? ` · ${attendees[0].participant_category}` : ''}\nTicket ID: ${attendees[0].ticket_id}\nView QR Pass: ${portalUrl(event_id ? `/events?event=${encodeURIComponent(event_id)}&pass=${encodeURIComponent(attendees[0].ticket_id)}` : `/events?pass=${encodeURIComponent(attendees[0].ticket_id)}`, portal_base_url)}\n\nPlease present this QR code at the check-in desk.\n\n– Tamil Nadu Volunteers`
+    : `Registration Confirmed: "${event_title}"\n\nVanakkam ${firstName(primary_name)},\nYour passes for ${attendees.length} attendee(s) are ready.\n\nDate: ${event_date} (${event_time})\nVenue: ${venue}, ${district}\n\nAttendees:\n${attendees.map((a, i) => `${i + 1}. ${a.name} (Ticket: ${a.ticket_id}) — ${portalUrl(event_id ? `/events?event=${encodeURIComponent(event_id)}&pass=${encodeURIComponent(a.ticket_id)}` : `/events?pass=${encodeURIComponent(a.ticket_id)}`, portal_base_url)}`).join('\n')}\n\nPlease present your ticket codes at the check-in desk.\n\n– Tamil Nadu Volunteers`;
   return { subject, html, text, inlineImages };
 }
 

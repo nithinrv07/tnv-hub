@@ -2878,19 +2878,46 @@ async function handleRequest(req, res) {
         });
       }
 
+      const fullAttendees = Array.isArray(matchedReg.attendees) && matchedReg.attendees.length > 0
+        ? matchedReg.attendees
+        : [{
+            ticket_id: `tkt-${matchedReg.id}`,
+            name: matchedReg.volunteer_name,
+            phone: matchedReg.volunteer_phone,
+            email: matchedReg.volunteer_email,
+            participant_category: matchedReg.participant_category || '',
+            is_primary: true,
+            checked_in: Boolean(matchedReg.checked_in || matchedReg.status === 'ATTENDED')
+          }];
+
+      // If a specific companion's ticket_id or distinct companion mobile was looked up, expose ONLY their own pass & details
+      let scopedAttendees = fullAttendees;
+      if (ticketIdQuery) {
+        const ticketMatchAtt = fullAttendees.find(a => a.ticket_id === ticketIdQuery);
+        if (ticketMatchAtt && !ticketMatchAtt.is_primary) {
+          scopedAttendees = [ticketMatchAtt];
+        }
+      } else if (cleanPhone && cleanPhone.length >= 7) {
+        const regPhone = String(matchedReg.volunteer_phone || '').replace(/\D/g, '').slice(-10);
+        if (regPhone !== cleanPhone) {
+          const companionMatches = fullAttendees.filter(a => String(a.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone);
+          if (companionMatches.length > 0) {
+            scopedAttendees = companionMatches;
+          }
+        }
+      }
+
       return sendJson(res, 200, {
         ok: true,
-        registration: matchedReg,
-        attendees: Array.isArray(matchedReg.attendees) && matchedReg.attendees.length > 0
-          ? matchedReg.attendees
-          : [{
-              ticket_id: `tkt-${matchedReg.id}`,
-              name: matchedReg.volunteer_name,
-              phone: matchedReg.volunteer_phone,
-              email: matchedReg.volunteer_email,
-              is_primary: true,
-              checked_in: Boolean(matchedReg.checked_in || matchedReg.status === 'ATTENDED')
-            }],
+        registration: scopedAttendees.length === fullAttendees.length
+          ? matchedReg
+          : {
+              id: matchedReg.id,
+              event_id: matchedReg.event_id,
+              volunteer_name: scopedAttendees[0]?.name || matchedReg.volunteer_name,
+              district: matchedReg.district
+            },
+        attendees: scopedAttendees,
         event: {
           id: currentEvent.id,
           title: currentEvent.title,
@@ -3062,7 +3089,7 @@ async function handleRequest(req, res) {
               ticket_id: `tkt-${eventId.slice(-4)}-${timestamp}-${idx + 1}`,
               name: m.name,
               phone: m.phone,
-              email: m.email || volunteerEmail,
+              email: m.email || '',
               emergency_phone: emergencyPhone,
               participant_category: m.participant_category || '',
               is_primary: false,
@@ -3418,7 +3445,7 @@ async function handleRequest(req, res) {
                 ticket_id: `tkt-${eventId.slice(-4)}-${timestamp}-${rIdx}-${cIdx + 1}`,
                 name: m.name,
                 phone: m.phone,
-                email: m.email || item.email,
+                email: m.email || '',
                 emergency_phone: item.emergencyPhone,
                 participant_category: m.participant_category || item.participantCategory || '',
                 is_primary: false,

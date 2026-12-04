@@ -1101,8 +1101,58 @@ async function runTests() {
   }
   console.log('✓ Default hidden rating, public masking, 403 non-admin guard, and Admin show/hide toggle verified.');
 
+  // 22. Optional Additional Person Email & Strict Individual Pass Isolation
+  console.log('\n[TEST 22] Verifying optional companion email and isolated individual email/pass lookup...');
+  const compAttWithMail = catRegRes.data.attendees[1];
+  const compLookupRes = await mockRequest(
+    'GET',
+    `/api/events/${shareEvtId}/pass-lookup?ticket_id=${encodeURIComponent(compAttWithMail.ticket_id)}`
+  );
+  if (compLookupRes.status !== 200 ||
+      compLookupRes.data.attendees?.length !== 1 ||
+      compLookupRes.data.attendees[0].ticket_id !== compAttWithMail.ticket_id ||
+      compLookupRes.data.attendees[0].name !== 'Sundaram R') {
+    throw new Error(`Expected companion ticket lookup to return ONLY that companion's pass, got: ${JSON.stringify(compLookupRes)}`);
+  }
+
+  const compMail = mailTemplates.eventTicketsConfirmation({
+    primary_name: compAttWithMail.name,
+    event_id: shareEvtId,
+    event_title: baseValidEvt.title,
+    event_date: baseValidEvt.start_date,
+    event_time: '09:00 - 13:00',
+    venue: baseValidEvt.venue,
+    district: baseValidEvt.district,
+    attendees: [compAttWithMail],
+    is_temporary: true
+  });
+  if (compMail.html.includes('Meenakshi Sundaram') ||
+      compMail.html.includes('Accompanying Member #0') ||
+      compMail.html.includes('Total Passes') ||
+      !compMail.html.includes('Sundaram R') ||
+      !compMail.html.includes(compAttWithMail.ticket_id)) {
+    throw new Error('Expected companion individual email to show ONLY their own details & QR pass');
+  }
+
+  const blankEmailCompRes = await mockRequest('POST', `/api/events/${shareEvtId}/register`, {
+    name: 'Lakshmi Narayanan',
+    phone: '9840777444',
+    email: 'lakshmi.n@example.com',
+    district: 'Salem',
+    category: 'Working',
+    extra_members: [
+      { name: 'Ragu L', phone: '9840777555', email: '', category: 'Student' }
+    ]
+  });
+  if (blankEmailCompRes.status !== 200 ||
+      blankEmailCompRes.data.attendees?.[1]?.email !== '' ||
+      blankEmailCompRes.data.email_status?.total !== 1) {
+    throw new Error(`Expected blank optional companion email to stay empty and send 1 email, got: ${JSON.stringify(blankEmailCompRes)}`);
+  }
+  console.log('✓ Optional companion email and strict single-person details/QR isolation verified.');
+
   console.log('\n===============================================================');
-  console.log('   ALL 21 EVENT MANAGEMENT & EMAIL TESTS PASSED!               ');
+  console.log('   ALL 22 EVENT MANAGEMENT & EMAIL TESTS PASSED!               ');
   console.log('===============================================================');
 }
 
