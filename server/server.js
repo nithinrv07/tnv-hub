@@ -1706,8 +1706,8 @@ async function handleRequest(req, res) {
     return;
   }
 
-  // --- GET /api/events/share-page?event=... (Dynamic Open Graph meta injection for shared event links) ---
-  if (req.method === 'GET' && pathname === '/api/events/share-page') {
+  // --- GET /api/events/share-page?event=... or /events?event=... (Dynamic Open Graph meta for shared event links) ---
+  if (req.method === 'GET' && (pathname === '/api/events/share-page' || (pathname === '/events' && parsedUrl.query.event))) {
     await syncEventsFromStorage({ bypassCache: true });
     const evtId = String(parsedUrl.query.event || '').trim();
     const evt = evtId ? inMemoryEvents.find(e => e.id === evtId) : null;
@@ -1751,7 +1751,10 @@ async function handleRequest(req, res) {
       html = fs.readFileSync(distIndex, 'utf8');
       html = html.replace(/<title>[\s\S]*?<\/title>/i, ogBlock);
     } catch (_e) {
-      html = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />${ogBlock}</head><body><script>window.location.replace(${JSON.stringify(sharePageUrl)});</script></body></html>`;
+      const safeRedirect = pathname === '/api/events/share-page'
+        ? `<script>window.location.replace(${JSON.stringify(sharePageUrl)});</script>`
+        : '';
+      html = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />${ogBlock}</head><body><main style="font-family:system-ui,sans-serif;padding:24px;max-width:640px;margin:0 auto;"><h1>${escAttr(titleText)}</h1><p>${escAttr(descText)}</p><p><a href="${escAttr(sharePageUrl)}">View Event Details</a></p></main>${safeRedirect}</body></html>`;
     }
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',

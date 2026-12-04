@@ -7,15 +7,22 @@
   "regions": ["bom1"],
   "functions": {
     "api/index.js": {
-      "includeFiles": "{server/assets/**,client/dist/index.html}"
+      "includeFiles": "server/assets/**"
     }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
     {
       "source": "/events",
-      "has": [{ "type": "query", "key": "event" }],
-      "destination": "/api/events/share-page"
+      "has": [
+        { "type": "query", "key": "event" },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Ww]hats[Aa]pp|[Tt]elegram|[Ff]acebookexternalhit|[Ff]acebot|[Tt]witterbot|[Ll]inked[Ii]n[Bb]ot|[Ss]lackbot|[Dd]iscordbot|[Gg]ooglebot|[Bb]ingbot|[Aa]pplebot|[Pp]interest|[Ss]kype[Uu]ri[Pp]review|redditbot|Embedly|vkShare|W3C_Validator|[Cc]url|[Ww]get|bot|crawl|spider|preview).*"
+        }
+      ],
+      "destination": "/api"
     },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],

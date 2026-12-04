@@ -1044,15 +1044,20 @@ async function runTests() {
     throw new Error(`Expected valid PNG binary from /api/events/:id/banner, got status=${bannerRes.status}, ct=${bannerRes.headers['content-type']}`);
   }
 
-  // Dynamic OG share-page HTML metadata injection
-  const ogRes = await mockRequest('GET', `/api/events/share-page?event=${encodeURIComponent(shareEvtId)}`);
-  const ogHtml = String(ogRes.data || '');
-  if (ogRes.status !== 200 ||
-      !ogHtml.includes('property="og:title"') ||
-      !ogHtml.includes('Banner &amp; Category Verification Drive') ||
-      !ogHtml.includes(`/api/events/${encodeURIComponent(shareEvtId)}/banner`) ||
-      !ogHtml.includes('name="twitter:card" content="summary_large_image"')) {
-    throw new Error(`Expected dynamic OG meta tags pointing to event banner, got: ${ogHtml.slice(0, 500)}`);
+  // Dynamic OG share-page HTML metadata injection (both /api/events/share-page and /events?event= Vercel rewrite path)
+  for (const sharePath of [
+    `/api/events/share-page?event=${encodeURIComponent(shareEvtId)}`,
+    `/events?event=${encodeURIComponent(shareEvtId)}`
+  ]) {
+    const ogRes = await mockRequest('GET', sharePath);
+    const ogHtml = String(ogRes.data || '');
+    if (ogRes.status !== 200 ||
+        !ogHtml.includes('property="og:title"') ||
+        !ogHtml.includes('Banner &amp; Category Verification Drive') ||
+        !ogHtml.includes(`/api/events/${encodeURIComponent(shareEvtId)}/banner`) ||
+        !ogHtml.includes('name="twitter:card" content="summary_large_image"')) {
+      throw new Error(`Expected dynamic OG meta tags pointing to event banner on ${sharePath}, got: ${ogHtml.slice(0, 500)}`);
+    }
   }
   console.log('✓ Participant Category validation/persistence, mandatory checkout feedback + 1-star default, event banner endpoint, and OG share meta verified.');
 
