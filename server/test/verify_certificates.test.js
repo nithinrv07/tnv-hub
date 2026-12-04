@@ -158,14 +158,32 @@ async function runTests() {
   assert.strictEqual(volunteerCert.event_title, 'Marina Beach Mega Cleanup Drive 2026');
   console.log(`✓ Volunteer certificates verified: Found certificate for "${volunteerCert.event_title}"`);
 
-  // 9. Public QR Verification Endpoint
-  console.log('\n[9] Testing public certificate verification (/api/certificates/verify/:regId)...');
+  // 9. Public QR Verification Endpoint (both registration_id and attendee ticket_id)
+  console.log('\n[9] Testing public certificate verification (/api/certificates/verify/:regId & :ticketId)...');
   const verifyRes = await mockRequest('GET', `/api/certificates/verify/${regId}`);
   assert.strictEqual(verifyRes.status, 200);
   assert.strictEqual(verifyRes.data.verified, true);
   assert.strictEqual(verifyRes.data.event_title, 'Marina Beach Mega Cleanup Drive 2026');
   assert.ok(verifyRes.data.certificate_id);
-  console.log(`✓ Public QR verification verified: Recipient="${verifyRes.data.recipient_name}", Event="${verifyRes.data.event_title}"`);
+  console.log(`✓ Public QR verification (regId) verified: Recipient="${verifyRes.data.recipient_name}", Event="${verifyRes.data.event_title}"`);
+
+  const ticketId = regRes.data.attendees?.[0]?.ticket_id;
+  assert.ok(ticketId, 'Registration must return attendee ticket_id');
+  const verifyTicketRes = await mockRequest('GET', `/api/certificates/verify/${encodeURIComponent(ticketId)}`);
+  assert.strictEqual(verifyTicketRes.status, 200, `Expected ticket_id verify 200, got: ${JSON.stringify(verifyTicketRes.data)}`);
+  assert.strictEqual(verifyTicketRes.data.verified, true);
+  assert.strictEqual(verifyTicketRes.data.certificate_id, ticketId);
+  console.log(`✓ Public QR verification (ticket_id=${ticketId}) verified!`);
+
+  // 10. Delete Active Certificate Template (Admin)
+  console.log('\n[10] Testing DELETE /api/certificates/templates/:eventId...');
+  const delTmplRes = await mockRequest('DELETE', `/api/certificates/templates/${eventId}`, null, adminHeaders);
+  assert.strictEqual(delTmplRes.status, 200, `Delete certificate template failed: ${JSON.stringify(delTmplRes.data)}`);
+  const afterDelList = await mockRequest('GET', '/api/certificates/templates', null, adminHeaders);
+  assert.ok(!afterDelList.data.templates.some(t => t.event_id === eventId), 'Deleted certificate template must disappear from Active Certificates list');
+  const verifyAfterDel = await mockRequest('GET', `/api/certificates/verify/${encodeURIComponent(ticketId)}`);
+  assert.strictEqual(verifyAfterDel.status, 404, 'Deleted certificate should no longer verify publicly');
+  console.log('✓ Active certificate deletion & post-deletion revocation verified.');
 
   // Clean up test event
   await mockRequest('DELETE', `/api/events/${eventId}`, null, adminHeaders);

@@ -4780,6 +4780,39 @@ async function handleRequest(req, res) {
     });
   }
 
+  // --- DELETE /api/certificates/templates/:eventId (Delete Active/Draft Certificate Template - Admin) ---
+  if (req.method === 'DELETE' && pathname.startsWith('/api/certificates/templates/')) {
+    const eventIdOrTmplId = decodeURIComponent(pathname.replace('/api/certificates/templates/', '').trim());
+    const authUser = await getAuthUser(req);
+    if (!authUser || (authUser.role !== 'master_admin' && authUser.role !== 'admin')) {
+      return sendJson(res, 403, { ok: false, error: 'Access denied: Admin role required to delete certificates' });
+    }
+
+    await syncCertificateTemplatesFromStorage();
+    const tmplIdx = inMemoryCertificateTemplates.findIndex(
+      t => t.event_id === eventIdOrTmplId || t.id === eventIdOrTmplId
+    );
+    if (tmplIdx === -1) {
+      return sendJson(res, 404, { ok: false, error: 'Certificate template not found.' });
+    }
+
+    const [removed] = inMemoryCertificateTemplates.splice(tmplIdx, 1);
+    if (removed?.file_name) {
+      try {
+        const assetFile = path.join(CERT_ASSETS_DIR, path.basename(removed.file_name));
+        if (fs.existsSync(assetFile)) fs.unlinkSync(assetFile);
+      } catch (_e) {}
+    }
+
+    await syncCertificateTemplatesToStorage();
+    return sendJson(res, 200, {
+      ok: true,
+      deleted_id: removed?.id || null,
+      event_id: removed?.event_id || eventIdOrTmplId,
+      message: `Certificate configuration for "${removed?.event_title || eventIdOrTmplId}" removed successfully.`
+    });
+  }
+
   // --- POST /api/certificates/templates (Save or Update Certificate Template - Admin) ---
   if (req.method === 'POST' && pathname === '/api/certificates/templates') {
     const authUser = await getAuthUser(req);
@@ -4941,27 +4974,50 @@ async function handleRequest(req, res) {
 
   // --- GET /api/certificates/verify/:regId (Public Verification Endpoint for QR scans) ---
   if (req.method === 'GET' && pathname.startsWith('/api/certificates/verify/')) {
-    const regId = decodeURIComponent(pathname.replace('/api/certificates/verify/', '').trim());
-    await syncEventsFromStorage();
+    const code = decodeURIComponent(pathname.replace('/api/certificates/verify/', '').trim());
+    await syncEventsFromStorage({ bypassCache: true });
     await syncCertificateTemplatesFromStorage();
 
-    const reg = inMemoryEventRegistrations.find(r => r.id === regId);
-    if (!reg) {
+    let matchedReg = inMemoryEventRegistrations.find(r => r.id === code) || null;
+    let matchedAtt = null;
+
+    if (!matchedReg && code) {
+      for (const reg of inMemoryEventRegistrations) {
+        if (Array.isArray(reg.attendees)) {
+          const foundAtt = reg.attendees.find(a => a && a.ticket_id === code);
+          if (foundAtt) {
+            matchedReg = reg;
+            matchedAtt = foundAtt;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!matchedReg) {
       return sendJson(res, 404, {
         ok: false,
         verified: false,
-        error: 'Certificate registration ID not found or invalid'
+        error: 'Certificate registration ID or ticket ID not found or invalid'
       });
     }
 
-    const evt = inMemoryEvents.find(e => e.id === reg.event_id) || {};
-    const tmpl = inMemoryCertificateTemplates.find(t => t.event_id === reg.event_id);
+    const evt = inMemoryEvents.find(e => e.id === matchedReg.event_id) || {};
+    const tmpl = inMemoryCertificateTemplates.find(t => t.event_id === matchedReg.event_id);
+
+    if (!tmpl || String(tmpl.status || '').toUpperCase() !== 'PUBLISHED') {
+      return sendJson(res, 404, {
+        ok: false,
+        verified: false,
+        error: 'Certificate template is not published or has been deleted.'
+      });
+    }
 
     return sendJson(res, 200, {
       ok: true,
       verified: true,
-      certificate_id: reg.id,
-      recipient_name: reg.volunteer_name || 'Volunteer',
+      certificate_id: matchedAtt?.ticket_id || matchedReg.id,
+      recipient_name: matchedAtt?.name || matchedReg.volunteer_name || 'Volunteer',
       event_title: evt.title || tmpl?.event_title || 'TNV Event',
       event_date: evt.start_date || tmpl?.event_date || '',
       district: evt.district || tmpl?.event_district || 'Tamil Nadu',

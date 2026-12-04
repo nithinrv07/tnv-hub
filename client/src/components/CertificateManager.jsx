@@ -14,6 +14,8 @@ export default function CertificateManager({ initialTab = 'issue' }) {
   const [generating, setGenerating] = useState(false);
   const [generateProgress, setGenerateProgress] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -235,6 +237,39 @@ export default function CertificateManager({ initialTab = 'issue' }) {
       setError(err.message || 'Error saving template configuration.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Delete Certificate Template (Admin)
+  const handleDeleteTemplate = async () => {
+    if (!deleteTarget) return;
+    setDeletingId(deleteTarget.event_id);
+    setError('');
+    setSuccess('');
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`/api/certificates/templates/${encodeURIComponent(deleteTarget.event_id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Failed to delete certificate template.');
+      }
+      if (selectedEventId === deleteTarget.event_id) {
+        setTemplateImage(null);
+        setImageFile(null);
+        setCurrentTemplateStatus('DRAFT');
+        setPublishedAt(null);
+      }
+      setDeleteTarget(null);
+      setSuccess(data.message || 'Certificate template removed from active certificates.');
+      fetchActiveTemplates();
+      setTimeout(() => setSuccess(''), 3500);
+    } catch (err) {
+      setError(err.message || 'Error deleting certificate template.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -945,7 +980,7 @@ export default function CertificateManager({ initialTab = 'issue' }) {
                           ? new Date(t.published_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
                           : 'Not published'}
                       </td>
-                      <td className="py-3.5 px-4 text-right space-x-2">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -969,6 +1004,14 @@ export default function CertificateManager({ initialTab = 'issue' }) {
                         >
                           Download ZIP
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(t)}
+                          disabled={deletingId === t.event_id}
+                          className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs transition-colors disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -976,6 +1019,41 @@ export default function CertificateManager({ initialTab = 'issue' }) {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-4 flex items-center justify-center animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-red-200 text-center space-y-4">
+            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 mx-auto flex items-center justify-center text-xl">
+              🗑️
+            </div>
+            <div>
+              <h4 className="font-bold text-neutral-ink text-base font-display">Delete Certificate?</h4>
+              <p className="text-xs text-neutral-muted mt-1">
+                Remove the certificate template for <strong>{deleteTarget.event_title}</strong> from Active Certificates? Volunteers will no longer be able to download or verify it.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 text-xs font-semibold rounded-lg text-neutral-600 hover:bg-neutral-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={handleDeleteTemplate}
+                className="px-4 py-2 text-xs font-bold rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingId ? 'Deleting...' : 'Delete Certificate'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
