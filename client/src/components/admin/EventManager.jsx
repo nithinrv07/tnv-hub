@@ -2356,11 +2356,17 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
               <div className="lg:col-span-7 space-y-6">
                 <div className="bg-white rounded-2xl border border-brand-green-tint overflow-hidden shadow-xs">
                   {(detailEvent.image_url || detailEvent.banner_url) && (
-                    <div className="h-56 sm:h-72 w-full bg-neutral-100 border-b border-neutral-100">
+                    <div className="relative w-full max-h-[540px] bg-neutral-900 border-b border-neutral-100 overflow-hidden flex items-center justify-center">
+                      <img
+                        src={normalizeEventImageUrl(detailEvent.image_url || detailEvent.banner_url)}
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45"
+                      />
                       <img
                         src={normalizeEventImageUrl(detailEvent.image_url || detailEvent.banner_url)}
                         alt={detailEvent.title}
-                        className="w-full h-full object-cover"
+                        className="relative z-10 w-full max-h-[540px] object-contain"
                         onError={e => handleEventImageError(e, detailEvent.image_url || detailEvent.banner_url)}
                       />
                     </div>

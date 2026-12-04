@@ -163,6 +163,8 @@ export default function Events() {
   const [downloadingCert, setDownloadingCert] = useState(false);
   const certCanvasRef = useRef(null);
   const passHandledRef = useRef('');
+  const [detailScrollY, setDetailScrollY] = useState(0);
+  const [detailBannerHeight, setDetailBannerHeight] = useState(0);
 
   // Toast
   const [toast, setToast] = useState('');
@@ -260,6 +262,30 @@ export default function Events() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, [selectedEventId, registerModalEvent, checkoutModalEvent, certModalEvent]);
+
+  // Smooth scroll-linked banner resize on inline event details page (resizes cleanly and scrolls up without bounce)
+  useEffect(() => {
+    if (!selectedEventId) {
+      setDetailScrollY(0);
+      setDetailBannerHeight(0);
+      return;
+    }
+    setDetailScrollY(window.scrollY || 0);
+    setDetailBannerHeight(0);
+    let rafId = null;
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        setDetailScrollY(window.scrollY || 0);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [selectedEventId]);
 
   const showToast = (msg, event = null) => {
     setToast(msg);
@@ -970,15 +996,23 @@ export default function Events() {
                     isOngoing ? 'border-brand-green ring-2 ring-brand-green/20' : 'border-brand-green-tint'
                   }`}
                 >
-                  {/* Event Picture at top */}
-                  <div className="relative h-44 w-full bg-neutral-100 overflow-hidden shrink-0">
+                  {/* Event Picture at top (full uncropped banner with blurred ambient frame) */}
+                  <div className="relative h-52 sm:h-56 w-full bg-neutral-900 overflow-hidden shrink-0">
                     {photo ? (
-                      <img
-                        src={photo}
-                        alt={evt.title}
-                        className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
-                        onError={e => handleEventImageError(e, rawPhoto)}
-                      />
+                      <>
+                        <img
+                          src={photo}
+                          alt=""
+                          aria-hidden="true"
+                          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-45"
+                        />
+                        <img
+                          src={photo}
+                          alt={evt.title}
+                          className="relative z-10 w-full h-full object-contain transition-transform duration-500 hover:scale-[1.02]"
+                          onError={e => handleEventImageError(e, rawPhoto)}
+                        />
+                      </>
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-brand-green to-brand-green-dark flex flex-col items-center justify-center p-4 text-center">
                         <span className="text-white/80 font-display font-bold text-base uppercase tracking-wider">Tamil Nadu Volunteers</span>
@@ -986,7 +1020,7 @@ export default function Events() {
                       </div>
                     )}
 
-                    <div className="absolute top-3 left-3 flex items-center gap-2">
+                    <div className="absolute z-20 top-3 left-3 flex items-center gap-2">
                       <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold shadow-xs ${
                         isOngoing
                           ? 'bg-emerald-600 text-white'
@@ -999,7 +1033,7 @@ export default function Events() {
                       </span>
                     </div>
 
-                    <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                    <div className="absolute z-20 top-3 right-3 flex items-center gap-1.5">
                       {evt.status !== 'Completed' && (
                         evt.is_checkout_open ? (
                           <button
@@ -2133,30 +2167,58 @@ export default function Events() {
             </div>
 
             <div className="bg-white rounded-2xl border border-brand-green-tint shadow-sm overflow-hidden">
-              {/* Hero Banner */}
-              <div className="relative h-64 sm:h-80 lg:h-96 w-full bg-neutral-900">
-                {selectedEvent.image_url || selectedEvent.banner_url ? (
-                  <img
-                    src={normalizeEventImageUrl(selectedEvent.image_url || selectedEvent.banner_url)}
-                    alt={selectedEvent.title}
-                    className="w-full h-full object-cover"
-                    onError={e => handleEventImageError(e, selectedEvent.image_url || selectedEvent.banner_url)}
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-r from-brand-green-dark to-brand-green flex items-center justify-center p-6 text-center">
-                    <span className="text-white text-2xl font-bold font-display uppercase tracking-wider">{selectedEvent.title}</span>
+              {/* Hero Banner: shows full uploaded image uncropped, resizes smoothly and scrolls up on scroll */}
+              {(() => {
+                const bannerSrc = normalizeEventImageUrl(selectedEvent.image_url || selectedEvent.banner_url);
+                const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
+                const fullH = detailBannerHeight || Math.min(540, Math.round(viewportH * 0.72));
+                const minH = Math.min(fullH, 200);
+                const dynamicH = Math.max(minH, Math.round(fullH - detailScrollY * 0.42));
+                return (
+                  <div
+                    className="relative w-full bg-neutral-900 overflow-hidden will-change-[height]"
+                    style={{ height: `${dynamicH}px` }}
+                  >
+                    {selectedEvent.image_url || selectedEvent.banner_url ? (
+                      <>
+                        <img
+                          src={bannerSrc}
+                          alt=""
+                          aria-hidden="true"
+                          className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45"
+                        />
+                        <img
+                          src={bannerSrc}
+                          alt={selectedEvent.title}
+                          onLoad={(e) => {
+                            const imgEl = e.currentTarget;
+                            const wrapW = imgEl.parentElement?.clientWidth || 960;
+                            if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+                              const targetH = Math.round(wrapW * (imgEl.naturalHeight / imgEl.naturalWidth));
+                              setDetailBannerHeight(Math.max(220, Math.min(targetH, Math.round(viewportH * 0.78))));
+                            }
+                          }}
+                          onError={e => handleEventImageError(e, selectedEvent.image_url || selectedEvent.banner_url)}
+                          className="relative z-10 w-full h-full object-contain"
+                        />
+                      </>
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-r from-brand-green-dark to-brand-green flex items-center justify-center p-6 text-center">
+                        <span className="text-white text-2xl font-bold font-display uppercase tracking-wider">{selectedEvent.title}</span>
+                      </div>
+                    )}
+                    <div className="absolute z-20 bottom-4 left-6 flex flex-wrap items-center gap-2">
+                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-white text-neutral-ink shadow-sm">
+                        📍 {selectedEvent.district}
+                      </span>
+                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-black/70 text-white backdrop-blur-xs">
+                        👥 {selectedEvent.registered_count || 0}
+                        {selectedEvent.capacity > 0 ? ` / ${selectedEvent.capacity}` : ''} registered
+                      </span>
+                    </div>
                   </div>
-                )}
-                <div className="absolute bottom-4 left-6 flex flex-wrap items-center gap-2">
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-white text-neutral-ink shadow-sm">
-                    📍 {selectedEvent.district}
-                  </span>
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-black/70 text-white backdrop-blur-xs">
-                    👥 {selectedEvent.registered_count || 0}
-                    {selectedEvent.capacity > 0 ? ` / ${selectedEvent.capacity}` : ''} registered
-                  </span>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Body */}
               <div className="p-6 sm:p-8 space-y-6">
