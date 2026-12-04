@@ -243,12 +243,13 @@ export default function CertificateManager({ initialTab = 'issue' }) {
   // Delete Certificate Template (Admin)
   const handleDeleteTemplate = async () => {
     if (!deleteTarget) return;
-    setDeletingId(deleteTarget.event_id);
+    const targetKey = deleteTarget.id || deleteTarget.event_id;
+    setDeletingId(targetKey);
     setError('');
     setSuccess('');
     try {
       const token = getAuthToken();
-      const res = await fetch(`/api/certificates/templates/${encodeURIComponent(deleteTarget.event_id)}`, {
+      const res = await fetch(`/api/certificates/templates/${encodeURIComponent(targetKey)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -262,9 +263,10 @@ export default function CertificateManager({ initialTab = 'issue' }) {
         setCurrentTemplateStatus('DRAFT');
         setPublishedAt(null);
       }
+      setActiveTemplates(prev => prev.filter(item => item.id !== deleteTarget.id && item.event_id !== deleteTarget.event_id));
       setDeleteTarget(null);
       setSuccess(data.message || 'Certificate template removed from active certificates.');
-      fetchActiveTemplates();
+      await fetchActiveTemplates();
       setTimeout(() => setSuccess(''), 3500);
     } catch (err) {
       setError(err.message || 'Error deleting certificate template.');
@@ -917,10 +919,10 @@ export default function CertificateManager({ initialTab = 'issue' }) {
               onClick={fetchActiveTemplates}
               className="text-xs font-bold text-brand-green hover:text-brand-green-dark px-3 py-1.5 hover:bg-neutral-50 border border-neutral-200 rounded-lg transition-colors inline-flex items-center gap-1.5"
             >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h5M20 20v-5h-5M5.64 17.36A9 9 0 1018.36 6.64" />
+              <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
               </svg>
-              Refresh
+              <span>Refresh</span>
             </button>
           </div>
 
@@ -1010,7 +1012,7 @@ export default function CertificateManager({ initialTab = 'issue' }) {
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(t)}
-                          disabled={deletingId === t.event_id}
+                          disabled={deletingId === (t.id || t.event_id)}
                           className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs transition-colors disabled:opacity-50"
                         >
                           Delete

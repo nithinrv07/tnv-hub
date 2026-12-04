@@ -227,6 +227,7 @@ const inMemoryEvents = [];
 const inMemoryEventRegistrations = [];
 const deletedTaskIds = new Set();
 const deletedEventIds = new Set();
+const deletedCertificateIds = new Set();
 const inMemoryCertificateTemplates = [];
 
 // Helper: dynamic event status resolution based on IST date/time
@@ -496,18 +497,36 @@ async function syncEventsToStorage() {
   } catch (_e) {}
 }
 
-async function syncCertificateTemplatesFromStorage() {
+async function syncCertificateTemplatesFromStorage({ bypassCache = true } = {}) {
   try {
-    const snap = await supabaseBridge.getSupabaseSnapshot('sync_certificates');
+    const snap = await supabaseBridge.getSupabaseSnapshot('sync_certificates', { bypassCache });
+    if (snap && Array.isArray(snap.deleted)) {
+      snap.deleted.forEach(id => deletedCertificateIds.add(id));
+    }
     const list = Array.isArray(snap) ? snap : (snap && Array.isArray(snap.items) ? snap.items : null);
-    if (list && list.length > 0) {
-      mergeListById(inMemoryCertificateTemplates, list);
-    } else {
+    if (Array.isArray(list)) {
+      // Authoritative snapshot from Supabase: merge live entries & purge tombstones
+      mergeListById(inMemoryCertificateTemplates, list, deletedCertificateIds);
+      const snapshotIds = new Set(list.map(item => item && item.id).filter(Boolean));
+      for (let i = inMemoryCertificateTemplates.length - 1; i >= 0; i--) {
+        const tmpl = inMemoryCertificateTemplates[i];
+        if (!tmpl || deletedCertificateIds.has(tmpl.id) || (snap && snap.items && !snapshotIds.has(tmpl.id))) {
+          inMemoryCertificateTemplates.splice(i, 1);
+        }
+      }
+    } else if (!snap) {
       const localJson = path.join(__dirname, 'data', 'certificate_templates.json');
       if (fs.existsSync(localJson)) {
         const fileContent = JSON.parse(fs.readFileSync(localJson, 'utf8') || '[]');
         if (Array.isArray(fileContent) && fileContent.length > 0) {
-          mergeListById(inMemoryCertificateTemplates, fileContent);
+          mergeListById(inMemoryCertificateTemplates, fileContent, deletedCertificateIds);
+        }
+      }
+    }
+    if (deletedCertificateIds.size > 0) {
+      for (let i = inMemoryCertificateTemplates.length - 1; i >= 0; i--) {
+        if (inMemoryCertificateTemplates[i] && deletedCertificateIds.has(inMemoryCertificateTemplates[i].id)) {
+          inMemoryCertificateTemplates.splice(i, 1);
         }
       }
     }
@@ -517,7 +536,8 @@ async function syncCertificateTemplatesFromStorage() {
 async function syncCertificateTemplatesToStorage() {
   try {
     await supabaseBridge.saveSupabaseSnapshot('sync_certificates', {
-      items: inMemoryCertificateTemplates
+      items: inMemoryCertificateTemplates,
+      deleted: Array.from(deletedCertificateIds)
     });
     const localJson = path.join(__dirname, 'data', 'certificate_templates.json');
     fs.writeFileSync(localJson, JSON.stringify(inMemoryCertificateTemplates, null, 2), 'utf8');
@@ -4815,20 +4835,24 @@ async function handleRequest(req, res) {
       return sendJson(res, 403, { ok: false, error: 'Access denied: Admin role required to delete certificates' });
     }
 
-    await syncCertificateTemplatesFromStorage();
-    const tmplIdx = inMemoryCertificateTemplates.findIndex(
-      t => t.event_id === eventIdOrTmplId || t.id === eventIdOrTmplId
-    );
-    if (tmplIdx === -1) {
-      return sendJson(res, 404, { ok: false, error: 'Certificate template not found.' });
+    await syncCertificateTemplatesFromStorage({ bypassCache: true });
+    let removed = null;
+    for (let i = inMemoryCertificateTemplates.length - 1; i >= 0; i--) {
+      const t = inMemoryCertificateTemplates[i];
+      if (t && (t.id === eventIdOrTmplId || t.event_id === eventIdOrTmplId)) {
+        const [spliced] = inMemoryCertificateTemplates.splice(i, 1);
+        if (!removed) removed = spliced;
+        if (spliced?.id) deletedCertificateIds.add(spliced.id);
+        if (spliced?.file_name) {
+          try {
+            const assetFile = path.join(CERT_ASSETS_DIR, path.basename(spliced.file_name));
+            if (fs.existsSync(assetFile)) fs.unlinkSync(assetFile);
+          } catch (_e) {}
+        }
+      }
     }
-
-    const [removed] = inMemoryCertificateTemplates.splice(tmplIdx, 1);
-    if (removed?.file_name) {
-      try {
-        const assetFile = path.join(CERT_ASSETS_DIR, path.basename(removed.file_name));
-        if (fs.existsSync(assetFile)) fs.unlinkSync(assetFile);
-      } catch (_e) {}
+    if (!removed) {
+      return sendJson(res, 404, { ok: false, error: 'Certificate template not found.' });
     }
 
     await syncCertificateTemplatesToStorage();
@@ -4916,6 +4940,7 @@ async function handleRequest(req, res) {
         } else {
           inMemoryCertificateTemplates.push(templateRecord);
         }
+        deletedCertificateIds.delete(templateRecord.id);
 
         await syncCertificateTemplatesToStorage();
 
