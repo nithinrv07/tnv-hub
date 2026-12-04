@@ -13,6 +13,7 @@ const NAV = [
   { label: 'Contact', href: '/#contact' },
   { label: 'Events', to: '/events' },
   { label: 'Campaigns', to: '/campaigns' },
+  { label: 'Workshop', href: 'https://tnv-workshop.vercel.app', external: true },
   { label: 'Donate', to: '/donate' },
   { label: 'Feedback', to: '/feedback' }
 ];
@@ -23,6 +24,13 @@ function NavItem({ item, onClick, className }) {
       <NavLink to={item.to} onClick={onClick} className={className}>
         {item.label}
       </NavLink>
+    );
+  }
+  if (item.external) {
+    return (
+      <a href={item.href} onClick={onClick} className={className}>
+        {item.label}
+      </a>
     );
   }
   // Section links stay in the app; AppShell scrolls to the section after navigating
