@@ -915,9 +915,12 @@ export default function CertificateManager({ initialTab = 'issue' }) {
             <button
               type="button"
               onClick={fetchActiveTemplates}
-              className="text-xs font-bold text-brand-green hover:text-brand-green-dark p-2 hover:bg-neutral-50 rounded-lg transition-colors flex items-center gap-1"
+              className="text-xs font-bold text-brand-green hover:text-brand-green-dark px-3 py-1.5 hover:bg-neutral-50 border border-neutral-200 rounded-lg transition-colors inline-flex items-center gap-1.5"
             >
-              🔄 Refresh
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h5M20 20v-5h-5M5.64 17.36A9 9 0 1018.36 6.64" />
+              </svg>
+              Refresh
             </button>
           </div>
 
@@ -1026,8 +1029,10 @@ export default function CertificateManager({ initialTab = 'issue' }) {
       {deleteTarget && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-4 flex items-center justify-center animate-fade-in">
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-red-200 text-center space-y-4">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 mx-auto flex items-center justify-center text-xl">
-              🗑️
+            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 mx-auto flex items-center justify-center">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
             </div>
             <div>
               <h4 className="font-bold text-neutral-ink text-base font-display">Delete Certificate?</h4>
