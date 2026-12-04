@@ -784,17 +784,9 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                   <button
                     type="button"
                     onClick={() => handlePreviewCertificate(cert)}
-                    className="flex-1 py-1.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold transition-colors text-center"
+                    className="w-full py-1.5 rounded-lg bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold transition-colors shadow-xs text-center flex items-center justify-center gap-1.5"
                   >
-                    Preview
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadCertificate(cert)}
-                    disabled={downloadingCertId === cert.event_id}
-                    className="flex-1 py-1.5 rounded-lg bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold transition-colors shadow-xs text-center flex items-center justify-center gap-1"
-                  >
-                    {downloadingCertId === cert.event_id ? 'Generating...' : 'Download (PNG)'}
+                    Preview &amp; Download Certificate
                   </button>
                 </div>
               </div>
@@ -896,17 +888,9 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
                           <button
                             type="button"
                             onClick={() => handlePreviewCertificate(certByEventId.get(evt.id))}
-                            className="px-2 py-1 rounded-md bg-white hover:bg-neutral-100 text-neutral-800 text-[0.6875rem] font-bold border border-neutral-200 shadow-xs transition-colors"
-                          >
-                            Preview
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadCertificate(certByEventId.get(evt.id))}
-                            disabled={downloadingCertId === evt.id}
                             className="px-2.5 py-1 rounded-md bg-brand-green hover:bg-brand-green-dark text-white text-[0.6875rem] font-bold shadow-xs transition-colors"
                           >
-                            {downloadingCertId === evt.id ? 'Generating...' : 'Download (PNG)'}
+                            Preview &amp; Download
                           </button>
                         </div>
                       </div>
@@ -5154,20 +5138,9 @@ export default function Dashboard() {
                           <button
                             type="button"
                             onClick={() => handleOverviewPreviewCertificate(cert)}
-                            className="flex-1 py-2 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold transition-colors text-center"
+                            className="w-full py-2 rounded-lg bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold transition-colors shadow-xs text-center flex items-center justify-center gap-1.5"
                           >
-                            Preview
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOverviewDownloadCertificate(cert)}
-                            disabled={overviewDownloadingCertId === cert.event_id}
-                            className="flex-1 py-2 rounded-lg bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold transition-colors shadow-xs text-center flex items-center justify-center gap-1.5"
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                            </svg>
-                            <span>{overviewDownloadingCertId === cert.event_id ? 'Generating...' : 'Download (PNG)'}</span>
+                            Preview &amp; Download Certificate
                           </button>
                         </div>
                       </div>

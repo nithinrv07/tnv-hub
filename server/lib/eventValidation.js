@@ -4,6 +4,32 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const INDIAN_MOBILE_RE = /^[6-9]\d{9}$/;
 const HAS_LETTER_RE = /[A-Za-z]/;
 
+const PARTICIPANT_CATEGORIES = [
+  'Student',
+  'Working',
+  'Self-Employed / Business',
+  'Homemaker',
+  'Retired',
+  'Job Seeker / Unemployed',
+  'Other'
+];
+
+function normalizeParticipantCategory(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const low = raw.toLowerCase();
+  const exact = PARTICIPANT_CATEGORIES.find(c => c.toLowerCase() === low);
+  if (exact) return exact;
+  if (low.includes('student') || low.includes('college') || low.includes('school')) return 'Student';
+  if (low === 'employed' || low.includes('working')) return 'Working';
+  if (low.includes('self') || low.includes('business') || low.includes('freelance') || low.includes('entrepreneur')) return 'Self-Employed / Business';
+  if (low.includes('home') || low.includes('housewife')) return 'Homemaker';
+  if (low.includes('retire')) return 'Retired';
+  if (low.includes('unemploy') || low.includes('job seek') || low.includes('fresher')) return 'Job Seeker / Unemployed';
+  if (low === 'other' || low === 'others') return 'Other';
+  return null;
+}
+
 function todayIST() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
@@ -291,13 +317,19 @@ function validateRegistrationInput(input = {}) {
     fieldErrors.address = 'Address must be between 5 and 500 characters if provided.';
   }
 
+  const rawCategory = String(input.participant_category ?? input.category ?? '').trim();
+  if (rawCategory && normalizeParticipantCategory(rawCategory) === null) {
+    fieldErrors.category = `Select a valid category (${PARTICIPANT_CATEGORIES.join(', ')}).`;
+  }
+
   const rawExtra = Array.isArray(input.extra_members) ? input.extra_members : [];
   rawExtra.forEach((m, idx) => {
     if (!m) return;
     const mName = String(m.name ?? '').trim();
     const mPhone = String(m.phone ?? '').trim();
     const mEmail = String(m.email ?? '').trim();
-    if (!mName && !mPhone && !mEmail) return;
+    const mCat = String(m.category ?? m.participant_category ?? '').trim();
+    if (!mName && !mPhone && !mEmail && !mCat) return;
 
     if (!mName || mName.length < 2 || !HAS_LETTER_RE.test(mName)) {
       fieldErrors[`extra_members.${idx}.name`] = `Accompanying member #${idx + 1} full name (min 2 letters) is required.`;
@@ -308,6 +340,9 @@ function validateRegistrationInput(input = {}) {
     }
     if (mEmail && !isValidEmail(mEmail)) {
       fieldErrors[`extra_members.${idx}.email`] = `Accompanying member #${idx + 1} has an invalid email address.`;
+    }
+    if (mCat && normalizeParticipantCategory(mCat) === null) {
+      fieldErrors[`extra_members.${idx}.category`] = `Accompanying member #${idx + 1} has an invalid category.`;
     }
   });
 
@@ -332,5 +367,7 @@ module.exports = {
   isValidDateStr,
   isValidTimeStr,
   validateEventCreateOrUpdate,
-  validateRegistrationInput
+  validateRegistrationInput,
+  PARTICIPANT_CATEGORIES,
+  normalizeParticipantCategory
 };

@@ -1,5 +1,4 @@
 ﻿import { Fragment, useState, useEffect, useMemo } from 'react';
-import * as XLSX from 'xlsx';
 import {
   getEvents,
   createEvent,
@@ -37,6 +36,10 @@ import {
   handleEventImageError
 } from '../../lib/image.js';
 import { generateEventReportPdf } from '../../lib/eventReportPdf.js';
+import {
+  exportParticipantsAsExcel,
+  exportParticipantsAsPdf
+} from '../../lib/participantExport.js';
 import OrganiserSearchInput from '../OrganiserSearchInput.jsx';
 import Spinner from '../Spinner.jsx';
 
@@ -337,8 +340,8 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     return () => clearInterval(timer);
   }, [rosterEvent?.id]);
 
-  // Export registered attendees (1 row per person including accompanying) for an event
-  const handleExportParticipants = async (evt, format = 'csv', preloadedParticipants = null) => {
+  // Export registered attendees (1 row per person including accompanying) using standardized Excel/PDF layout
+  const handleExportParticipants = async (evt, format = 'xlsx', preloadedParticipants = null) => {
     let list = Array.isArray(preloadedParticipants) ? preloadedParticipants : null;
     if (!list) {
       const res = await getEventParticipants(evt.id, null, { fresh: true });
@@ -349,58 +352,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       list = res.data.participants;
     }
 
-    const rows = [];
-    list.forEach(reg => {
-      const attList = Array.isArray(reg.attendees) && reg.attendees.length > 0
-        ? reg.attendees
-        : [{
-            ticket_id: `tkt-${reg.id}`,
-            name: reg.volunteer_name,
-            phone: reg.volunteer_phone,
-            email: reg.volunteer_email,
-            emergency_phone: reg.emergency_phone || '',
-            is_primary: true,
-            checked_in: reg.status === 'ATTENDED' || Boolean(reg.checked_in)
-          }];
+    const exportedCount = format === 'pdf'
+      ? exportParticipantsAsPdf(evt, list)
+      : exportParticipantsAsExcel(evt, list);
 
-      attList.forEach(att => {
-        rows.push({
-          'Event Title': evt.title || '',
-          'Registration ID': reg.id || '',
-          'Ticket ID': att.ticket_id || '',
-          'Attendee Type': att.is_primary ? 'Primary Registrant' : `Accompanying (${reg.volunteer_name || 'Primary'})`,
-          'Name': att.name || '',
-          'Phone Number': att.phone || reg.volunteer_phone || '',
-          'Email ID': att.email || reg.volunteer_email || '',
-          'Emergency Phone': att.emergency_phone || reg.emergency_phone || '',
-          'District': reg.district || '',
-          'Address': reg.address || '',
-          'Registered At': reg.registered_at ? new Date(reg.registered_at).toLocaleString('en-IN') : '',
-          'Check-In Status': att.checked_in ? 'Checked In' : 'Pending',
-          'Checked In At': att.checked_in_at ? new Date(att.checked_in_at).toLocaleString('en-IN') : '',
-          'Checked Out': att.checked_out ? 'Yes' : 'No',
-          'Rating': att.rating || ''
-        });
-      });
-    });
-
-    if (rows.length === 0) {
+    if (!exportedCount) {
       showToast('No registered attendees to export yet.');
       return;
     }
-
-    const safeTitle = (evt.title || evt.id || 'event').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40);
-    const stamp = new Date().toISOString().slice(0, 10);
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Participants');
-
-    if (format === 'xlsx') {
-      XLSX.writeFile(workbook, `TNV_${safeTitle}_Participants_${stamp}.xlsx`);
-    } else {
-      XLSX.writeFile(workbook, `TNV_${safeTitle}_Participants_${stamp}.csv`, { bookType: 'csv' });
-    }
-    showToast(`Exported ${rows.length} attendee record(s) as ${format.toUpperCase()}.`);
+    showToast(`Exported ${exportedCount} attendee record(s) as ${format.toUpperCase()}.`);
   };
 
   // Sync initialStatusFilter if prop changes
@@ -852,17 +812,17 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
             )}
             <button
               type="button"
-              onClick={() => handleExportParticipants(rosterEvent, 'csv', rosterParticipants)}
-              className="px-3.5 py-2 text-xs font-bold rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 transition-colors"
-            >
-              Export CSV
-            </button>
-            <button
-              type="button"
               onClick={() => handleExportParticipants(rosterEvent, 'xlsx', rosterParticipants)}
               className="px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
             >
               Export Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportParticipants(rosterEvent, 'pdf', rosterParticipants)}
+              className="px-3.5 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-colors"
+            >
+              Export PDF
             </button>
             <button
               type="button"
@@ -1127,6 +1087,11 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                             <td className="py-3 px-4 font-semibold text-neutral-ink">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span>{p.volunteer_name}</span>
+                                {(p.participant_category || primaryAtt?.participant_category) && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    {p.participant_category || primaryAtt?.participant_category}
+                                  </span>
+                                )}
                                 {accompanying.length > 0 && (
                                   <button
                                     type="button"
@@ -1199,7 +1164,14 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                                   {accompanying.map((att, ai) => (
                                     <div key={att.ticket_id || ai} className="p-3 rounded-xl bg-white border border-indigo-200 flex items-center justify-between gap-2 text-xs">
                                       <div className="space-y-0.5 min-w-0">
-                                        <div className="font-bold text-neutral-ink truncate">{att.name}</div>
+                                        <div className="font-bold text-neutral-ink truncate">
+                                          {att.name}
+                                          {att.participant_category && (
+                                            <span className="ml-1.5 inline-flex px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[0.5625rem] font-semibold border border-emerald-200">
+                                              {att.participant_category}
+                                            </span>
+                                          )}
+                                        </div>
                                         <div className="text-neutral-600">📱 {att.phone || '—'}</div>
                                         <div className="text-neutral-500 truncate">✉️ {att.email || '—'}</div>
                                         {att.ticket_id && (

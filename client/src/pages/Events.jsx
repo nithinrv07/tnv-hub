@@ -14,6 +14,7 @@ import {
   TN_DISTRICTS,
   EVENT_CATEGORIES,
   EVENT_DEPARTMENTS,
+  PARTICIPANT_CATEGORIES,
   matchesCategory,
   matchesDepartment
 } from '../lib/eventCategories.js';
@@ -23,7 +24,9 @@ import {
 } from '../lib/image.js';
 import {
   validateRegistrationForm,
-  validateLookupPhoneOrTicket
+  validateLookupPhoneOrTicket,
+  validateCheckoutFeedback,
+  normalizeParticipantCategory
 } from '../lib/eventValidation.js';
 import { getToken } from '../lib/session.js';
 import { getCurrentUser } from '../lib/authService.js';
@@ -98,6 +101,7 @@ export default function Events() {
     phone: '',
     email: '',
     district: '',
+    category: '',
     emergency_phone: '',
     address: '',
     extra_members: []
@@ -137,8 +141,9 @@ export default function Events() {
   const [checkoutFieldError, setCheckoutFieldError] = useState('');
   const [checkoutMultipleAttendees, setCheckoutMultipleAttendees] = useState(null);
   const [checkoutSelectedTicketId, setCheckoutSelectedTicketId] = useState('');
-  const [checkoutRating, setCheckoutRating] = useState(5);
+  const [checkoutRating, setCheckoutRating] = useState(1);
   const [checkoutFeedback, setCheckoutFeedback] = useState('');
+  const [checkoutFeedbackError, setCheckoutFeedbackError] = useState('');
   const [submittingCheckout, setSubmittingCheckout] = useState(false);
   const [checkoutSuccessMsg, setCheckoutSuccessMsg] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
@@ -151,6 +156,9 @@ export default function Events() {
   const [certSelectedTicketId, setCertSelectedTicketId] = useState('');
   const [lookingUpCert, setLookingUpCert] = useState(false);
   const [certResult, setCertResult] = useState(null);
+  const [certPreviewUrl, setCertPreviewUrl] = useState('');
+  const [loadingCertPreview, setLoadingCertPreview] = useState(false);
+  const [certPreviewError, setCertPreviewError] = useState('');
   const [certError, setCertError] = useState('');
   const [downloadingCert, setDownloadingCert] = useState(false);
   const certCanvasRef = useRef(null);
@@ -295,12 +303,14 @@ export default function Events() {
       return;
     }
     const profile = user?.profile || {};
+    const mappedCat = normalizeParticipantCategory(profile.work_study_status || '') || '';
     setIsMemberRegMode(true);
     setRegForm({
       name: profile.full_name || user?.full_name || '',
       phone: profile.phone || '',
       email: profile.email || '',
       district: profile.district_name || '',
+      category: mappedCat,
       emergency_phone: '',
       address: profile.address || '',
       extra_members: []
@@ -322,6 +332,7 @@ export default function Events() {
       phone: '',
       email: '',
       district: '',
+      category: '',
       emergency_phone: '',
       address: '',
       extra_members: []
@@ -335,11 +346,35 @@ export default function Events() {
     setRegisterModalEvent(evt);
   };
 
+  const openCheckoutView = (evt) => {
+    setCheckoutModalEvent(evt);
+    setCheckoutSuccessMsg('');
+    setCheckoutError('');
+    setCheckoutFieldError('');
+    setCheckoutFeedbackError('');
+    setCheckoutRating(1);
+    setCheckoutFeedback('');
+    setCheckoutMultipleAttendees(null);
+    setCheckoutSelectedTicketId('');
+  };
+
+  const openCertificateView = (evt, prefillPhone = '') => {
+    setCertModalEvent(evt);
+    setCertPhone(prefillPhone);
+    setCertFieldError('');
+    setCertError('');
+    setCertResult(null);
+    setCertPreviewUrl('');
+    setCertPreviewError('');
+    setCertMultipleAttendees(null);
+    setCertSelectedTicketId('');
+  };
+
   // Add extra accompanying attendee
   const handleAddExtraMember = () => {
     setRegForm(prev => ({
       ...prev,
-      extra_members: [...prev.extra_members, { name: '', phone: '', email: '' }]
+      extra_members: [...prev.extra_members, { name: '', phone: '', email: '', category: '' }]
     }));
   };
 
@@ -433,6 +468,8 @@ export default function Events() {
       phone: regForm.phone.trim(),
       email: regForm.email.trim(),
       district: regForm.district.trim(),
+      category: regForm.category,
+      participant_category: regForm.category,
       emergency_phone: regForm.emergency_phone.trim(),
       address: regForm.address.trim(),
       extra_members: regForm.extra_members.filter(m => m.name && m.name.trim())
@@ -476,9 +513,17 @@ export default function Events() {
       }
     }
 
+    const fbCheck = validateCheckoutFeedback(checkoutFeedback);
+    if (!fbCheck.ok) {
+      setCheckoutFeedbackError(fbCheck.error);
+      setCheckoutError(fbCheck.error);
+      return;
+    }
+
     setSubmittingCheckout(true);
     setCheckoutError('');
     setCheckoutFieldError('');
+    setCheckoutFeedbackError('');
     setCheckoutSuccessMsg('');
 
     const res = await submitCheckout(checkoutModalEvent.id, {
@@ -555,69 +600,101 @@ export default function Events() {
     }
   };
 
-  // Canvas Certificate PNG Generator & Downloader
+  // Render personalized Certificate PNG (template background + volunteer name + verification QR)
+  const composeCertificateDataUrl = async (certData) => {
+    const tmpl = certData?.template;
+    if (!tmpl) return '';
+    const attendeeName = certData.attendee?.name || 'Volunteer';
+    const bgUrl = normalizeEventImageUrl(tmpl.image_url || tmpl.background_image_url);
+    if (!bgUrl) throw new Error('Certificate background template not available.');
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('Failed to load certificate template image'));
+      img.src = bgUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 1200;
+    canvas.height = img.naturalHeight || 850;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas context unavailable');
+
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const namePos = tmpl.name_position || { x: 50, y: 50, fontSize: 28, fontColor: '#1a1a1a' };
+    const pixelX = ((namePos.x || 50) / 100) * canvas.width;
+    const pixelY = ((namePos.y || 50) / 100) * canvas.height;
+    const fontSize = Math.round((namePos.fontSize || 28) * (canvas.width / 1200));
+
+    ctx.font = `bold ${fontSize}px "Plus Jakarta Sans", Georgia, serif`;
+    ctx.fillStyle = namePos.fontColor || '#1a1a1a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(attendeeName, pixelX, pixelY);
+
+    const qrPos = tmpl.qr_position || { x: 85, y: 80, size: 70 };
+    const qrPixelX = ((qrPos.x || 85) / 100) * canvas.width;
+    const qrPixelY = ((qrPos.y || 80) / 100) * canvas.height;
+    const qrPixelSize = Math.round((qrPos.size || 70) * (canvas.width / 1200));
+
+    const verificationUrl = `${window.location.origin}/verify/certificate/${encodeURIComponent(certData.attendee?.ticket_id || certData.event?.id || 'TNV')}`;
+    const qrDataUrl = await QRCode.toDataURL(verificationUrl, {
+      margin: 1,
+      width: qrPixelSize,
+      color: { dark: '#043424', light: '#ffffff' }
+    });
+    const qrImg = new Image();
+    await new Promise((resolve) => {
+      qrImg.onload = resolve;
+      qrImg.src = qrDataUrl;
+    });
+    ctx.drawImage(qrImg, qrPixelX - qrPixelSize / 2, qrPixelY - qrPixelSize / 2, qrPixelSize, qrPixelSize);
+
+    return canvas.toDataURL('image/png');
+  };
+
+  // Auto-generate personalized certificate preview whenever certResult changes so user views it before downloading
+  useEffect(() => {
+    let cancelled = false;
+    if (!certResult) {
+      setCertPreviewUrl('');
+      setCertPreviewError('');
+      setLoadingCertPreview(false);
+      return;
+    }
+    setLoadingCertPreview(true);
+    setCertPreviewError('');
+    setCertPreviewUrl('');
+    composeCertificateDataUrl(certResult)
+      .then((url) => {
+        if (!cancelled) {
+          setCertPreviewUrl(url);
+          setLoadingCertPreview(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setCertPreviewError(err?.message || 'Unable to preview personalized certificate.');
+          setLoadingCertPreview(false);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [certResult]);
+
+  // Canvas Certificate PNG Downloader (uses already-rendered preview when ready)
   const handleDownloadCertificate = async () => {
     if (!certResult || !certResult.template) return;
     setDownloadingCert(true);
     try {
-      const tmpl = certResult.template;
       const attendeeName = certResult.attendee?.name || 'Volunteer';
-      const bgUrl = tmpl.image_url || tmpl.background_image_url;
-      if (!bgUrl) {
-        showToast('Certificate background template not available.');
+      const dataUrl = certPreviewUrl || await composeCertificateDataUrl(certResult);
+      if (!dataUrl) {
+        showToast('Certificate preview not ready yet.');
         return;
       }
-
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = () => reject(new Error('Failed to load certificate template image'));
-        img.src = bgUrl;
-      });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth || 1200;
-      canvas.height = img.naturalHeight || 850;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      // 1. Draw template background
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-      // 2. Draw attendee name
-      const namePos = tmpl.name_position || { x: 50, y: 50, fontSize: 28, fontColor: '#1a1a1a' };
-      const pixelX = ((namePos.x || 50) / 100) * canvas.width;
-      const pixelY = ((namePos.y || 50) / 100) * canvas.height;
-      const fontSize = Math.round((namePos.fontSize || 28) * (canvas.width / 1200));
-
-      ctx.font = `bold ${fontSize}px "Plus Jakarta Sans", Georgia, serif`;
-      ctx.fillStyle = namePos.fontColor || '#1a1a1a';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(attendeeName, pixelX, pixelY);
-
-      // 3. Draw QR code pointing to certificate verification
-      const qrPos = tmpl.qr_position || { x: 85, y: 80, size: 70 };
-      const qrPixelX = ((qrPos.x || 85) / 100) * canvas.width;
-      const qrPixelY = ((qrPos.y || 80) / 100) * canvas.height;
-      const qrPixelSize = Math.round((qrPos.size || 70) * (canvas.width / 1200));
-
-      const verificationUrl = `${window.location.origin}/verify/certificate/${encodeURIComponent(certResult.attendee?.ticket_id || certResult.event?.id || 'TNV')}`;
-      const qrDataUrl = await QRCode.toDataURL(verificationUrl, {
-        margin: 1,
-        width: qrPixelSize,
-        color: { dark: '#043424', light: '#ffffff' }
-      });
-      const qrImg = new Image();
-      await new Promise((resolve) => {
-        qrImg.onload = resolve;
-        qrImg.src = qrDataUrl;
-      });
-      ctx.drawImage(qrImg, qrPixelX - qrPixelSize / 2, qrPixelY - qrPixelSize / 2, qrPixelSize, qrPixelSize);
-
-      // Trigger download
-      const dataUrl = canvas.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = dataUrl;
       a.download = `TNV_Certificate_${attendeeName.replace(/[^a-zA-Z0-9]/g, '_')}.png`;
@@ -921,7 +998,40 @@ export default function Events() {
                       </span>
                     </div>
 
-                    <div className="absolute top-3 right-3">
+                    <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                      {evt.status !== 'Completed' && (
+                        evt.is_checkout_open ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCheckoutView(evt);
+                            }}
+                            className="p-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 ring-2 ring-white shadow-md transition-transform hover:scale-105"
+                            title="Checkout Open · Rate & Checkout"
+                            aria-label={`Checkout & Rate for ${evt.title}`}
+                          >
+                            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                              <path d="M12 2l2.92 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.08-1.01L12 2z" />
+                            </svg>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenVisitorRegister(evt, true);
+                            }}
+                            className="p-2 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white ring-2 ring-white shadow-md transition-transform hover:scale-105"
+                            title="Show QR Pass"
+                            aria-label={`Show QR Pass for ${evt.title}`}
+                          >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h6v6H3V4zm12 0h6v6h-6V4zM3 14h6v6H3v-6zm12 3h2m2 0h2m-6 3h6m-6-6h2m4 0h0" />
+                            </svg>
+                          </button>
+                        )
+                      )}
                       <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-xs text-white">
                         📍 {evt.district}
                       </span>
@@ -1030,12 +1140,7 @@ export default function Events() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setCertModalEvent(evt);
-                                setCertPhone('');
-                                setCertError('');
-                                setCertResult(null);
-                                setCertMultipleAttendees(null);
-                                setCertSelectedTicketId('');
+                                openCertificateView(evt);
                               }}
                               className="px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-100 text-emerald-900 hover:bg-emerald-200 transition-colors"
                             >
@@ -1056,15 +1161,14 @@ export default function Events() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setCheckoutModalEvent(evt);
-                                  setCheckoutSuccessMsg('');
-                                  setCheckoutError('');
-                                  setCheckoutMultipleAttendees(null);
-                                  setCheckoutSelectedTicketId('');
+                                  handleOpenVisitorRegister(evt, true);
                                 }}
-                                className="px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
+                                className="px-3 py-1.5 text-xs font-bold rounded-lg border border-brand-green/40 bg-emerald-50 text-brand-green-dark hover:bg-emerald-100 transition-colors inline-flex items-center gap-1"
                               >
-                                ⭐ Checkout / Rate
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h6v6H3V4zm12 0h6v6h-6V4zM3 14h6v6H3v-6zm12 3h2m2 0h2m-6 3h6" />
+                                </svg>
+                                Show QR
                               </button>
                             )}
                             <button
@@ -1428,6 +1532,32 @@ export default function Events() {
 
                     <div>
                       <label className="block text-xs font-bold text-neutral-ink mb-1">
+                        Category <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        required
+                        value={regForm.category}
+                        onChange={e => {
+                          clearRegFieldError('category');
+                          setRegForm({ ...regForm, category: e.target.value });
+                        }}
+                        onBlur={() => validateRegSingleField('category')}
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none bg-white ${
+                          regFieldErrors.category ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                        }`}
+                      >
+                        <option value="">-- Select Category --</option>
+                        {PARTICIPANT_CATEGORIES.map(c => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                      {regFieldErrors.category && (
+                        <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors.category}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-ink mb-1">
                         Emergency Phone Number
                       </label>
                       <input
@@ -1502,7 +1632,7 @@ export default function Events() {
                     </div>
 
                     {regForm.extra_members.map((m, idx) => (
-                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 bg-neutral-50 rounded-xl border border-neutral-200">
+                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                         <div>
                           <input
                             type="text"
@@ -1531,6 +1661,25 @@ export default function Events() {
                           />
                           {regFieldErrors[`extra_members.${idx}.phone`] && (
                             <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors[`extra_members.${idx}.phone`]}</p>
+                          )}
+                        </div>
+                        <div>
+                          <select
+                            required
+                            value={m.category || ''}
+                            onChange={e => handleUpdateExtraMember(idx, 'category', e.target.value)}
+                            onBlur={() => validateRegSingleField(`extra_members.${idx}.category`)}
+                            className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none bg-white ${
+                              regFieldErrors[`extra_members.${idx}.category`] ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                            }`}
+                          >
+                            <option value="">Category *</option>
+                            {PARTICIPANT_CATEGORIES.map(c => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                          {regFieldErrors[`extra_members.${idx}.category`] && (
+                            <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{regFieldErrors[`extra_members.${idx}.category`]}</p>
                           )}
                         </div>
                         <div>
@@ -1617,13 +1766,13 @@ export default function Events() {
                   <button
                     type="button"
                     onClick={() => {
-                      setCertModalEvent(checkoutModalEvent);
-                      setCertPhone(checkoutPhone);
+                      const prevPhone = checkoutPhone;
+                      openCertificateView(checkoutModalEvent, prevPhone);
                       setCheckoutModalEvent(null);
                     }}
                     className="btn-primary px-6 py-2.5 text-xs font-bold mt-2"
                   >
-                    Check / Download Certificate &rarr;
+                    Preview &amp; Download Certificate &rarr;
                   </button>
                 </div>
               ) : (
@@ -1716,15 +1865,29 @@ export default function Events() {
 
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
-                      Feedback & Experience Overview
+                      Feedback & Experience Overview <span className="text-red-500">*</span>
                     </label>
                     <textarea
                       rows={3}
+                      required
                       value={checkoutFeedback}
-                      onChange={e => setCheckoutFeedback(e.target.value)}
-                      placeholder="Share what you liked, learned, or how we can improve..."
-                      className="w-full rounded-lg border border-neutral-muted/30 px-3 py-2 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => {
+                        setCheckoutFeedback(e.target.value);
+                        setCheckoutFeedbackError('');
+                        setCheckoutError('');
+                      }}
+                      onBlur={() => {
+                        const c = validateCheckoutFeedback(checkoutFeedback);
+                        setCheckoutFeedbackError(c.ok ? '' : c.error);
+                      }}
+                      placeholder="Share what you liked, learned, or how we can improve (mandatory)..."
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                        checkoutFeedbackError ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200' : 'border-neutral-muted/30 focus:border-brand-green'
+                      }`}
                     />
+                    {checkoutFeedbackError && (
+                      <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{checkoutFeedbackError}</p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-end gap-3 pt-2">
@@ -1784,27 +1947,44 @@ export default function Events() {
                     🎓
                   </div>
                   <h4 className="font-bold text-base text-neutral-ink">
-                    Certificate Verified for {certResult.attendee?.name}!
+                    Certificate Preview for {certResult.attendee?.name}
                   </h4>
                   <p className="text-xs text-neutral-600">
                     {certResult.event?.title} · {certResult.event?.district}
                   </p>
 
-                  {certResult.template?.background_image_url && (
+                  {loadingCertPreview ? (
+                    <div className="border border-neutral-200 rounded-xl p-10 bg-neutral-50 flex flex-col items-center justify-center gap-2">
+                      <Spinner className="w-7 h-7 text-brand-green" />
+                      <span className="text-xs font-semibold text-neutral-600">Rendering personalized certificate preview...</span>
+                    </div>
+                  ) : certPreviewUrl ? (
+                    <div className="border border-neutral-200 rounded-xl overflow-hidden shadow-sm bg-neutral-50">
+                      <img
+                        src={certPreviewUrl}
+                        alt={`Certificate Preview for ${certResult.attendee?.name || 'Volunteer'}`}
+                        className="w-full h-auto object-contain"
+                      />
+                    </div>
+                  ) : certPreviewError ? (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-900">
+                      {certPreviewError}
+                    </div>
+                  ) : (certResult.template?.image_url || certResult.template?.background_image_url) ? (
                     <div className="border border-neutral-200 rounded-xl overflow-hidden shadow-xs">
                       <img
-                        src={certResult.template.background_image_url}
-                        alt="Certificate Preview"
+                        src={normalizeEventImageUrl(certResult.template.image_url || certResult.template.background_image_url)}
+                        alt="Certificate Template Preview"
                         className="w-full h-auto object-cover"
                       />
                     </div>
-                  )}
+                  ) : null}
 
                   <button
                     type="button"
-                    disabled={downloadingCert}
+                    disabled={downloadingCert || loadingCertPreview || !certPreviewUrl}
                     onClick={handleDownloadCertificate}
-                    className="btn-primary w-full py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2"
+                    className="btn-primary w-full py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {downloadingCert ? <Spinner className="w-4 h-4 text-white" /> : '📥'}
                     {downloadingCert ? 'Generating Certificate...' : 'Download Certificate (PNG)'}
@@ -1906,7 +2086,42 @@ export default function Events() {
               >
                 &larr; Back to All Events
               </button>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedEvent.status !== 'Completed' && (
+                  selectedEvent.is_checkout_open ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openCheckoutView(selectedEvent);
+                        closeEventDetails();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 ring-2 ring-amber-200 text-xs font-extrabold shadow-sm transition-transform hover:scale-105"
+                      title="Checkout Open · Rate & Checkout"
+                      aria-label={`Checkout & Rate for ${selectedEvent.title}`}
+                    >
+                      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                        <path d="M12 2l2.92 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.08-1.01L12 2z" />
+                      </svg>
+                      <span>Checkout</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleOpenVisitorRegister(selectedEvent, true);
+                        closeEventDetails();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white ring-2 ring-emerald-200 text-xs font-extrabold shadow-sm transition-transform hover:scale-105"
+                      title="Show QR Pass"
+                      aria-label={`Show QR Pass for ${selectedEvent.title}`}
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h6v6H3V4zm12 0h6v6h-6V4zM3 14h6v6H3v-6zm12 3h2m2 0h2m-6 3h6" />
+                      </svg>
+                      <span>Show QR</span>
+                    </button>
+                  )
+                )}
                 <span className="px-3 py-1 rounded-full text-xs font-bold bg-brand-green-tint text-brand-green-dark">
                   {getEventCategory(selectedEvent)}
                 </span>
@@ -2068,15 +2283,18 @@ export default function Events() {
                     </svg>
                     Share
                   </button>
-                  {selectedEvent.status !== 'Completed' && (
+                  {selectedEvent.status !== 'Completed' && selectedEvent.is_checkout_open && (
                     <button
                       type="button"
                       onClick={() => {
                         handleOpenVisitorRegister(selectedEvent, true);
                         closeEventDetails();
                       }}
-                      className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"
+                      className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-brand-green/40 bg-emerald-50 text-brand-green-dark hover:bg-emerald-100 inline-flex items-center gap-1.5"
                     >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h6v6H3V4zm12 0h6v6h-6V4zM3 14h6v6H3v-6zm12 3h2m2 0h2m-6 3h6" />
+                      </svg>
                       Show QR
                     </button>
                   )}
@@ -2088,12 +2306,7 @@ export default function Events() {
                       <button
                         type="button"
                         onClick={() => {
-                          setCertModalEvent(selectedEvent);
-                          setCertPhone('');
-                          setCertError('');
-                          setCertResult(null);
-                          setCertMultipleAttendees(null);
-                          setCertSelectedTicketId('');
+                          openCertificateView(selectedEvent);
                           closeEventDetails();
                         }}
                         className="px-4 py-2.5 text-xs font-bold rounded-xl bg-emerald-100 text-emerald-900 hover:bg-emerald-200 transition-colors"
@@ -2106,30 +2319,13 @@ export default function Events() {
                     </div>
                   ) : (
                     <>
-                      {selectedEvent.is_checkout_open && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCheckoutModalEvent(selectedEvent);
-                            setCheckoutSuccessMsg('');
-                            setCheckoutError('');
-                            setCheckoutMultipleAttendees(null);
-                            setCheckoutSelectedTicketId('');
-                            closeEventDetails();
-                          }}
-                          className="px-4 py-2.5 text-xs font-bold rounded-xl bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
-                        >
-                          ⭐ Attendee Checkout & Rating
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         onClick={() => {
                           handleOpenMemberRegister(selectedEvent);
                           closeEventDetails();
                         }}
-                        className="px-4 py-2.5 text-xs font-bold rounded-xl bg-white border border-brand-green text-brand-green-dark hover:bg-emerald-50 transition-colors"
+                        className="w-full sm:w-56 min-h-[42px] px-4 py-2.5 text-xs font-bold rounded-xl bg-white border border-brand-green text-brand-green-dark hover:bg-emerald-50 transition-colors inline-flex items-center justify-center text-center"
                       >
                         Register if already a member
                       </button>
@@ -2140,7 +2336,7 @@ export default function Events() {
                           handleOpenVisitorRegister(selectedEvent);
                           closeEventDetails();
                         }}
-                        className="btn-primary px-5 py-2.5 text-xs font-bold shadow-sm"
+                        className="btn-primary w-full sm:w-56 min-h-[42px] px-4 py-2.5 text-xs font-bold border border-brand-green shadow-sm inline-flex items-center justify-center text-center"
                       >
                         Register only for this event
                       </button>

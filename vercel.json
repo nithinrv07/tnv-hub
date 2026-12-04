@@ -7,11 +7,16 @@
   "regions": ["bom1"],
   "functions": {
     "api/index.js": {
-      "includeFiles": "server/assets/**"
+      "includeFiles": "{server/assets/**,client/dist/index.html}"
     }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
+    {
+      "source": "/events",
+      "has": [{ "type": "query", "key": "event" }],
+      "destination": "/api/events/share-page"
+    },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "crons": [

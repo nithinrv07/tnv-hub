@@ -55,6 +55,16 @@ export const WINGS = [
   'Operations Wing'
 ];
 
+export const PARTICIPANT_CATEGORIES = [
+  'Student',
+  'Working',
+  'Self-Employed / Business',
+  'Homemaker',
+  'Retired',
+  'Job Seeker / Unemployed',
+  'Other'
+];
+
 /**
  * Case-insensitive matcher for category filter
  */

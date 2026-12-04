@@ -1,8 +1,34 @@
+import { PARTICIPANT_CATEGORIES } from './eventCategories.js';
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const INDIAN_MOBILE_RE = /^[6-9]\d{9}$/;
 const HAS_LETTER_RE = /[A-Za-z]/;
+
+export function normalizeParticipantCategory(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const low = raw.toLowerCase();
+  const exact = PARTICIPANT_CATEGORIES.find(c => c.toLowerCase() === low);
+  if (exact) return exact;
+  if (low.includes('student') || low.includes('college') || low.includes('school')) return 'Student';
+  if (low === 'employed' || low.includes('working')) return 'Working';
+  if (low.includes('self') || low.includes('business') || low.includes('freelance') || low.includes('entrepreneur')) return 'Self-Employed / Business';
+  if (low.includes('home') || low.includes('housewife')) return 'Homemaker';
+  if (low.includes('retire')) return 'Retired';
+  if (low.includes('unemploy') || low.includes('job seek') || low.includes('fresher')) return 'Job Seeker / Unemployed';
+  if (low === 'other' || low === 'others') return 'Other';
+  return null;
+}
+
+export function validateCheckoutFeedback(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) {
+    return { ok: false, error: 'Feedback & experience overview is mandatory.' };
+  }
+  return { ok: true, error: '' };
+}
 
 export function todayIST() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -371,11 +397,19 @@ export function validateRegistrationForm(regForm = {}) {
     errors.address = 'If provided, address must be between 5 and 500 characters.';
   }
 
+  const categoryRaw = String(regForm.category ?? regForm.participant_category ?? '').trim();
+  if (!categoryRaw) {
+    errors.category = 'Please select your category.';
+  } else if (normalizeParticipantCategory(categoryRaw) === null) {
+    errors.category = 'Select a valid category from the dropdown.';
+  }
+
   const extras = Array.isArray(regForm.extra_members) ? regForm.extra_members : [];
   extras.forEach((m, idx) => {
     const mName = String(m?.name ?? '').trim();
     const mPhone = String(m?.phone ?? '').trim();
     const mEmail = String(m?.email ?? '').trim();
+    const mCat = String(m?.category ?? m?.participant_category ?? '').trim();
 
     if (!mName) {
       errors[`extra_members.${idx}.name`] = 'Member full name is required (or remove empty slot).';
@@ -390,6 +424,12 @@ export function validateRegistrationForm(regForm = {}) {
 
     if (mEmail && !isValidEmail(mEmail)) {
       errors[`extra_members.${idx}.email`] = 'Enter a valid email address.';
+    }
+
+    if (!mCat) {
+      errors[`extra_members.${idx}.category`] = 'Select a category for this member.';
+    } else if (normalizeParticipantCategory(mCat) === null) {
+      errors[`extra_members.${idx}.category`] = 'Select a valid category from the dropdown.';
     }
   });
 

@@ -26,7 +26,8 @@ const {
   normalizeIndianMobile,
   isValidEmail: isValidEventEmail,
   validateEventCreateOrUpdate,
-  validateRegistrationInput
+  validateRegistrationInput,
+  normalizeParticipantCategory
 } = require('./lib/eventValidation');
 const { createMailer, mailConfig } = require('./mail/mailer');
 const mailTemplates = require('./mail/templates');
@@ -1705,6 +1706,61 @@ async function handleRequest(req, res) {
     return;
   }
 
+  // --- GET /api/events/share-page?event=... (Dynamic Open Graph meta injection for shared event links) ---
+  if (req.method === 'GET' && pathname === '/api/events/share-page') {
+    await syncEventsFromStorage({ bypassCache: true });
+    const evtId = String(parsedUrl.query.event || '').trim();
+    const evt = evtId ? inMemoryEvents.find(e => e.id === evtId) : null;
+    const baseUrl = emailPortalBaseUrl(req);
+    const escAttr = s => String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    const titleText = evt ? `${evt.title} · Tamil Nadu Volunteers` : 'Events & Drives · Tamil Nadu Volunteers';
+    const descText = evt
+      ? [evt.district ? `📍 ${evt.district}` : '', evt.start_date ? `📅 ${evt.start_date}` : '', (evt.description || '').slice(0, 140)].filter(Boolean).join(' · ')
+      : 'Join civic initiatives, tree plantation drives, and volunteer events across Tamil Nadu.';
+    const sharePageUrl = evt
+      ? `${baseUrl}/events?event=${encodeURIComponent(evt.id)}`
+      : `${baseUrl}/events`;
+    const imageUrl = evt
+      ? `${baseUrl}/api/events/${encodeURIComponent(evt.id)}/banner`
+      : `${baseUrl}/tnv-logo.png`;
+
+    const ogBlock = [
+      `<title>${escAttr(titleText)}</title>`,
+      `<meta name="description" content="${escAttr(descText)}" />`,
+      `<meta property="og:type" content="website" />`,
+      `<meta property="og:site_name" content="Tamil Nadu Volunteers (TNV)" />`,
+      `<meta property="og:title" content="${escAttr(evt ? evt.title : 'TNV Events & Drives')}" />`,
+      `<meta property="og:description" content="${escAttr(descText)}" />`,
+      `<meta property="og:url" content="${escAttr(sharePageUrl)}" />`,
+      `<meta property="og:image" content="${escAttr(imageUrl)}" />`,
+      `<meta property="og:image:alt" content="${escAttr(evt ? evt.title : 'Tamil Nadu Volunteers')}" />`,
+      `<meta name="twitter:card" content="summary_large_image" />`,
+      `<meta name="twitter:title" content="${escAttr(evt ? evt.title : 'TNV Events & Drives')}" />`,
+      `<meta name="twitter:description" content="${escAttr(descText)}" />`,
+      `<meta name="twitter:image" content="${escAttr(imageUrl)}" />`
+    ].join('\n    ');
+
+    let html = '';
+    const distIndex = path.join(__dirname, '..', 'client', 'dist', 'index.html');
+    try {
+      html = fs.readFileSync(distIndex, 'utf8');
+      html = html.replace(/<title>[\s\S]*?<\/title>/i, ogBlock);
+    } catch (_e) {
+      html = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />${ogBlock}</head><body><script>window.location.replace(${JSON.stringify(sharePageUrl)});</script></body></html>`;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=60, s-maxage=60'
+    });
+    res.end(html);
+    return;
+  }
+
   // --- GET /api/events/pass-qr.png?code=... (Public QR PNG endpoint for email clients) ---
   if (req.method === 'GET' && pathname === '/api/events/pass-qr.png') {
     const code = String(parsedUrl.query.code || '').trim();
@@ -2074,6 +2130,48 @@ async function handleRequest(req, res) {
     currentEvent.status = resolveEventStatus(currentEvent);
     currentEvent.is_checkout_open = isCheckoutAutoOpen(currentEvent);
 
+    // GET /api/events/:id/banner (Public binary/redirect image for event share OG previews)
+    if (req.method === 'GET' && subAction === 'banner') {
+      const rawBanner = String(currentEvent.image_url || currentEvent.banner_url || '').trim();
+      if (rawBanner.startsWith('data:image/')) {
+        const match = rawBanner.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+        if (match) {
+          const buf = Buffer.from(match[2], 'base64');
+          res.writeHead(200, {
+            'Content-Type': match[1],
+            'Content-Length': buf.length,
+            'Cache-Control': 'public, max-age=300'
+          });
+          res.end(buf);
+          return;
+        }
+      }
+      const normalizedBanner = normalizeEventImageUrl(rawBanner);
+      if (normalizedBanner && /^https?:\/\//i.test(normalizedBanner)) {
+        res.writeHead(302, {
+          Location: normalizedBanner,
+          'Cache-Control': 'public, max-age=300'
+        });
+        res.end();
+        return;
+      }
+      // Fallback to bundled TNV logo only when the event itself has no banner
+      try {
+        const logoPath = path.join(__dirname, 'assets', 'tnv-logo.png');
+        const logoBuf = fs.readFileSync(logoPath);
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': logoBuf.length,
+          'Cache-Control': 'public, max-age=300'
+        });
+        res.end(logoBuf);
+      } catch (_err) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Banner not available');
+      }
+      return;
+    }
+
     // GET /api/events/:id (Single Event Details)
     if (req.method === 'GET' && !subAction) {
       const authUser = await getAuthUser(req);
@@ -2419,11 +2517,14 @@ async function handleRequest(req, res) {
           const body = JSON.parse(bodyStr || '{}');
           const ticketId = (body.ticket_id || '').trim();
           const phone = (body.phone || '').toString().trim().replace(/\D/g, '');
-          const rating = Math.min(5, Math.max(1, parseInt(body.rating, 10) || 5));
+          const rating = Math.min(5, Math.max(1, parseInt(body.rating, 10) || 1));
           const feedback = (body.feedback || '').toString().trim();
 
           if (!phone && !ticketId) {
             return sendJson(res, 400, { ok: false, error: 'Registered mobile number or Ticket ID is required.' });
+          }
+          if (!feedback) {
+            return sendJson(res, 400, { ok: false, field: 'feedback', error: 'Feedback & experience overview is mandatory to complete checkout.' });
           }
 
           const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
@@ -2819,6 +2920,7 @@ async function handleRequest(req, res) {
           const rawDistrict = (body.district || (authUser && authUser.district_name) || '').trim();
           const rawEmergencyPhone = (body.emergency_phone || '').trim();
           const rawAddress = (body.address || (authUser && authUser.address) || '').trim();
+          const rawParticipantCategory = (body.participant_category ?? body.category ?? '').toString().trim();
           const volunteerWing = (authUser && authUser.wing_name) || currentEvent.wing || '';
 
           const regValidation = validateRegistrationInput({
@@ -2828,6 +2930,7 @@ async function handleRequest(req, res) {
             district: rawDistrict,
             emergency_phone: rawEmergencyPhone,
             address: rawAddress,
+            participant_category: rawParticipantCategory,
             extra_members: body.extra_members
           });
           if (!regValidation.ok) {
@@ -2846,6 +2949,7 @@ async function handleRequest(req, res) {
           const volunteerDistrict = rawDistrict;
           const emergencyPhone = rawEmergencyPhone ? normalizeIndianMobile(rawEmergencyPhone).normalized : '';
           const volunteerAddress = rawAddress;
+          const participantCategory = normalizeParticipantCategory(rawParticipantCategory) || '';
           const cleanEmail = volunteerEmail.toLowerCase();
 
           const alreadyRegistered = inMemoryEventRegistrations.some(r =>
@@ -2871,7 +2975,8 @@ async function handleRequest(req, res) {
             .map(m => ({
               name: m.name.trim(),
               phone: normalizeIndianMobile(m.phone || volunteerPhone).normalized || volunteerPhone,
-              email: (m.email || '').trim()
+              email: (m.email || '').trim(),
+              participant_category: normalizeParticipantCategory(m.category ?? m.participant_category ?? '') || participantCategory || ''
             }));
 
           const totalNewParticipants = 1 + validExtra.length;
@@ -2900,6 +3005,7 @@ async function handleRequest(req, res) {
               phone: volunteerPhone,
               email: volunteerEmail,
               emergency_phone: emergencyPhone,
+              participant_category: participantCategory,
               is_primary: true,
               checked_in: false,
               checked_out: false
@@ -2913,6 +3019,7 @@ async function handleRequest(req, res) {
               phone: m.phone,
               email: m.email || volunteerEmail,
               emergency_phone: emergencyPhone,
+              participant_category: m.participant_category || '',
               is_primary: false,
               checked_in: false,
               checked_out: false
@@ -2931,6 +3038,7 @@ async function handleRequest(req, res) {
             emergency_phone: emergencyPhone,
             address: volunteerAddress,
             district: volunteerDistrict,
+            participant_category: participantCategory,
             wing: volunteerWing,
             attendees,
             registered_count: attendees.length,
@@ -3108,7 +3216,18 @@ async function handleRequest(req, res) {
             const district = String(raw?.district || '').trim();
             const emergencyPhone = String(raw?.emergency_phone || '').trim();
             const address = String(raw?.address || '').trim();
+            const rawParticipantCat = String(raw?.participant_category ?? raw?.category ?? '').trim();
+            const participantCategory = rawParticipantCat ? normalizeParticipantCategory(rawParticipantCat) : '';
             const rowRef = raw?.rowNumber || (idx + 1);
+
+            if (rawParticipantCat && participantCategory === null) {
+              rowErrors.push({
+                row: rowRef,
+                name: name || '(unnamed)',
+                error: `Invalid category "${rawParticipantCat}".`
+              });
+              return;
+            }
 
             const primaryPhoneRes = normalizeIndianMobile(phone);
             const cleanPhone = primaryPhoneRes.normalized;
@@ -3176,10 +3295,21 @@ async function handleRequest(req, res) {
                 });
                 return;
               }
+              const mCatRaw = String(m.category ?? m.participant_category ?? '').trim();
+              const mCatNorm = mCatRaw ? normalizeParticipantCategory(mCatRaw) : '';
+              if (mCatRaw && mCatNorm === null) {
+                rowErrors.push({
+                  row: rowRef,
+                  name,
+                  error: `Invalid category "${mCatRaw}" for companion ${m.name.trim()}.`
+                });
+                return;
+              }
               validExtra.push({
                 name: m.name.trim(),
                 phone: mPhoneRes.normalized,
-                email: mEmail
+                email: mEmail,
+                participant_category: mCatNorm || participantCategory || ''
               });
             }
 
@@ -3198,6 +3328,7 @@ async function handleRequest(req, res) {
               district,
               emergencyPhone: cleanEmergency,
               address,
+              participantCategory: participantCategory || '',
               validExtra
             });
           });
@@ -3230,6 +3361,7 @@ async function handleRequest(req, res) {
                 phone: item.phone,
                 email: item.email,
                 emergency_phone: item.emergencyPhone,
+                participant_category: item.participantCategory || '',
                 is_primary: true,
                 checked_in: false,
                 checked_out: false
@@ -3243,6 +3375,7 @@ async function handleRequest(req, res) {
                 phone: m.phone,
                 email: m.email || item.email,
                 emergency_phone: item.emergencyPhone,
+                participant_category: m.participant_category || item.participantCategory || '',
                 is_primary: false,
                 checked_in: false,
                 checked_out: false
@@ -3260,6 +3393,7 @@ async function handleRequest(req, res) {
               emergency_phone: item.emergencyPhone,
               address: item.address,
               district: item.district,
+              participant_category: item.participantCategory || '',
               wing: (item.matchedProfile && item.matchedProfile.wing_name) || currentEvent.wing || '',
               attendees,
               registered_count: attendees.length,

@@ -973,8 +973,91 @@ async function runTests() {
   }
   console.log('✓ Email portal URLs, inline CID logo/QR embedding, QR PNG endpoint, ticket_id pass lookup, and email_status verified.');
 
+  // 20. Participant Category Dropdown, Checkout 1-Star Default & Mandatory Feedback, Banner & OG Share Preview
+  console.log('\n[TEST 20] Verifying Participant Category, Mandatory Feedback + 1-Star Checkout, Event Banner & OG Share Meta...');
+  const bannerSample = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const shareEvtRes = await mockRequest('POST', '/api/events', {
+    ...baseValidEvt,
+    title: 'Banner & Category Verification Drive',
+    image_url: bannerSample,
+    start_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    end_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+    start_time: '00:05',
+    end_time: '23:59'
+  }, adminHeaders);
+  if (shareEvtRes.status !== 201 || !shareEvtRes.data.event?.id) {
+    throw new Error(`Failed creating banner/share verification event: ${JSON.stringify(shareEvtRes)}`);
+  }
+  const shareEvtId = shareEvtRes.data.event.id;
+
+  // Invalid participant category must return 400
+  const badCatReg = await mockRequest('POST', `/api/events/${shareEvtId}/register`, {
+    name: 'Meenakshi Sundaram',
+    phone: '9840777222',
+    email: 'meenakshi.s@example.com',
+    district: 'Salem',
+    category: 'Alien Astronaut'
+  });
+  if (badCatReg.status !== 400) {
+    throw new Error(`Expected 400 for invalid participant category, got: ${JSON.stringify(badCatReg)}`);
+  }
+
+  // Valid category registration (primary + companion)
+  const catRegRes = await mockRequest('POST', `/api/events/${shareEvtId}/register`, {
+    name: 'Meenakshi Sundaram',
+    phone: '9840777222',
+    email: 'meenakshi.s@example.com',
+    district: 'Salem',
+    category: 'Student',
+    extra_members: [
+      { name: 'Sundaram R', phone: '9840777333', email: 'sundaram@example.com', category: 'Working' }
+    ]
+  });
+  if (![200, 201].includes(catRegRes.status) ||
+      catRegRes.data.registration?.participant_category !== 'Student' ||
+      catRegRes.data.attendees?.[1]?.participant_category !== 'Working') {
+    throw new Error(`Failed participant category persistence: ${JSON.stringify(catRegRes)}`);
+  }
+  const catTicketId = catRegRes.data.attendees[0].ticket_id;
+
+  // Open checkout & verify mandatory feedback + 1-star default rating
+  await mockRequest('POST', `/api/events/${shareEvtId}/checkout-toggle`, { open: true }, adminHeaders);
+  const noFeedbackCheckout = await mockRequest('POST', `/api/events/${shareEvtId}/checkout`, {
+    ticket_id: catTicketId,
+    rating: 4,
+    feedback: '   '
+  });
+  if (noFeedbackCheckout.status !== 400) {
+    throw new Error(`Expected 400 for missing checkout feedback, got: ${JSON.stringify(noFeedbackCheckout)}`);
+  }
+  const defaultStarCheckout = await mockRequest('POST', `/api/events/${shareEvtId}/checkout`, {
+    ticket_id: catTicketId,
+    feedback: 'Clear organization and impactful work!'
+  });
+  if (defaultStarCheckout.status !== 200 || defaultStarCheckout.data.attendee?.rating !== 1) {
+    throw new Error(`Expected checkout default rating=1 when omitted, got: ${JSON.stringify(defaultStarCheckout)}`);
+  }
+
+  // Public banner binary endpoint (decodes uploaded data:image/png banner)
+  const bannerRes = await mockRequest('GET', `/api/events/${shareEvtId}/banner`);
+  if (bannerRes.status !== 200 || bannerRes.headers['content-type'] !== 'image/png' || !bannerRes.raw.slice(0, 8).equals(pngSig)) {
+    throw new Error(`Expected valid PNG binary from /api/events/:id/banner, got status=${bannerRes.status}, ct=${bannerRes.headers['content-type']}`);
+  }
+
+  // Dynamic OG share-page HTML metadata injection
+  const ogRes = await mockRequest('GET', `/api/events/share-page?event=${encodeURIComponent(shareEvtId)}`);
+  const ogHtml = String(ogRes.data || '');
+  if (ogRes.status !== 200 ||
+      !ogHtml.includes('property="og:title"') ||
+      !ogHtml.includes('Banner &amp; Category Verification Drive') ||
+      !ogHtml.includes(`/api/events/${encodeURIComponent(shareEvtId)}/banner`) ||
+      !ogHtml.includes('name="twitter:card" content="summary_large_image"')) {
+    throw new Error(`Expected dynamic OG meta tags pointing to event banner, got: ${ogHtml.slice(0, 500)}`);
+  }
+  console.log('✓ Participant Category validation/persistence, mandatory checkout feedback + 1-star default, event banner endpoint, and OG share meta verified.');
+
   console.log('\n===============================================================');
-  console.log('   ALL 19 EVENT MANAGEMENT & EMAIL TESTS PASSED!               ');
+  console.log('   ALL 20 EVENT MANAGEMENT & EMAIL TESTS PASSED!               ');
   console.log('===============================================================');
 }
 

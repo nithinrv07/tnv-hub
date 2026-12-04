@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
-import { TN_DISTRICTS } from './eventCategories.js';
-import { normalizeIndianMobile, isValidEmail } from './eventValidation.js';
+import { TN_DISTRICTS, PARTICIPANT_CATEGORIES } from './eventCategories.js';
+import { normalizeIndianMobile, isValidEmail, normalizeParticipantCategory } from './eventValidation.js';
 
 function normalizeHeader(h) {
   return String(h || '')
@@ -25,17 +25,21 @@ export function downloadEventRegistrationTemplate(evt) {
     'Phone Number *',
     'Email ID *',
     'District *',
+    'Category *',
     'Emergency Phone',
     'Address',
     'Companion 1 Name',
     'Companion 1 Phone',
     'Companion 1 Email',
+    'Companion 1 Category',
     'Companion 2 Name',
     'Companion 2 Phone',
     'Companion 2 Email',
+    'Companion 2 Category',
     'Companion 3 Name',
     'Companion 3 Phone',
-    'Companion 3 Email'
+    'Companion 3 Email',
+    'Companion 3 Category'
   ];
 
   const wsData = [headers];
@@ -47,17 +51,21 @@ export function downloadEventRegistrationTemplate(evt) {
     { wch: 16 }, // Phone Number *
     { wch: 28 }, // Email ID *
     { wch: 18 }, // District *
+    { wch: 22 }, // Category *
     { wch: 16 }, // Emergency Phone
     { wch: 32 }, // Address
     { wch: 22 }, // Companion 1 Name
     { wch: 16 }, // Companion 1 Phone
     { wch: 26 }, // Companion 1 Email
+    { wch: 20 }, // Companion 1 Category
     { wch: 22 }, // Companion 2 Name
     { wch: 16 }, // Companion 2 Phone
     { wch: 26 }, // Companion 2 Email
+    { wch: 20 }, // Companion 2 Category
     { wch: 22 }, // Companion 3 Name
     { wch: 16 }, // Companion 3 Phone
-    { wch: 26 }  // Companion 3 Email
+    { wch: 26 }, // Companion 3 Email
+    { wch: 20 }  // Companion 3 Category
   ];
 
   const validDistricts = (TN_DISTRICTS || []).filter(d => d !== 'All Districts');
@@ -65,9 +73,10 @@ export function downloadEventRegistrationTemplate(evt) {
     ['TNV Event Bulk Participant Upload — Instructions'],
     ['Event', evt?.title || 'TNV Event'],
     [''],
-    ['Required Columns (*):', 'Full Name *, Phone Number *, Email ID *, District *'],
-    ['Optional Columns:', 'Emergency Phone (must differ from primary Phone Number), Address'],
-    ['Accompanying Persons:', 'Fill Companion 1/2/3 Name, Phone, and Email on the same row as the primary person. You may also add "Companion 4 Name", "Companion 4 Phone", "Companion 4 Email", etc. if needed.'],
+    ['Required Columns (*):', 'Full Name *, Phone Number *, Email ID *, District *, Category *'],
+    ['Valid Category Values:', PARTICIPANT_CATEGORIES.join(', ')],
+    ['Optional Columns:', 'Emergency Phone (must differ from primary Phone Number), Address, Companion Categories (defaults to primary category if omitted)'],
+    ['Accompanying Persons:', 'Fill Companion 1/2/3 Name, Phone, Email, and Category on the same row as the primary person. You may also add Companion 4 Name/Phone/Email/Category etc. if needed.'],
     ['Email Dispatch:', 'On upload, individual QR check-in passes are automatically emailed to every valid Email ID (both Primary Registrants and Companions with distinct email IDs).'],
     ['Existing TNV Members:', 'Matching Email ID or 10-digit Phone Number automatically links the person to their existing TNV Member account (and awards volunteer points upon event completion).'],
     ['Duplicates:', 'Rows whose Email ID or Phone Number is already registered for this event will be skipped automatically during upload.'],
@@ -79,12 +88,14 @@ export function downloadEventRegistrationTemplate(evt) {
       '9840112233',
       'karthik.s@example.com',
       validDistricts[0] || 'Chennai',
+      'Working',
       '9840998877',
       '14 Anna Salai, Guindy, Chennai',
       'Meena Karthik',
       '9840556677',
       'meena.k@example.com',
-      '', '', '', '', '', ''
+      'Student',
+      '', '', '', '', '', '', '', ''
     ],
     [''],
     ['Valid District Values:'],
@@ -153,17 +164,18 @@ export async function parseEventRegistrationSheet(file, existingParticipants = [
       const nk = normalizeHeader(origKey);
       normMap[nk] = val;
 
-      const compMatch = nk.match(/^companion\s*(\d+)\s*(name|full name|phone|phone number|mobile|email|email id|mail|mail id)$/);
+      const compMatch = nk.match(/^companion\s*(\d+)\s*(name|full name|phone|phone number|mobile|email|email id|mail|mail id|category|participant category)$/);
       if (compMatch) {
         const compIdx = parseInt(compMatch[1], 10);
         const fieldKind = compMatch[2];
         if (!companionsByIndex.has(compIdx)) {
-          companionsByIndex.set(compIdx, { name: '', phone: '', email: '' });
+          companionsByIndex.set(compIdx, { name: '', phone: '', email: '', category: '' });
         }
         const entry = companionsByIndex.get(compIdx);
         if (fieldKind.includes('name')) entry.name = val;
         else if (fieldKind.includes('phone') || fieldKind.includes('mobile')) entry.phone = val;
         else if (fieldKind.includes('mail')) entry.email = val;
+        else if (fieldKind.includes('category')) entry.category = val;
       }
     });
 
@@ -171,6 +183,7 @@ export async function parseEventRegistrationSheet(file, existingParticipants = [
     const phone = normMap['phone number'] || normMap['phone'] || normMap['mobile'] || normMap['mobile phone'] || normMap['mobile number'] || '';
     const email = normMap['email id'] || normMap['email'] || normMap['mail id'] || normMap['mail'] || '';
     const district = normMap['district'] || normMap['native district'] || '';
+    const rawCategory = normMap['category'] || normMap['participant category'] || '';
     const emergency_phone = normMap['emergency phone'] || normMap['emergency phone number'] || normMap['emergency contact'] || normMap['sos'] || '';
     const address = normMap['address'] || '';
 
@@ -179,12 +192,13 @@ export async function parseEventRegistrationSheet(file, existingParticipants = [
       .sort((a, b) => a - b)
       .forEach(cIdx => {
         const c = companionsByIndex.get(cIdx);
-        if (c.name || c.phone || c.email) {
+        if (c.name || c.phone || c.email || c.category) {
           extra_members.push({
             slot: cIdx,
             name: c.name,
             phone: c.phone,
-            email: c.email
+            email: c.email,
+            category: c.category
           });
         }
       });
@@ -194,11 +208,15 @@ export async function parseEventRegistrationSheet(file, existingParticipants = [
     const cleanPhone = primaryPhoneRes.ok ? primaryPhoneRes.normalized : cleanPhoneDigits(phone);
     const cleanEmail = email.toLowerCase();
     const emergencyRes = emergency_phone ? normalizeIndianMobile(emergency_phone) : null;
+    const normalizedCategory = rawCategory ? normalizeParticipantCategory(rawCategory) : '';
 
     if (!name || name.length < 2) errors.push('Valid Full Name required');
     if (!primaryPhoneRes.ok) errors.push(primaryPhoneRes.error);
     if (!email || !isValidEmail(cleanEmail)) errors.push('Valid Email ID required');
     if (!district) errors.push('District required');
+    if (rawCategory && normalizedCategory === null) {
+      errors.push(`Invalid Category "${rawCategory}" (valid: ${PARTICIPANT_CATEGORIES.join(', ')})`);
+    }
     if (emergencyRes && !emergencyRes.ok) {
       errors.push(`Emergency Phone: ${emergencyRes.error}`);
     } else if (emergencyRes && emergencyRes.ok && primaryPhoneRes.ok && emergencyRes.normalized === primaryPhoneRes.normalized) {
@@ -217,6 +235,9 @@ export async function parseEventRegistrationSheet(file, existingParticipants = [
       }
       if (m.email && !isValidEmail(m.email)) {
         errors.push(`Companion ${m.slot} has invalid email (${m.email})`);
+      }
+      if (m.category && normalizeParticipantCategory(m.category) === null) {
+        errors.push(`Companion ${m.slot} has invalid category (${m.category})`);
       }
     });
 
@@ -250,12 +271,14 @@ export async function parseEventRegistrationSheet(file, existingParticipants = [
       phone,
       email,
       district,
+      category: normalizedCategory || '',
       emergency_phone,
       address,
-      extra_members: extra_members.filter(m => m.name).map(({ name: cn, phone: cp, email: ce }) => ({
+      extra_members: extra_members.filter(m => m.name).map(({ name: cn, phone: cp, email: ce, category: cc }) => ({
         name: cn,
         phone: cp || phone,
-        email: ce || ''
+        email: ce || '',
+        category: normalizeParticipantCategory(cc) || normalizedCategory || ''
       })),
       attendeeCount: 1 + extra_members.filter(m => m.name).length,
       errors,
