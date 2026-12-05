@@ -32,6 +32,7 @@ import { getToken } from '../lib/session.js';
 import { getCurrentUser } from '../lib/authService.js';
 import Spinner from '../components/Spinner.jsx';
 import QRCode from 'qrcode';
+import { composeEventPass } from '../lib/eventPass.js';
 
 function initialDistrictFilter(searchParams) {
   const requested = searchParams.get('district');
@@ -109,6 +110,7 @@ export default function Events() {
   const [submittingReg, setSubmittingReg] = useState(false);
   const [regSuccessData, setRegSuccessData] = useState(null);
   const [successQrs, setSuccessQrs] = useState({});
+  const [passImages, setPassImages] = useState({});
   const [regError, setRegError] = useState('');
   const [regFieldErrors, setRegFieldErrors] = useState({});
   const [showQrLookupMode, setShowQrLookupMode] = useState(false);
@@ -262,6 +264,47 @@ export default function Events() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, [selectedEventId, registerModalEvent, checkoutModalEvent, certModalEvent]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPassImages({});
+    const attendees = regSuccessData?.attendees;
+    if (!registerModalEvent || !Array.isArray(attendees) || attendees.length === 0) return;
+
+    const primaryPhone = attendees.find(a => a.is_primary)?.phone || regForm.phone || '';
+    const extraCount = attendees.length - 1;
+
+    (async () => {
+      const entries = await Promise.all(
+        attendees.map(async (att) => {
+          const qrDataUrl = successQrs[att.ticket_id];
+          if (!qrDataUrl) return null;
+          try {
+            const url = await composeEventPass({
+              eventTitle: registerModalEvent.title,
+              name: att.name,
+              qrDataUrl,
+              mobile: att.phone || primaryPhone,
+              members: att.is_primary ? extraCount : null
+            });
+            return [att.ticket_id, url];
+          } catch (_e) {
+            return null;
+          }
+        })
+      );
+      if (cancelled) return;
+      const next = {};
+      for (const entry of entries) {
+        if (entry) next[entry[0]] = entry[1];
+      }
+      setPassImages(next);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [regSuccessData, successQrs, registerModalEvent]);
 
   // Smooth scroll-linked banner resize on inline event details page (resizes cleanly and scrolls up without bounce)
   useEffect(() => {
@@ -433,7 +476,7 @@ export default function Events() {
       for (const att of attendees) {
         try {
           qrs[att.ticket_id] = await QRCode.toDataURL(att.ticket_id, {
-            width: 140,
+            width: 520,
             margin: 1,
             color: { dark: '#043424', light: '#ffffff' }
           });
@@ -1308,39 +1351,62 @@ export default function Events() {
                   {/* QR Tickets Display */}
                   <div className="flex flex-wrap justify-center gap-4 text-left">
                     {regSuccessData.attendees?.map((att, i) => (
-                      <div
-                        key={i}
-                        className={`flex items-center justify-between p-4 rounded-xl bg-neutral-50 border border-neutral-200 gap-4 ${
-                          (regSuccessData.attendees?.length || 0) <= 1
-                            ? 'w-full max-w-md'
-                            : 'w-full md:w-[calc(50%-0.5rem)]'
-                        }`}
-                      >
-                        <div className="space-y-1 flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-neutral-ink text-sm truncate">{att.name}</span>
-                            {att.is_primary && (
-                              <span className="text-[0.625rem] font-bold px-1.5 py-0.5 rounded bg-brand-green-tint text-brand-green-dark">
-                                Primary Registrant
-                              </span>
-                            )}
-                          </div>
+                      passImages[att.ticket_id] ? (
+                        <div
+                          key={i}
+                          className="flex flex-col items-center gap-2 p-3 rounded-xl bg-neutral-50 border border-neutral-200"
+                        >
+                          <img
+                            src={passImages[att.ticket_id]}
+                            alt={`Event pass for ${att.name} (${att.ticket_id})`}
+                            className="w-full max-w-xs rounded-lg border border-neutral-200 shadow-xs"
+                          />
                           <div className="text-xs text-neutral-600 font-mono">
                             Ticket: <strong>{att.ticket_id}</strong>
                           </div>
-                          <div className="text-[0.6875rem] text-neutral-500 break-words">
-                            Mobile: {att.phone || regForm.phone}
-                            {att.email ? ` · ${att.email}` : ''}
-                          </div>
+                          <a
+                            href={passImages[att.ticket_id]}
+                            download={`TNV_Pass_${att.ticket_id}.png`}
+                            className="inline-flex items-center justify-center rounded-lg bg-brand-green-dark px-4 py-2 text-xs font-bold text-white hover:bg-brand-green transition-colors"
+                          >
+                            Download Pass
+                          </a>
                         </div>
-
-                        {successQrs[att.ticket_id] && (
-                          <div className="shrink-0 flex flex-col items-center p-2 bg-white rounded-xl border border-neutral-200 shadow-xs">
-                            <img src={successQrs[att.ticket_id]} alt={att.ticket_id} className="w-24 h-24" />
-                            <span className="text-[0.5625rem] font-bold font-mono text-brand-green-dark mt-1">SCAN AT GATE</span>
+                      ) : (
+                        <div
+                          key={i}
+                          className={`flex items-center justify-between p-4 rounded-xl bg-neutral-50 border border-neutral-200 gap-4 ${
+                            (regSuccessData.attendees?.length || 0) <= 1
+                              ? 'w-full max-w-md'
+                              : 'w-full md:w-[calc(50%-0.5rem)]'
+                          }`}
+                        >
+                          <div className="space-y-1 flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-neutral-ink text-sm truncate">{att.name}</span>
+                              {att.is_primary && (
+                                <span className="text-[0.625rem] font-bold px-1.5 py-0.5 rounded bg-brand-green-tint text-brand-green-dark">
+                                  Primary Registrant
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-neutral-600 font-mono">
+                              Ticket: <strong>{att.ticket_id}</strong>
+                            </div>
+                            <div className="text-[0.6875rem] text-neutral-500 break-words">
+                              Mobile: {att.phone || regForm.phone}
+                              {att.email ? ` · ${att.email}` : ''}
+                            </div>
                           </div>
-                        )}
-                      </div>
+
+                          {successQrs[att.ticket_id] && (
+                            <div className="shrink-0 flex flex-col items-center p-2 bg-white rounded-xl border border-neutral-200 shadow-xs">
+                              <img src={successQrs[att.ticket_id]} alt={att.ticket_id} className="w-24 h-24" />
+                              <span className="text-[0.5625rem] font-bold font-mono text-brand-green-dark mt-1">SCAN AT GATE</span>
+                            </div>
+                          )}
+                        </div>
+                      )
                     ))}
                   </div>
 
