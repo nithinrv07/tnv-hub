@@ -106,6 +106,25 @@ const formatSafeDateTime = (dtStr) => {
 const STAFF_ROLES = ['master_admin', 'admin', 'dept_admin'];
 const isMemberRecord = (a) => Boolean(a) && !STAFF_ROLES.includes(a.role);
 
+// How a member registered: individual volunteer, linked to an institution, or via TNV Clubs
+const matchesRegistrationWay = (app, way) => {
+  if (!way) return true;
+  if (!app) return false;
+  if (way === 'club') return app.registration_type === 'club';
+  if (way === 'institution') return app.registration_type === 'institution' || Boolean(app.ngo_id);
+  if (way === 'volunteer') return app.registration_type !== 'club' && app.registration_type !== 'institution' && !app.ngo_id;
+  return true;
+};
+
+const registrationWayLabel = (app) => {
+  if (!app) return 'Volunteer';
+  if (app.registration_type === 'club') return 'TNV Club member';
+  if (app.registration_type === 'institution' || Boolean(app.ngo_id)) {
+    return app.ngo_name ? `Institution (${app.ngo_name})` : 'Institution';
+  }
+  return 'Volunteer';
+};
+
 const MEMBERSHIP_FEE = 365;
 
 // "Approved by K. Arul on 17 Nov 2026, 3:12 pm"
@@ -473,6 +492,7 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
   const [filterNgo, setFilterNgo] = useState(''); // organisation id, or '__none'
   const [filterZone, setFilterZone] = useState('');
   const [filterProgramme, setFilterProgramme] = useState(''); // '' | 'food' | 'tree' | 'none'
+  const [filterRegistrationType, setFilterRegistrationType] = useState(''); // '' | 'volunteer' | 'institution' | 'club'
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
@@ -1661,11 +1681,12 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     setFilterNgo('');
     setFilterZone('');
     setFilterProgramme('');
+    setFilterRegistrationType('');
   };
 
   const activeFilterCount = [
     filterDistrict, filterConstituency, filterStatus, filterFee, filterWing, filterCallStatus, filterDateFrom, filterDateTo,
-    filterGender, filterBlood, filterAffiliation, filterNgo, filterZone, filterProgramme
+    filterGender, filterBlood, filterAffiliation, filterNgo, filterZone, filterProgramme, filterRegistrationType
   ].filter(Boolean).length;
 
   // Constituencies of the chosen district, or of all districts
@@ -1850,6 +1871,7 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
       if (filterZone && String(app.zone || '') !== filterZone) return false;
       if (filterProgramme === 'none' && app.programme) return false;
       if (filterProgramme && filterProgramme !== 'none' && app.programme !== filterProgramme) return false;
+      if (!matchesRegistrationWay(app, filterRegistrationType)) return false;
       // Wing filter
       if (filterWing) {
         const wingText = (app.wing_to_join || app.wing_name || '').toLowerCase();
@@ -1864,7 +1886,7 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     });
   }, [
     applicants, activeNav, ngoView, searchQuery, filterDistrict, filterConstituency, filterStatus, filterWing, filterCallStatus,
-    filterDateFrom, filterDateTo, filterFee, filterGender, filterBlood, filterAffiliation, filterNgo, filterZone, filterProgramme
+    filterDateFrom, filterDateTo, filterFee, filterGender, filterBlood, filterAffiliation, filterNgo, filterZone, filterProgramme, filterRegistrationType
   ]);
 
   // Back to the first page whenever the list changes shape
@@ -1872,7 +1894,7 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     setPage(1);
   }, [
     activeNav, ngoView, searchQuery, filterDistrict, filterConstituency, filterStatus, filterWing, filterCallStatus,
-    filterDateFrom, filterDateTo, filterFee, filterGender, filterBlood, filterAffiliation, filterNgo, filterZone, filterProgramme, pageSize
+    filterDateFrom, filterDateTo, filterFee, filterGender, filterBlood, filterAffiliation, filterNgo, filterZone, filterProgramme, filterRegistrationType, pageSize
   ]);
 
   const pageCount = Math.max(1, Math.ceil(filteredApplicants.length / pageSize));
@@ -3909,6 +3931,10 @@ const handleExportMembers = () => {
                       options: [['', 'Any fee status'], ['unpaid', 'Not paid'], ['proof', 'Proof to check'], ['paid', 'Paid ₹365'], ['rejected', 'Payment rejected']]
                     },
                     {
+                      label: 'Registered as', value: filterRegistrationType, set: setFilterRegistrationType,
+                      options: [['', 'All registration types'], ['volunteer', 'Volunteer'], ['institution', 'Institution'], ['club', 'TNV Clubs']]
+                    },
+                    {
                       label: 'Wing', value: filterWing, set: setFilterWing,
                       options: [['', 'All wings'], ...WINGS.map(w => [w, w])]
                     },
@@ -3996,6 +4022,7 @@ const handleExportMembers = () => {
         setFilterStatus('');
         setFilterWing('');
         setFilterCallStatus('');
+        setFilterRegistrationType('');
         setMemberNotice(
           `${memberName} was added successfully and is waiting under Pending Approval.`
         );
@@ -4836,7 +4863,7 @@ const handleExportMembers = () => {
                     </div>
                     <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                       <div className="text-neutral-500 text-xs font-semibold">Registered as</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.registration_type === 'club' ? 'TNV Club member' : 'Volunteer'}</div>
+                      <div className="font-bold text-neutral-900 mt-0.5">{registrationWayLabel(selectedApplicant)}</div>
                     </div>
                     <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                       <div className="text-neutral-500 text-xs font-semibold">Lives in</div>
