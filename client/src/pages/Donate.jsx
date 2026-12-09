@@ -5,6 +5,7 @@ import { recordDonation } from '../lib/volunteerService.js';
 import { getCampaignById } from '../lib/donationService.js';
 import { compressImage } from '../lib/image.js';
 import { TRUST } from '../data/site.js';
+import { api } from '../lib/api.js';
 
 const UPI_VPA = TRUST.upiVpa;
 const PAYEE_NAME = 'TAMILNADU VOLUNTEERS';
@@ -752,7 +753,75 @@ export default function Donate() {
             </div>
           </div>
         )}
+        <ItemDonationForm />
       </div>
     </div>
+  );
+}
+
+// Goods instead of money: no account needed, the team calls to arrange collection.
+function ItemDonationForm() {
+  const empty = { item_name: '', quantity: '', unit: '', handover_location: '', donor_name: '', donor_phone: '' };
+  const [form, setForm] = useState(empty);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+  const set = k => e => setForm(f => ({ ...f, [k]: k === 'donor_phone' ? e.target.value.replace(/\D/g, '') : e.target.value }));
+  const input = 'w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 focus:ring-2 focus:ring-brand-green text-sm';
+  const label = 'block text-xs font-bold text-neutral-700 mb-1';
+
+  const submit = async e => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    const res = await api('/api/in-kind-offers', { method: 'POST', body: { ...form, quantity: Number(form.quantity) } });
+    setBusy(false);
+    if (!res.ok) { setError(res.data?.error || 'Could not send your offer. Please try again.'); return; }
+    setDone(form.item_name);
+    setForm(empty);
+  };
+
+  return (
+    <section aria-labelledby="item-donation-title" className="mt-8 bg-white rounded-3xl shadow-sm border border-neutral-200 p-5 sm:p-6">
+      <h2 id="item-donation-title" className="font-display text-lg font-bold text-neutral-ink">Donate items instead</h2>
+      <p className="mt-1 text-xs text-neutral-600">Food, clothes, books, medical supplies or anything else useful. No registration needed. Our team will call you to arrange collection.</p>
+      {done ? (
+        <div role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          Thank you! We received your offer of {done}. Our team will call you soon.
+          <button type="button" onClick={() => setDone('')} className="ml-2 font-bold underline">Offer something else</button>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label htmlFor="ik-item" className={label}>What are you giving? *</label>
+            <input id="ik-item" required maxLength={160} placeholder="e.g. Rice, school notebooks, blankets" value={form.item_name} onChange={set('item_name')} className={input} />
+          </div>
+          <div>
+            <label htmlFor="ik-qty" className={label}>How many? *</label>
+            <input id="ik-qty" type="number" min="1" required value={form.quantity} onChange={set('quantity')} className={input} />
+          </div>
+          <div>
+            <label htmlFor="ik-unit" className={label}>Unit</label>
+            <input id="ik-unit" maxLength={30} placeholder="kg, bags, pieces…" value={form.unit} onChange={set('unit')} className={input} />
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="ik-where" className={label}>Where can we collect it? *</label>
+            <textarea id="ik-where" required maxLength={300} rows={2} placeholder="Address or area, district, and a good time to come" value={form.handover_location} onChange={set('handover_location')} className={input} />
+          </div>
+          <div>
+            <label htmlFor="ik-name" className={label}>Your name *</label>
+            <input id="ik-name" required maxLength={120} autoComplete="name" value={form.donor_name} onChange={set('donor_name')} className={input} />
+          </div>
+          <div>
+            <label htmlFor="ik-phone" className={label}>Phone (WhatsApp) *</label>
+            <input id="ik-phone" type="tel" required maxLength={10} autoComplete="tel" placeholder="10-digit mobile" value={form.donor_phone} onChange={set('donor_phone')} className={`${input} font-mono`} />
+          </div>
+          {error && <p role="alert" className="sm:col-span-2 text-sm text-rose-700">{error}</p>}
+          <button type="submit" disabled={busy} className="sm:col-span-2 btn-register min-h-tap px-5 text-sm font-bold disabled:opacity-60">
+            {busy ? 'Sending…' : 'Send my offer'}
+          </button>
+        </form>
+      )}
+    </section>
   );
 }

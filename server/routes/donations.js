@@ -36,7 +36,7 @@ const MAX_DONATION = 1000000; // ₹10 lakh per online entry; larger gifts are r
 const CAMPAIGN_STATUSES = ['DRAFT', 'ACTIVE', 'PAUSED', 'COMPLETED'];
 const CAMPAIGN_CATEGORIES = ['Education', 'Environment', 'Disaster Relief', 'Healthcare', 'Civic Action', 'Nutrition'];
 const BENEFICIARY_STATUSES = ['APPLIED', 'VERIFIED', 'AID_DISBURSED', 'REJECTED'];
-const INKIND_STATUSES = ['RECEIVED', 'IN_TRANSIT', 'DISTRIBUTED'];
+const INKIND_STATUSES = ['OFFERED', 'RECEIVED', 'IN_TRANSIT', 'DISTRIBUTED'];
 const PLEDGE_STATUSES = ['ACTIVE', 'PAUSED', 'CANCELLED'];
 const PLEDGE_FREQUENCIES = { MONTHLY: 1, QUARTERLY: 3, YEARLY: 12 };
 
@@ -511,6 +511,41 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
         return ok({ campaign: { ...publicCampaign(next, donations), offline_raised: next.offline_raised || 0, offline_donor_count: next.offline_donor_count || 0 } }, isNew ? 201 : 200);
       }
 
+      // Public: anyone can offer goods without an account. The admin marks it received later.
+      if (pathname === '/api/in-kind-offers' && method === 'POST') {
+        const input = await body();
+        const now = new Date().toISOString();
+        const d = {
+          id: newId('ink'),
+          item_name: str(input.item_name).slice(0, 160),
+          category: str(input.category).slice(0, 60) || 'Other',
+          quantity: Number(input.quantity),
+          unit: str(input.unit).slice(0, 30) || 'units',
+          estimated_valuation: 0,
+          donor_name: str(input.donor_name).slice(0, 120),
+          donor_phone: str(input.donor_phone).replace(/\D/g, '').replace(/^91(?=\d{10}$)/, ''),
+          handover_location: str(input.handover_location).slice(0, 300),
+          recipient_unit: 'Not collected yet',
+          status: 'OFFERED',
+          received_on: null,
+          certificate_no: null,
+          recorded_by: 'Donor (online form)',
+          acknowledged_at: null,
+          history: [{ status: 'OFFERED', at: now, by: 'Donor (online form)' }]
+        };
+        const missing = requireFields(d, [['item_name', 'What you are giving'], ['handover_location', 'Where we can collect it'], ['donor_name', 'Your name']]);
+        if (missing) return fail(400, missing);
+        if (!(d.quantity > 0)) return fail(400, 'Enter how many you are giving.', { field: 'quantity' });
+        if (!PHONE_RE.test(d.donor_phone)) return fail(400, 'Enter a valid 10-digit mobile number so we can arrange collection.', { field: 'donor_phone' });
+        const list = await loadList(KEYS.inKind);
+        // Unauthenticated write: cap open offers per phone to stop spam filling the register
+        if (list.filter(x => x.status === 'OFFERED' && x.donor_phone === d.donor_phone).length >= 5) {
+          return fail(429, 'You already have several offers waiting. Our team will call you to arrange collection.');
+        }
+        await saveList(KEYS.inKind, [d, ...list]);
+        return ok({ offer: { id: d.id, item_name: d.item_name } }, 201);
+      }
+
       // Everything below is admin-only
       const registers = ['/api/beneficiaries', '/api/coordinator-donations', '/api/in-kind-donations', '/api/recurring-pledges'];
       if (!registers.some(p => pathname === p || pathname.startsWith(`${p}/`))) return false;
@@ -666,6 +701,11 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
       if (pathname.startsWith('/api/in-kind-donations')) {
         const id = decodeURIComponent(pathname.slice('/api/in-kind-donations'.length).replace(/^\//, ''));
         const list = await loadList(KEYS.inKind);
+        const nextCertificateNo = () => {
+          const prefix = `TNV-IKC-${yearIST()}-`;
+          const seq = list.map(d => String(d.certificate_no || '')).filter(n => n.startsWith(prefix)).map(n => Number(n.slice(prefix.length)) || 0).reduce((a, b) => Math.max(a, b), 0) + 1;
+          return `${prefix}${String(seq).padStart(4, '0')}`;
+        };
         if (method === 'GET' && !id) {
           return ok({
             in_kind_donations: list,
@@ -675,9 +715,6 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
         }
         if (method === 'POST' && !id) {
           const input = await body();
-          const year = yearIST();
-          const prefix = `TNV-IKC-${year}-`;
-          const seq = list.map(d => String(d.certificate_no || '')).filter(n => n.startsWith(prefix)).map(n => Number(n.slice(prefix.length)) || 0).reduce((a, b) => Math.max(a, b), 0) + 1;
           const d = {
             id: newId('ink'),
             item_name: str(input.item_name).slice(0, 160),
@@ -690,7 +727,7 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
             recipient_unit: str(input.recipient_unit).slice(0, 120) || 'State office store',
             status: 'RECEIVED',
             received_on: /^\d{4}-\d{2}-\d{2}$/.test(str(input.received_on)) ? str(input.received_on) : todayIST(),
-            certificate_no: `${prefix}${String(seq).padStart(4, '0')}`,
+            certificate_no: nextCertificateNo(),
             recorded_by: by,
             acknowledged_at: new Date().toISOString(),
             history: [{ status: 'RECEIVED', at: new Date().toISOString(), by }]
@@ -708,9 +745,16 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
           const input = await body();
           if (input.status !== undefined) {
             if (!INKIND_STATUSES.includes(input.status)) return fail(400, 'Unknown status.');
-            const order = { RECEIVED: 0, IN_TRANSIT: 1, DISTRIBUTED: 2 };
-            if (order[input.status] < order[d.status]) return fail(409, 'Status can only move forward: received → in transit → distributed.');
+            const order = { OFFERED: -1, RECEIVED: 0, IN_TRANSIT: 1, DISTRIBUTED: 2 };
+            if (order[input.status] < order[d.status]) return fail(409, 'Status can only move forward: offered → received → in transit → distributed.');
             if (input.status !== d.status) {
+              // An online offer becomes a register entry (with its certificate) once the goods arrive
+              if (!d.certificate_no) {
+                d.certificate_no = nextCertificateNo();
+                d.received_on = todayIST();
+                d.acknowledged_at = new Date().toISOString();
+                if (d.recipient_unit === 'Not collected yet') d.recipient_unit = str(input.recipient_unit).slice(0, 120) || 'State office store';
+              }
               d.status = input.status;
               d.history = [...(d.history || []), { status: input.status, at: new Date().toISOString(), by, note: str(input.note).slice(0, 200) }];
               if (input.status === 'DISTRIBUTED') d.distributed_to = str(input.distributed_to).slice(0, 160) || d.distributed_to || null;

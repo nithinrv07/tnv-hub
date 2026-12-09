@@ -41,7 +41,7 @@ async function runTests() {
     phone: '9876543210',
     username: testUsername,
     password: 'Password123',
-    aadhaarNumber: '12345', // Invalid: only 5 digits
+    id_consent: true, aadhaarNumber: '12345', // Invalid: only 5 digits
     gender: 'Male',
     district_id: 'Chennai',
     wing_id: 'Youth Wing'
@@ -57,7 +57,7 @@ async function runTests() {
     phone: '98765' + Math.floor(10000 + Math.random() * 90000),
     username: testUsername,
     password: 'Password123',
-    aadhaarNumber: '998877665544',
+    id_consent: true, aadhaarNumber: '998877665544',
     gender: 'Male',
     blood_group: 'O+',
     dob: '1995-05-15',

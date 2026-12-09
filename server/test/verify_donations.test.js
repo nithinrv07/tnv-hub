@@ -57,7 +57,7 @@ async function run() {
       full_name: 'Ravi Kumar', phone: '9840022222', email: 'ravi.k@example.com', dob: '1994-02-02', gender: 'Male', blood_group: 'O+',
       affiliation: 'Individual', work_study_status: 'Working', company_area: 'Adyar', address: '2 Main Road, Adyar', district_id: 3,
       assembly_constituency: 'Mylapore', pincode: '600020', wing_to_join: 'Management Wing', department: 'Dept', mode_of_work: 'Hybrid',
-      past_field_work: ['Fresher'], aadhaarNumber: '789012340001', password: 'secret123', confirm_password: 'secret123', zone: 13, ward: 173
+      past_field_work: ['Fresher'], id_consent: true, aadhaarNumber: '789012340001', password: 'secret123', confirm_password: 'secret123', zone: 13, ward: 173
     });
     const M = member.data.session.access_token;
 

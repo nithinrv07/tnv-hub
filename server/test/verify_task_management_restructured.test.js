@@ -73,6 +73,7 @@ async function registerTestVolunteer(usernamePrefix, fullName, department, admin
     gender: 'Male',
     dob: '1995-05-15',
     blood_group: 'O+',
+    id_consent: true,
     aadhaar: `89${Math.floor(1000000000 + Math.random() * 9000000000)}`,
     district_id: 3,
     district_name: 'Chennai',

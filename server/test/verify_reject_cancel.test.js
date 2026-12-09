@@ -75,6 +75,7 @@ async function runRejectCancelTests() {
     email: `${volUsername}@test.com`,
     phone: '9840777666',
     password: 'VolunteerPass2026!',
+    id_consent: true,
     aadhaar: '987654321077',
     district_id: 3,
     district_name: 'Chennai',

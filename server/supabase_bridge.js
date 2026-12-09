@@ -39,6 +39,10 @@ if (fs.existsSync(envPath)) {
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+// Real ID numbers (a Supabase project) must use a secret key; the built-in one is only for local demo data
+if (!process.env.AADHAAR_ENCRYPTION_KEY && process.env.SUPABASE_URL) {
+  throw new Error('AADHAAR_ENCRYPTION_KEY must be set when SUPABASE_URL is configured.');
+}
 const SECRET_KEY = process.env.AADHAAR_ENCRYPTION_KEY || 'tnv_phase1_super_secret_encryption_key_2026';
 
 function isConfigured() {
@@ -518,6 +522,16 @@ async function getLatestPaidAt(profileId) {
   if (!res.ok) return null;
   const rows = await res.json();
   return (rows && rows[0] && rows[0].paid_at) || null;
+}
+
+// Membership payment that issued this receipt number (for re-rendering its PDF)
+async function getPaymentByReceiptNo(receiptNo) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/payments?receipt_no=eq.${encodeURIComponent(receiptNo)}&select=*&limit=1`, {
+    headers: getServiceHeaders()
+  });
+  if (!res.ok) return null;
+  const rows = await res.json();
+  return (rows && rows[0]) || null;
 }
 
 async function listApprovedProfiles({ districtId, limit = 12 } = {}) {
@@ -1200,6 +1214,7 @@ async function saveSupabaseSnapshot(actionKind, detailData) {
 }
 
 module.exports = {
+  SECRET_KEY,
   getSupabaseSnapshot,
   saveSupabaseSnapshot,
   getCachedAuthProfile,
@@ -1233,6 +1248,7 @@ module.exports = {
   setProfileRole,
   getProfileByTnvId,
   getLatestPaidAt,
+  getPaymentByReceiptNo,
   listApprovedProfiles,
   getMyLinks,
   recordPayment,

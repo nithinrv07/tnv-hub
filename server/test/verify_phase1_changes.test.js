@@ -61,7 +61,7 @@ const volunteer = (overrides = {}) => ({
   department: 'Dept',
   mode_of_work: 'Hybrid',
   past_field_work: ['Fresher'],
-  aadhaarNumber: '234567890123',
+  id_consent: true, aadhaarNumber: '234567890123',
   password: 'secret123',
   confirm_password: 'secret123',
   zone: 13,

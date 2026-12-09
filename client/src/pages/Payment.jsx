@@ -272,8 +272,9 @@ export default function Payment() {
               ✓ Double payment prevented. Your annual dues are already settled and verified for 365 days.
             </div>
             <div className="mt-4 flex flex-col sm:flex-row gap-3 justify-center">
+              {profile.receipt_no && (
               <a
-                href={`/api/receipts/${profile.receipt_no || 'TNV-R-2026-0001'}.pdf`}
+                href={`/api/receipts/${profile.receipt_no}.pdf`}
                 target="_blank"
                 rel="noreferrer"
                 className="btn-outline min-h-tap inline-flex items-center justify-center gap-1.5 px-6 text-xs font-bold"
@@ -283,6 +284,7 @@ export default function Payment() {
                 </svg>
                 <span>Download Receipt PDF</span>
               </a>
+              )}
               <DashboardButton onClick={() => navigate(homePath)} label={isOrg ? 'Open Your Organisation Portal' : undefined} />
             </div>
           </StatusCard>
@@ -321,8 +323,9 @@ export default function Payment() {
             </p>
             <p className="mt-2 text-xs text-neutral-500">{VERIFICATION_NOTICE}</p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
+              {receiptLink && (
               <a
-                href={receiptLink || `/api/receipts/${result?.receipt_no || 'TNV-R-2026-0001'}.pdf`}
+                href={receiptLink}
                 target="_blank"
                 rel="noreferrer"
                 className="btn-outline min-h-tap inline-flex items-center justify-center gap-1.5 px-6 text-xs font-bold"
@@ -332,6 +335,7 @@ export default function Payment() {
                 </svg>
                 <span>Download Official Receipt PDF</span>
               </a>
+              )}
               <DashboardButton onClick={() => navigate(homePath)} label={isOrg ? 'Open Your Organisation Portal' : undefined} />
             </div>
           </StatusCard>
