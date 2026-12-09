@@ -218,6 +218,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     const residency = ['tamil_nadu', 'india', 'abroad'].includes(body.residency) ? body.residency : 'tamil_nadu';
     record.residency = residency;
     record.id_type = residency === 'abroad' ? 'passport' : 'aadhaar';
+    if (body.id_consent === true) record.id_consent_at = new Date().toISOString();
     if (residency === 'abroad') {
       record.country = clean(body.country);
       record.nationality = clean(body.nationality) || record.country;
@@ -231,6 +232,8 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     // Volunteer or TNV Club member, and whether they would lead a team
     record.registration_type = body.registration_type === 'club' ? 'club' : 'volunteer';
     if (body.willing_to_lead === 'yes' || body.willing_to_lead === 'no') record.willing_to_lead = body.willing_to_lead === 'yes';
+    if (body.availability_days) record.availability_days = clean(body.availability_days, 60);
+    if (body.availability_hours) record.availability_hours = clean(body.availability_hours, 60);
     if (Array.isArray(body.skills) && body.skills.length) {
       record.skills = body.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 30);
     }
@@ -311,6 +314,11 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       [extras, access] = await Promise.all([loadMap(KEYS.extras), loadMap(KEYS.access)]);
     } catch (_e) {}
     let list = queue.map(row => (row && extras[row.id] ? { ...row, ...extras[row.id], updated_at: row.updated_at } : row));
+    try {
+      await events.sync();
+      const attendance = await loadList(KEYS.attendance);
+      list = list.map(row => (row ? { ...row, ...activityStatus(row, attendance) } : row));
+    } catch (_e) {}
     const scope = user && user.role === 'dept_admin' ? access[user.id] : null;
     if (scope && Array.isArray(scope.districts) && scope.districts.length) {
       const allowed = new Set(scope.districts.map(d => String(d).toLowerCase()));
@@ -349,6 +357,47 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
   // ---------------------------------------------------------------------------
   // Event attendance
   // ---------------------------------------------------------------------------
+
+  // Members must give 36 hours every 3 months. Hours come from event check-in/out,
+  // or the event's own start/end time when only attendance was marked. Derived on
+  // every read, so a member turns active again as soon as they log the hours.
+  const ACTIVE_WINDOW_DAYS = 90;
+  const ACTIVE_MIN_HOURS = 36;
+  const toMinutes = t => { const m = /^(\d{1,2}):(\d{2})/.exec(String(t || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  function eventHours(e) {
+    const start = toMinutes(e.start_time), end = toMinutes(e.end_time);
+    const perDay = start !== null && end !== null && end > start ? Math.min(12, (end - start) / 60) : 0;
+    const days = e.end_date && e.start_date ? Math.max(1, Math.round((Date.parse(e.end_date) - Date.parse(e.start_date)) / 86400000) + 1) : 1;
+    return perDay * Math.min(days, 30);
+  }
+  function activityStatus(p, attendance) {
+    const since = Date.now() - ACTIVE_WINDOW_DAYS * 86400000;
+    const present = new Set(attendance.filter(a => a.user_id === p.id && a.status === 'present').map(a => a.event_id));
+    let hours = 0;
+    for (const r of events.registrations()) {
+      if (!registrationMatches(p, r)) continue;
+      const e = events.list().find(x => x.id === r.event_id);
+      if (!e || !(Date.parse(e.start_date) >= since)) continue;
+      const scans = [r, ...(Array.isArray(r.attendees) ? r.attendees : [])].filter(a => a && a.checked_in_at && a.checked_out_at);
+      const scanned = scans.length ? Math.max(...scans.map(a => (Date.parse(a.checked_out_at) - Date.parse(a.checked_in_at)) / 3600000)) : 0;
+      const attended = r.checked_in || r.status === 'ATTENDED' || present.has(e.id);
+      hours += scanned > 0 ? Math.min(scanned, eventHours(e) || 12) : (attended ? eventHours(e) : 0);
+    }
+    hours = Math.round(hours * 10) / 10;
+    // Only judged once they have been a member for a full window
+    const memberSince = Date.parse(p.approved_at || p.created_at);
+    const inactive = p.status === 'approved' && !p.blocked && memberSince < since && hours < ACTIVE_MIN_HOURS;
+    return { hours_90d: hours, inactive };
+  }
+  async function memberActivity(p) {
+    if (!p || !p.id) return {};
+    try {
+      await events.sync();
+      return activityStatus(p, await loadList(KEYS.attendance));
+    } catch (_e) {
+      return {};
+    }
+  }
   function registrationMatches(user, reg) {
     if (!user || !reg) return false;
     const uid = String(user.id || '');
@@ -958,6 +1007,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     paymentDecisions,
     recordPaymentDecision,
     decorateQueue,
+    memberActivity,
     ADMIN_MODULES
   };
 }

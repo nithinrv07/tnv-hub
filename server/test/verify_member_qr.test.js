@@ -107,7 +107,7 @@ async function httpChecks() {
       full_name: 'Arul Mozhi', phone: '9840066001', email: 'arul.m@example.com', dob: '1995-06-01', gender: 'Female', blood_group: 'A+',
       affiliation: 'Individual', work_study_status: 'Working', company_area: 'Adyar', address: '9 Beach Road, Adyar', district_id: 3,
       assembly_constituency: 'Mylapore', pincode: '600020', wing_to_join: 'Management Wing', department: 'Dept', mode_of_work: 'Hybrid',
-      past_field_work: ['Fresher'], aadhaarNumber: '678901230001', password: 'secret123', confirm_password: 'secret123', zone: 13, ward: 173
+      past_field_work: ['Fresher'], id_consent: true, aadhaarNumber: '678901230001', password: 'secret123', confirm_password: 'secret123', zone: 13, ward: 173
     });
     const id = reg.data.profile.id;
     const memberToken = reg.data.session.access_token;

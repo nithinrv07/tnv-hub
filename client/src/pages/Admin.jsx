@@ -279,6 +279,7 @@ const TAB_TONE = {
 
 const memberStatus = (a) => {
   if (a.blocked) return { label: 'Blocked', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
+  if (a.status === 'approved' && a.inactive) return { label: `Inactive (${a.hours_90d || 0}h / 36h)`, cls: 'bg-neutral-100 text-neutral-700 border-neutral-300' };
   if (a.status === 'approved') return { label: 'Active', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
   return { label: 'Pending', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
 };
@@ -475,7 +476,18 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
 
   // Queue Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [docNotice, setDocNotice] = useState(''); // document a member does not have yet
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSidebarOpen(true);
+        document.getElementById('admin-sidebar-search')?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [districtBreakdownOpen, setDistrictBreakdownOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [filterDistrict, setFilterDistrict] = useState('');
@@ -1805,27 +1817,6 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     pdf.save('applicant-report.pdf');
   };
 
-  // New feature: Global applicant search
-  const globalSearchResults = useMemo(() => {
-    const query = globalSearchQuery.trim().toLowerCase();
-
-    if (!query) return [];
-
-    const list = Array.isArray(applicants) ? applicants : [];
-
-    return list.filter(app =>
-      [
-        app.full_name,
-        app.phone,
-        app.email,
-        app.username,
-        app.tnv_id,
-      ].some(value =>
-        String(value || '').toLowerCase().includes(query)
-      )
-    );
-  }, [applicants, globalSearchQuery]);
-
   const filteredApplicants = useMemo(() => {
     const list = Array.isArray(applicants) ? applicants : [];
     const from = filterDateFrom ? new Date(`${filterDateFrom}T00:00:00`).getTime() : null;
@@ -1850,7 +1841,8 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
       // Status filter
       if (filterStatus === 'blocked' && !app.blocked) return false;
       if (filterStatus === 'pending' && (app.status === 'approved' || app.blocked)) return false;
-      if (filterStatus === 'approved' && (app.status !== 'approved' || app.blocked)) return false;
+      if (filterStatus === 'approved' && (app.status !== 'approved' || app.blocked || app.inactive)) return false;
+      if (filterStatus === 'inactive' && !app.inactive) return false;
       // Registration date range
       if (from || to) {
         const t = new Date(app.created_at).getTime();
@@ -2157,10 +2149,16 @@ const handleExportMembers = () => {
         <div className="px-4 py-3 border-b border-emerald-950/60 shrink-0">
           <div className="relative">
             <input
-              type="text"
-              placeholder="Search menu... (Ctrl+K)"
+              type="search"
+              id="admin-sidebar-search"
+              aria-label="Quick member search"
+              placeholder="Search members... (Ctrl+K)"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                // Results only render in a member list, so jump to one when typing elsewhere
+                if (!activeNav.startsWith('members-')) openNav('members-all');
+              }}
               className="w-full bg-black/20 text-emerald-100 text-xs rounded-xl pl-8 pr-3 py-2 border border-emerald-950/80 focus:outline-none focus:border-brand-yellow placeholder-emerald-400/40"
             />
             <svg
@@ -3924,7 +3922,7 @@ const handleExportMembers = () => {
                     },
                     {
                       label: 'Status', value: filterStatus, set: setFilterStatus, hidden: activeNav !== 'members-all' && activeNav !== 'members-ngo',
-                      options: [['', 'All statuses'], ['pending', 'Pending'], ['approved', 'Active (approved)'], ['blocked', 'Blocked']]
+                      options: [['', 'All statuses'], ['pending', 'Pending'], ['approved', 'Active (approved)'], ['inactive', 'Inactive (under 36h in 3 months)'], ['blocked', 'Blocked']]
                     },
                     {
                       label: 'Fee', value: filterFee, set: setFilterFee,
@@ -4871,11 +4869,15 @@ const handleExportMembers = () => {
                     </div>
                     <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                       <div className="text-neutral-500 text-xs font-semibold">ID given</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.id_type === 'passport' ? `Passport${selectedApplicant.nationality ? ` · ${selectedApplicant.nationality}` : ''}` : 'Aadhaar'}</div>
+                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.id_type === 'passport' ? `Passport${selectedApplicant.nationality ? ` · ${selectedApplicant.nationality}` : ''}` : 'Aadhaar'}{selectedApplicant.id_consent_at ? ' · consent given' : ''}</div>
                     </div>
                     <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                       <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Mode of Work</div>
                       <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.mode_of_work || 'On-Field / Offline'}</div>
+                    </div>
+                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
+                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Availability</div>
+                      <div className="font-bold text-neutral-900 mt-0.5">{[selectedApplicant.availability_days, selectedApplicant.availability_hours && `${selectedApplicant.availability_hours} a week`].filter(Boolean).join(' · ') || 'Not given'}</div>
                     </div>
                     <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                       <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Work / Study Status</div>
@@ -4927,19 +4929,21 @@ const handleExportMembers = () => {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                       <a
-                        href={`/api/receipts/${selectedApplicant.receipt_no || 'TNV-R-2026-0001'}.pdf`}
+                        href={selectedApplicant.receipt_no ? `/api/receipts/${encodeURIComponent(selectedApplicant.receipt_no)}.pdf?t=${encodeURIComponent(getToken() || '')}` : undefined}
+                        onClick={e => { if (!selectedApplicant.receipt_no) { e.preventDefault(); setDocNotice('Fee receipt'); } }}
                         target="_blank"
                         rel="noreferrer"
                         className="p-2.5 rounded-xl bg-white border border-emerald-200 hover:border-emerald-400 hover:shadow-xs transition-all flex items-center justify-between group"
                       >
                         <div>
                           <div className="font-bold text-neutral-900 text-xs">Fee Receipt</div>
-                          <div className="text-[0.625rem] text-neutral-500 font-mono mt-0.5">{selectedApplicant.receipt_no || 'TNV-R-2026-0001'}</div>
+                          <div className="text-[0.625rem] text-neutral-500 font-mono mt-0.5">{selectedApplicant.receipt_no || 'Not issued yet'}</div>
                         </div>
                         <span className="text-xs font-bold text-brand-green group-hover:underline">Download</span>
                       </a>
                       <a
                         href={`/api/id-card/${encodeURIComponent(selectedApplicant.id)}.pdf?t=${encodeURIComponent(getToken() || '')}`}
+                        onClick={e => { if (selectedApplicant.status !== 'approved') { e.preventDefault(); setDocNotice('ID card'); } }}
                         target="_blank"
                         rel="noreferrer"
                         className="p-2.5 rounded-xl bg-white border border-emerald-200 hover:border-emerald-400 hover:shadow-xs transition-all flex items-center justify-between group"
@@ -4952,6 +4956,7 @@ const handleExportMembers = () => {
                       </a>
                       <a
                         href={`/api/appointment/${encodeURIComponent(selectedApplicant.id)}.pdf?t=${encodeURIComponent(getToken() || '')}`}
+                        onClick={e => { if (selectedApplicant.status !== 'approved') { e.preventDefault(); setDocNotice('Appointment letter'); } }}
                         target="_blank"
                         rel="noreferrer"
                         className="p-2.5 rounded-xl bg-white border border-emerald-200 hover:border-emerald-400 hover:shadow-xs transition-all flex items-center justify-between group"
@@ -4964,6 +4969,19 @@ const handleExportMembers = () => {
                       </a>
                     </div>
                   </div>
+                  {docNotice && (
+                    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onClick={() => setDocNotice('')}>
+                      <div role="dialog" aria-modal="true" aria-labelledby="doc-notice-title" className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl" onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') setDocNotice(''); }}>
+                        <h3 id="doc-notice-title" className="font-display text-base font-bold text-neutral-900">{docNotice} not available yet</h3>
+                        <p className="mt-2 text-sm text-neutral-600">
+                          {docNotice === 'Fee receipt'
+                            ? `${selectedApplicant.full_name || 'This member'} has no verified fee payment yet. The receipt is issued when you approve their payment.`
+                            : `${selectedApplicant.full_name || 'This member'} is still pending approval. The ${docNotice.toLowerCase()} is generated once you approve them.`}
+                        </p>
+                        <button type="button" autoFocus onClick={() => setDocNotice('')} className="mt-5 min-h-11 w-full rounded-xl bg-brand-green px-4 text-sm font-bold text-white hover:bg-brand-green-dark">OK</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

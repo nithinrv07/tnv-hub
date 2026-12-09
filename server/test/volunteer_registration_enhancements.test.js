@@ -72,6 +72,7 @@ async function runTests() {
     gender: 'Female',
     marital_status: 'Married',
     father_or_husband_name: 'Dr. Selvam',
+    id_consent: true,
     aadhaar: '98765432' + rand.toString().slice(0, 4),
     blood_group: 'O+',
     company_area: 'Mylapore Health Center',
@@ -145,6 +146,7 @@ async function runTests() {
     ...testPayload,
     email: `nil_worker_${rand2}@example.com`,
     username: `nil_${rand2}`,
+    id_consent: true,
     aadhaar: '88765432' + rand2.toString().slice(0, 4),
     previous_experience: 'Nil'
   };

@@ -21,12 +21,12 @@ import { INDIAN_STATES, COUNTRIES, NATIONALITIES } from '../data/places.js';
 
 const FIELD_ORDER = [
   'photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status',
-  'blood_group', 'aadhaarNumber', 'passport_number',
+  'blood_group', 'aadhaarNumber', 'passport_number', 'id_consent',
   'affiliation', 'organization_name', 'work_study_status', 'employer_name',
   'company_area', 'occupation',
   'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat',
   'city', 'address', 'pincode',
-  'past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'willing_to_lead',
+  'past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead',
   'password', 'confirm_password'
 ];
 
@@ -49,7 +49,7 @@ const SKILL_SUGGESTIONS = [
 const STEPS = [
   {
     title: 'Personal',
-    fields: ['photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status', 'blood_group', 'aadhaarNumber', 'aadhaar', 'passport_number']
+    fields: ['photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status', 'blood_group', 'aadhaarNumber', 'aadhaar', 'passport_number', 'id_consent']
   },
   {
     title: 'Affiliation',
@@ -61,7 +61,7 @@ const STEPS = [
   },
   {
     title: 'Volunteering',
-    fields: ['past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'willing_to_lead']
+    fields: ['past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead']
   },
   {
     title: 'Account security',
@@ -103,6 +103,7 @@ const FIELD_ABOUT = {
   wing_to_join: 'Management works behind the scenes (planning, finance, tech, media). Operations works on the ground (camps, drives, relief).',
   department: 'The team you will work with inside your wing. Read the description below the list to choose.',
   mode_of_work: 'Whether you can volunteer in person, online, or both.',
+  availability_hours: 'Active members give at least 36 hours every 3 months (about 3 hours a week).',
   willing_to_lead: 'Volunteers willing to lead may be considered for coordinator roles in their area.',
   past_field_work: 'Any volunteering you have done before. Choose Fresher if this is your first time.',
   previous_works: 'Optional. Tell us more about past volunteering, in your own words.',
@@ -169,6 +170,9 @@ function StepProgress({ current, onSelect }) {
     </nav>
   );
 }
+
+const AVAILABILITY_DAYS = ['Weekdays', 'Weekends', 'Weekdays and weekends', 'Evenings only', 'Flexible / when called'];
+const AVAILABILITY_HOURS = ['Less than 3 hours', '3 to 6 hours', '6 to 10 hours', 'More than 10 hours'];
 
 const AVAILABILITY = {
   email: {
@@ -698,8 +702,8 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
       blood_group: '', affiliation: '', organization_name: '',
       work_study_status: '', employer_name: '', company_area: '', occupation: '',
       address: '', district_id: '', zone: '', ward: '', assembly_constituency: '', panchayat: '', pincode: '',
-      wing_to_join: '', department: '', mode_of_work: '', preferred_designation: '',
-      past_field_work: [], skills: [], previous_works: '', aadhaarNumber: '', aadhaar: '', ngo_id: '', password: '', confirm_password: ''
+      wing_to_join: '', department: '', mode_of_work: '', availability_days: '', availability_hours: '', preferred_designation: '',
+      past_field_work: [], skills: [], previous_works: '', aadhaarNumber: '', aadhaar: '', id_consent: false, ngo_id: '', password: '', confirm_password: ''
     }
   });
 
@@ -1279,6 +1283,15 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 </FormField>
               )}
 
+              {/* Consent for the ID number (Aadhaar Act s.8, DPDP Act 2023) */}
+              <div className="sm:col-span-2">
+                <label className="flex items-start gap-2.5 text-sm text-neutral-800">
+                  <input type="checkbox" id="id_consent" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-green" aria-invalid={!!errors.id_consent} aria-describedby={errors.id_consent ? 'id_consent-error' : undefined} {...register('id_consent')} />
+                  <span>I agree that Tamil Nadu Volunteers may store my ID number, encrypted, only to verify my identity as a volunteer. It is not shared with anyone, only the last 4 characters are shown to admins, and I can ask for it to be deleted.</span>
+                </label>
+                {errors.id_consent && <p id="id_consent-error" role="alert" className="mt-1.5 text-sm font-medium text-status-no-answer">{errors.id_consent.message}</p>}
+              </div>
+
             </Section>
 
             {/* 2. AFFILIATION & OCCUPATION */}
@@ -1809,6 +1822,24 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                     {options.modes_of_work.map(m => (
                       <option key={m} value={m}>{m}</option>
                     ))}
+                  </select>
+                )}
+              </FormField>
+
+              {/* Availability */}
+              <FormField id="availability_days" label="When are you available? *" error={errors.availability_days?.message}>
+                {a => (
+                  <select {...a} className={inputClass(errors.availability_days)} {...register('availability_days')}>
+                    <option value="">Select your availability</option>
+                    {AVAILABILITY_DAYS.map(o => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                )}
+              </FormField>
+              <FormField id="availability_hours" label="Hours you can give per week *" error={errors.availability_hours?.message}>
+                {a => (
+                  <select {...a} className={inputClass(errors.availability_hours)} {...register('availability_hours')}>
+                    <option value="">Select hours per week</option>
+                    {AVAILABILITY_HOURS.map(o => <option key={o} value={o}>{o}</option>)}
                   </select>
                 )}
               </FormField>

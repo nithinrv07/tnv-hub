@@ -48,7 +48,7 @@ const base = (o = {}) => ({
   full_name: 'Test Member', phone: '9840070001', email: 't1@example.com', dob: '1996-01-01', gender: 'Female', blood_group: 'B+',
   affiliation: 'Individual', work_study_status: 'Working', company_area: 'Adyar', address: '5 Main Road, Adyar', district_id: 3,
   assembly_constituency: 'Mylapore', pincode: '600020', wing_to_join: 'Management Wing', department: 'Dept', mode_of_work: 'Hybrid',
-  past_field_work: ['Fresher'], aadhaarNumber: '567890120001', password: 'secret123', confirm_password: 'secret123', zone: 13, ward: 173,
+  past_field_work: ['Fresher'], id_consent: true, aadhaarNumber: '567890120001', password: 'secret123', confirm_password: 'secret123', zone: 13, ward: 173,
   willing_to_lead: 'yes', ...o
 });
 
@@ -65,15 +65,15 @@ async function run() {
     console.log('Registration outside Tamil Nadu');
     const abroadNoPassport = await call('POST', '/api/register', base({ residency: 'abroad', email: 'a1@example.com', phone: '+971501234567', country: 'United Arab Emirates', pincode: '00000', aadhaarNumber: '' }));
     ok(abroadNoPassport.status === 400 && abroadNoPassport.data.field === 'passport_number', 'Someone abroad gives a passport, not Aadhaar');
-    const abroadIndianPhone = await call('POST', '/api/register', base({ residency: 'abroad', email: 'a2@example.com', phone: '9840070002', country: 'Singapore', passport_number: 'K1234567', pincode: '018989' }));
+    const abroadIndianPhone = await call('POST', '/api/register', base({ residency: 'abroad', email: 'a2@example.com', phone: '9840070002', country: 'Singapore', id_consent: true, passport_number: 'K1234567', pincode: '018989' }));
     ok(abroadIndianPhone.status === 400 && abroadIndianPhone.data.field === 'phone', 'Someone abroad gives a number with the country code');
     const abroad = await call('POST', '/api/register', base({ residency: 'abroad', email: 'a3@example.com', phone: '+65 9123 4567', country: 'Singapore', nationality: 'Indian', city: 'Singapore', passport_number: 'k1234567', pincode: '018989', aadhaarNumber: '' }));
     ok(abroad.status === 201 && abroad.data.profile.aadhaar_last4 === '4567', 'An overseas volunteer registers with a passport');
-    const otherState = await call('POST', '/api/register', base({ residency: 'india', email: 'k1@example.com', phone: '9840070003', aadhaarNumber: '567890120003', state: 'Karnataka', home_district: 'Bengaluru Urban', city: 'Bengaluru', pincode: '560001', district_id: 4, assembly_constituency: '', zone: '', ward: '' }));
+    const otherState = await call('POST', '/api/register', base({ residency: 'india', email: 'k1@example.com', phone: '9840070003', id_consent: true, aadhaarNumber: '567890120003', state: 'Karnataka', home_district: 'Bengaluru Urban', city: 'Bengaluru', pincode: '560001', district_id: 4, assembly_constituency: '', zone: '', ward: '' }));
     ok(otherState.status === 201, 'A volunteer from another state registers');
-    const noState = await call('POST', '/api/register', base({ residency: 'india', email: 'k2@example.com', phone: '9840070004', aadhaarNumber: '567890120004', district_id: 4, zone: '', ward: '' }));
+    const noState = await call('POST', '/api/register', base({ residency: 'india', email: 'k2@example.com', phone: '9840070004', id_consent: true, aadhaarNumber: '567890120004', district_id: 4, zone: '', ward: '' }));
     ok(noState.status === 400 && noState.data.field === 'state', 'Another state needs the state');
-    const club = await call('POST', '/api/register', base({ registration_type: 'club', email: 'c1@example.com', phone: '9840070005', aadhaarNumber: '567890120005', willing_to_lead: 'no' }));
+    const club = await call('POST', '/api/register', base({ registration_type: 'club', email: 'c1@example.com', phone: '9840070005', id_consent: true, aadhaarNumber: '567890120005', willing_to_lead: 'no' }));
     ok(club.status === 201, 'A TNV Club member registers with the volunteer form');
     const q1 = await queue();
     const rowAbroad = q1.find(r => r.email === 'a3@example.com');
@@ -107,7 +107,7 @@ async function run() {
     ok(adminOwn.status === 404, "An unknown member does not fall back to the admin's own letter");
 
     console.log('Payment decisions');
-    const payer = await call('POST', '/api/register', base({ email: 'p1@example.com', phone: '9840070006', aadhaarNumber: '567890120006' }));
+    const payer = await call('POST', '/api/register', base({ email: 'p1@example.com', phone: '9840070006', id_consent: true, aadhaarNumber: '567890120006' }));
     const payerId = payer.data.profile.id;
     await call('POST', '/api/record-payment', { gateway_ref: '612345678901', screenshot: LOGO }, payer.data.session.access_token);
     const approvePay = await call('POST', '/api/admin/verify-payment', { applicant_id: payerId, action: 'approve' }, A);
@@ -124,9 +124,9 @@ async function run() {
     ok(again.status === 409, 'The same decision is not recorded twice');
 
     console.log('Admin access by constituency');
-    const lead = await call('POST', '/api/register', base({ email: 'lead@example.com', phone: '9840070007', aadhaarNumber: '567890120007' }));
+    const lead = await call('POST', '/api/register', base({ email: 'lead@example.com', phone: '9840070007', id_consent: true, aadhaarNumber: '567890120007' }));
     await call('POST', '/api/test/toggle-approval', { status: 'approved' }, lead.data.session.access_token);
-    const other = await call('POST', '/api/register', base({ email: 'velachery@example.com', phone: '9840070008', aadhaarNumber: '567890120008', assembly_constituency: 'Velachery' }));
+    const other = await call('POST', '/api/register', base({ email: 'velachery@example.com', phone: '9840070008', id_consent: true, aadhaarNumber: '567890120008', assembly_constituency: 'Velachery' }));
     ok(other.status === 201, 'A Velachery member registers');
     const grant = await call('POST', '/api/admin/access', { profile_id: lead.data.profile.id, districts: ['Chennai'], constituencies: ['Mylapore'], modules: ['members'] }, A);
     ok(grant.status === 200 && grant.data.admin.constituencies.join() === 'Mylapore', 'Master Admin limits an admin to one constituency');

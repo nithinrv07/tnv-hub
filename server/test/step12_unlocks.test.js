@@ -54,6 +54,7 @@ async function run() {
     username: `sundar_${rand}`,
     password: 'password123',
     district_id: 3, // Chennai
+    id_consent: true,
     aadhaar: '9988776' + String(rand).slice(0, 5),
     address: '10 Anna Salai, Chennai',
     blood_group: 'O+',

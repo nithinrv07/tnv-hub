@@ -14,6 +14,7 @@ import {
 const CATEGORIES = ['Food and groceries', 'Clothes and blankets', 'Books and stationery', 'Medical supplies', 'Saplings and garden', 'Equipment', 'Other'];
 const UNITS = ['units', 'kg', 'bags', 'boxes', 'packets', 'litres', 'sets', 'pieces'];
 const STATUS = {
+  OFFERED: { label: 'Offered online', tone: 'rose' },
   RECEIVED: { label: 'In store', tone: 'amber' },
   IN_TRANSIT: { label: 'Sent out', tone: 'blue' },
   DISTRIBUTED: { label: 'Distributed', tone: 'green' }
@@ -101,7 +102,9 @@ export default function AdminInKindDonations() {
                     <td className={`${TABLE.td} max-w-xs`}>
                       <p className="font-semibold text-neutral-900">{d.item_name}</p>
                       <p className="text-xs text-neutral-muted">{Number(d.quantity).toLocaleString('en-IN')} {d.unit} · {d.category}</p>
-                      <p className="font-mono text-[0.6875rem] text-neutral-500">{d.certificate_no} · {formatDate(d.received_on)}</p>
+                      {d.certificate_no
+                        ? <p className="font-mono text-[0.6875rem] text-neutral-500">{d.certificate_no} · {formatDate(d.received_on)}</p>
+                        : <p className="text-[0.6875rem] text-neutral-500">Collect from: {d.handover_location}</p>}
                     </td>
                     <td className={`${TABLE.td} text-xs`}><p className="font-semibold text-neutral-900">{d.donor_name}</p><p className="text-neutral-muted">{d.donor_phone || '—'}</p></td>
                     <td className={`${TABLE.td} whitespace-nowrap text-right tabular-nums`}>{d.estimated_valuation ? inr(d.estimated_valuation) : '—'}</td>
@@ -111,9 +114,10 @@ export default function AdminInKindDonations() {
                     </td>
                     <td className={`${TABLE.td} text-right`}>
                       <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        {d.status === 'OFFERED' && <button type="button" className={btn.smallPrimary} onClick={() => setModal({ kind: 'move', item: d, to: 'RECEIVED' })}>Mark received</button>}
                         {d.status === 'RECEIVED' && <button type="button" className={btn.small} onClick={() => setModal({ kind: 'move', item: d, to: 'IN_TRANSIT' })}>Mark sent out</button>}
-                        {d.status !== 'DISTRIBUTED' && <button type="button" className={btn.smallPrimary} onClick={() => setModal({ kind: 'move', item: d, to: 'DISTRIBUTED' })}>Mark distributed</button>}
-                        <button type="button" className={btn.small} onClick={() => printAcknowledgement(d)}>Acknowledgement</button>
+                        {d.status !== 'DISTRIBUTED' && d.status !== 'OFFERED' && <button type="button" className={btn.smallPrimary} onClick={() => setModal({ kind: 'move', item: d, to: 'DISTRIBUTED' })}>Mark distributed</button>}
+                        {d.certificate_no && <button type="button" className={btn.small} onClick={() => printAcknowledgement(d)}>Acknowledgement</button>}
                         <button type="button" className={btn.small} onClick={() => setModal({ kind: 'history', item: d })}>History</button>
                       </div>
                     </td>
@@ -128,7 +132,7 @@ export default function AdminInKindDonations() {
       {modal?.kind === 'new' && <GiftForm onClose={() => setModal(null)} onDone={d => done(`Gift recorded with acknowledgement ${d.certificate_no}.`)} />}
       {modal?.kind === 'move' && <MoveForm item={modal.item} to={modal.to} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === 'history' && (
-        <Modal title={modal.item.item_name} description={`${modal.item.certificate_no} · from ${modal.item.donor_name}`} onClose={() => setModal(null)} footer={<button type="button" className={btn.primary} onClick={() => setModal(null)}>Close</button>}>
+        <Modal title={modal.item.item_name} description={`${modal.item.certificate_no || 'Online offer'} · from ${modal.item.donor_name}`} onClose={() => setModal(null)} footer={<button type="button" className={btn.primary} onClick={() => setModal(null)}>Close</button>}>
           <ol className="space-y-3">
             {(modal.item.history || []).map((h, i) => (
               <li key={i} className="flex gap-3 text-sm">
@@ -187,27 +191,29 @@ function MoveForm({ item, to, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const distributing = to === 'DISTRIBUTED';
+  const receiving = to === 'RECEIVED';
+  const action = receiving ? 'Mark received' : distributing ? 'Mark distributed' : 'Mark sent out';
   const submit = async e => {
     e.preventDefault();
     if (distributing && where.trim().length < 3) { setError('Say where or to whom it was given.'); return; }
     setBusy(true);
     setError('');
-    const res = await updateInKindDonation(item.id, { status: to, distributed_to: distributing ? where.trim() : undefined, note: note.trim() || (!distributing && where.trim() ? `To ${where.trim()}` : undefined) });
+    const res = await updateInKindDonation(item.id, { status: to, distributed_to: distributing ? where.trim() : undefined, recipient_unit: receiving ? where.trim() || undefined : undefined, note: note.trim() || (!distributing && !receiving && where.trim() ? `To ${where.trim()}` : undefined) });
     setBusy(false);
     if (!res.ok) { setError(errorText(res)); return; }
-    onDone(distributing ? `${item.item_name} marked distributed to ${where.trim()}.` : `${item.item_name} marked as sent out.`);
+    onDone(distributing ? `${item.item_name} marked distributed to ${where.trim()}.` : receiving ? `${item.item_name} marked received and added to the register.` : `${item.item_name} marked as sent out.`);
   };
   return (
     <Modal
-      title={distributing ? 'Mark distributed' : 'Mark sent out'}
+      title={action}
       description={`${item.item_name} · ${Number(item.quantity).toLocaleString('en-IN')} ${item.unit}`}
       size="sm"
       onClose={onClose}
-      footer={<><button type="button" className={btn.secondary} onClick={onClose}>Cancel</button><SubmitButton form="move-form" busy={busy}>{distributing ? 'Mark distributed' : 'Mark sent out'}</SubmitButton></>}
+      footer={<><button type="button" className={btn.secondary} onClick={onClose}>Cancel</button><SubmitButton form="move-form" busy={busy}>{action}</SubmitButton></>}
     >
       <form id="move-form" onSubmit={submit} className="space-y-4" noValidate>
         {error && <Notice notice={{ tone: 'error', text: error }} />}
-        <Field label={distributing ? 'Given to' : 'Sent to'} hint={distributing ? 'Camp, school, village or beneficiary.' : 'Optional.'}>{id => <input id={id} className={inputCls} value={where} maxLength={160} onChange={e => setWhere(e.target.value)} />}</Field>
+        <Field label={receiving ? 'Stored at' : distributing ? 'Given to' : 'Sent to'} hint={receiving ? 'Optional. Defaults to State office store.' : distributing ? 'Camp, school, village or beneficiary.' : 'Optional.'}>{id => <input id={id} className={inputCls} value={where} maxLength={160} onChange={e => setWhere(e.target.value)} />}</Field>
         <Field label="Note" hint="Optional.">{id => <input id={id} className={inputCls} value={note} maxLength={200} onChange={e => setNote(e.target.value)} />}</Field>
         <p className="text-xs text-neutral-muted">This step cannot be undone. Status only moves forward so the record stays reliable.</p>
       </form>

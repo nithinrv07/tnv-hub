@@ -76,6 +76,7 @@ async function runTests() {
     email: `${volUsername}@test.com`,
     phone: '9840999888',
     password: 'VolunteerPass2026!',
+    id_consent: true,
     aadhaar: '987654321099',
     district_id: 3,
     district_name: 'Chennai',

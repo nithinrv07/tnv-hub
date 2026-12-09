@@ -115,6 +115,7 @@ async function runTest() {
     dob: '1995-07-12',
     gender: 'Male',
     marital_status: 'Married',
+    id_consent: true,
     aadhaar: testAadhaar,
     district_id: 3, // Chennai
     category: 'IT / Software Professional',

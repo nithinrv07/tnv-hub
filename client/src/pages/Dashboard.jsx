@@ -3225,7 +3225,7 @@ export default function Dashboard() {
       const paidAt = p.membership_paid_at || p.paid_at || null;
       const validReceiptNo = (p.receipt_no && p.receipt_no !== 'Issued')
         ? p.receipt_no
-        : (p.tnv_id ? `TNV-R-2026-${String(p.id || 1).padStart(4, '0')}` : 'TNV-R-2026-0001');
+        : null; // no made-up numbers: they open someone else's receipt
 
       setPaymentHistory(
         p.membership_paid
@@ -3425,6 +3425,8 @@ export default function Dashboard() {
 
   const isApproved = profile.status === 'approved';
   const isPaid = Boolean(profile.membership_paid);
+  // Proof sent but admin has not approved it yet: not paid until approval
+  const paymentPending = !isPaid && profile.payment_status === 'pending_verification';
   const isAdmin = profile.role === 'master_admin' || profile.role === 'dept_admin' || profile.role === 'admin';
   const initial = (profile.full_name || 'V').trim().charAt(0).toUpperCase();
   const joinedDate = new Date(profile.created_at || Date.now()).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
@@ -4069,7 +4071,8 @@ export default function Dashboard() {
                             </span>
                           </td>
                           <td className="py-3.5 text-right">
-                            <a
+                            {item.receipt_no ? (
+                              <a
                               href={`/api/receipts/${item.receipt_no}.pdf?download=1`}
                               download={`${item.receipt_no}.pdf`}
                               className="font-display text-xs font-bold text-brand-green hover:underline inline-flex items-center gap-1"
@@ -4077,6 +4080,7 @@ export default function Dashboard() {
                               <span>Download PDF</span>
                               <span>&darr;</span>
                             </a>
+                            ) : <span className="text-xs text-neutral-500">Receipt pending</span>}
                           </td>
                         </tr>
                       ))}
@@ -4109,7 +4113,7 @@ export default function Dashboard() {
                       Annual Membership Validity
                     </span>
                     <h2 className="font-display text-2xl font-black text-neutral-ink">
-                      {isPaid ? 'Membership Fee Paid' : 'Membership Fee Not Paid Yet'}
+                      {isPaid ? 'Membership Fee Paid' : paymentPending ? 'Payment Awaiting Admin Approval' : 'Membership Fee Not Paid Yet'}
                     </h2>
                     <p className="mt-1 text-xs sm:text-sm text-neutral-600 max-w-xl">
                       Your annual contribution of ₹365 (₹1/day) directly sustains volunteer mobilization, crisis relief supplies, and verified identity cards across Tamil Nadu.
@@ -4117,7 +4121,7 @@ export default function Dashboard() {
                     <div className="mt-4 flex flex-wrap items-center gap-4 text-xs">
                       <div className="flex items-center gap-1.5 font-bold text-emerald-800 bg-brand-green-tint px-3 py-1.5 rounded-xl border border-brand-green/20 font-display">
                         <span>Fee Status:</span>
-                        <span className="uppercase">{isPaid ? 'Paid' : 'Not paid'}</span>
+                        <span className="uppercase">{isPaid ? 'Paid' : paymentPending ? 'Awaiting approval' : 'Not paid'}</span>
                       </div>
                       <div className="flex items-center gap-1.5 font-bold text-amber-900 bg-brand-yellow-tint px-3 py-1.5 rounded-xl border border-amber-300 font-display">
                         <span>Valid Until:</span>
@@ -4231,7 +4235,8 @@ export default function Dashboard() {
                             </span>
                           </td>
                           <td className="py-3 text-right">
-                            <a
+                            {item.receipt_no ? (
+                              <a
                               href={`/api/receipts/${item.receipt_no}.pdf`}
                               target="_blank"
                               rel="noreferrer"
@@ -4239,6 +4244,7 @@ export default function Dashboard() {
                             >
                               Download Receipt &rarr;
                             </a>
+                            ) : <span className="text-xs text-neutral-500">Receipt pending</span>}
                           </td>
                         </tr>
                       ))}
@@ -5149,7 +5155,12 @@ export default function Dashboard() {
                 </div>
               )}
 
-              <VerificationProgress profile={profile} isPaid={isPaid} isApproved={isApproved} onPay={() => navigate('/register/payment', { state: { profile } })} />
+              {profile.inactive && (
+                <div role="status" className="rounded-2xl border border-amber-300 bg-brand-yellow-tint/60 p-4 text-sm text-neutral-800">
+                  <strong>Your profile is inactive.</strong> Members give at least 36 hours every 3 months; you have {profile.hours_90d || 0} hours in the last 3 months. Join events to become active again.
+                </div>
+              )}
+              <VerificationProgress profile={profile} isPaid={isPaid} paymentPending={paymentPending} isApproved={isApproved} onPay={() => navigate('/register/payment', { state: { profile } })} />
 
               {/* Membership at a glance and what to do next: one plain panel, no tiles */}
               <section className="grid overflow-hidden rounded-2xl border border-neutral-200 bg-white lg:grid-cols-[1.4fr_1fr]">
@@ -5157,7 +5168,7 @@ export default function Dashboard() {
                   <h3 className="font-display text-base font-bold text-neutral-ink">Your membership</h3>
                   <dl className="mt-3 divide-y divide-neutral-100">
                     {[
-                      { label: 'Membership fee', value: isPaid ? `₹${totalAmountPaid} paid` : 'Not paid yet', note: isPaid ? `Valid until ${currentValidity}` : 'Pay ₹365 to complete your membership', tab: 'membership' },
+                      { label: 'Membership fee', value: isPaid ? `₹${totalAmountPaid} paid` : paymentPending ? 'Awaiting approval' : 'Not paid yet', note: isPaid ? `Valid until ${currentValidity}` : paymentPending ? 'Admin is checking your payment proof' : 'Pay ₹365 to complete your membership', tab: 'membership' },
                       { label: 'District and wing', value: profile.district_name || 'Tamil Nadu', note: profile.wing_to_join || profile.wing || 'Wing not assigned yet', tab: 'whatsapp' },
                       { label: 'Category', value: profile.affiliation || 'Individual', note: 'Your profile and details', tab: 'profile' },
                       { label: 'ID card and letter', value: isApproved ? 'Ready to download' : 'After approval', note: isApproved ? 'ID card and appointment letter (PDF)' : 'Issued when the admin team approves you', tab: 'idcard' }
@@ -5618,11 +5629,11 @@ export default function Dashboard() {
 
 // Registration → fee → admin verification (call + interview) → approval → documents.
 // Payment and verification are tracked separately: verification never waits on payment.
-function VerificationProgress({ profile, isPaid, isApproved, onPay }) {
+function VerificationProgress({ profile, isPaid, paymentPending, isApproved, onPay }) {
   const called = profile.call_status && !['Not Called', 'not_called'].includes(profile.call_status);
   const steps = [
     { label: 'Registration saved', done: true, note: formatDate(profile.created_at) },
-    { label: 'Membership fee', done: isPaid, note: isPaid ? 'Paid' : 'Not paid yet', separate: true },
+    { label: 'Membership fee', done: isPaid, note: isPaid ? 'Paid' : paymentPending ? 'Awaiting admin approval' : 'Not paid yet', separate: true },
     { label: 'Admin call and interview', done: isApproved || called, note: isApproved || called ? 'Done' : 'Our team will call you' },
     { label: 'Approval and role', done: isApproved, note: isApproved ? (profile.role || 'Approved') : 'Pending' },
     { label: 'ID card and appointment letter', done: isApproved, note: isApproved ? 'Issued' : 'After approval' }
@@ -5653,7 +5664,7 @@ function VerificationProgress({ profile, isPaid, isApproved, onPay }) {
           Our admin team will verify your registration within 72 hours{isPaid ? '' : ', whether or not you have paid'}. Payment and verification are separate steps.
         </p>
       )}
-      {!isPaid && (
+      {!isPaid && !paymentPending && (
         <button type="button" onClick={onPay} className="btn-register mt-3 min-h-tap px-5 text-xs font-bold">
           Pay ₹{MEMBERSHIP_FEE} membership fee
         </button>

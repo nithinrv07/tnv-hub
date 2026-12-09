@@ -46,7 +46,7 @@ const {
 } = require('./data/constituencies');
 
 const PORT = process.env.PORT || 3000;
-const SECRET_KEY = process.env.AADHAAR_ENCRYPTION_KEY || 'tnv_phase1_super_secret_encryption_key_2026';
+const SECRET_KEY = supabaseBridge.SECRET_KEY;
 
 // Hosted on Vercel (VERCEL is set there): no in-memory fallback, because function
 // instances come and go and would lose data, and no built-in secrets, because this
@@ -5263,6 +5263,11 @@ async function handleRequest(req, res) {
           }
         }
 
+        if (body.id_consent !== true) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Please agree to how we use your ID number before registering', field: 'id_consent' }));
+        }
+
         const districtId = parseInt(body.district_id, 10);
         const districtObj = DISTRICTS.find(d => d.id === districtId);
         if (!districtObj) {
@@ -5666,6 +5671,7 @@ async function handleRequest(req, res) {
       publicProfile.receipt_no = userPayment.receipt_no;
       publicProfile.membership_paid_at = userPayment.paid_at || null;
     }
+    Object.assign(publicProfile, await phase1.memberActivity(publicProfile));
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ profile: publicProfile }));
@@ -6988,23 +6994,28 @@ async function handleRequest(req, res) {
     // On-demand reconstitution if not in memory (e.g. serverless cold start)
     // Donation receipts (TNV-DON-...) are served by routes/donations.js
 
-    if (!pdfBuf && (receiptNo.startsWith('TNV-R-') || receiptNo === 'Issued')) {
-      const canonicalReceiptNo = (receiptNo === 'Issued') ? 'TNV-R-2026-0001' : receiptNo;
-      let match = inMemoryPayments.find(p => p.receipt_no === canonicalReceiptNo);
-      let user = match ? inMemoryProfiles.find(u => u.id === match.profile_id) : inMemoryProfiles.find(u => u.receipt_no === canonicalReceiptNo);
-      if (!user && inMemoryProfiles.length > 0) {
-        user = inMemoryProfiles[0];
+    if (!pdfBuf && receiptNo.startsWith('TNV-R-')) {
+      let match = inMemoryPayments.find(p => p.receipt_no === receiptNo);
+      let user = match ? inMemoryProfiles.find(u => u.id === match.profile_id) : inMemoryProfiles.find(u => u.receipt_no === receiptNo);
+      if (!user && supabaseBridge.isConfigured()) {
+        match = match || await supabaseBridge.getPaymentByReceiptNo(receiptNo);
+        if (match) user = await supabaseBridge.getProfileById(match.profile_id);
+      }
+      // Never render a receipt for someone else or a placeholder name
+      if (!user) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        return res.end('Receipt PDF not found');
       }
       pdfBuf = generateReceiptPdfBinary({
-        receiptNo: canonicalReceiptNo,
-        paidAt: (match && match.paid_at) || (user && user.membership_paid_at) || new Date().toISOString(),
-        fullName: (user && user.full_name) || 'Balaji K (Volunteer)',
-        username: (user && user.username) || 'volunteer',
-        phone: (user && user.phone) || '+91 98765 43210',
-        email: (user && user.email) || 'volunteer@tamilnaduvolunteers.org',
-        district: (user && user.district_name) || 'Tamil Nadu',
-        gatewayRef: (match && match.gateway_ref) || (user && user.gateway_ref) || 'UPI-HDFC-9791126662',
-        amountInr: (match && match.amount_inr) || 365
+        receiptNo,
+        paidAt: (match && match.paid_at) || user.membership_paid_at || new Date().toISOString(),
+        fullName: user.full_name || user.username || '',
+        username: user.username || '',
+        phone: user.phone || '',
+        email: user.email || '',
+        district: user.district_name || 'Tamil Nadu',
+        gatewayRef: (match && match.gateway_ref) || user.gateway_ref || '',
+        amountInr: (match && (match.amount_inr || match.amount)) || 365
       });
       inMemoryReceiptPdfs.set(receiptNo, pdfBuf);
     }

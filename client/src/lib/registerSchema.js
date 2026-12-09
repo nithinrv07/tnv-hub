@@ -22,6 +22,7 @@ export const registerSchema = z
     home_district: z.string().optional().nullable(),
     city: z.string().trim().min(2, 'Enter your town or city.'),
     passport_number: z.string().optional().nullable(),
+    id_consent: z.boolean().optional(),
     willing_to_lead: z.string().optional().nullable(),
     // Checked below against where the volunteer lives
     phone: z
@@ -59,6 +60,8 @@ export const registerSchema = z
     wing_to_join: z.string().min(1, 'Select the wing you want to join.'),
     department: z.string().min(1, 'Select a department.'),
     mode_of_work: z.string().min(1, 'Select your preferred mode of work.'),
+    availability_days: z.string().min(1, 'Select when you are available.'),
+    availability_hours: z.string().min(1, 'Select how many hours a week you can give.'),
     preferred_designation: z.string().optional().nullable(),
     past_field_work: z
       .array(z.string())
@@ -116,6 +119,7 @@ export const registerSchema = z
     if (d.country === 'India' && !d.state) add('state', 'Choose the state you live in.');
     if (d.residency === 'india' && !(d.home_district || '').trim()) add('home_district', 'Enter your district.');
     if (!d.willing_to_lead) add('willing_to_lead', 'Choose Yes or No.');
+    if (d.id_consent !== true) add('id_consent', 'Tick the box to agree to how we use your ID number.');
   })
   .refine(d => d.password === d.confirm_password, {
     path: ['confirm_password'],
