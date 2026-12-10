@@ -315,7 +315,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     } catch (_e) {}
     let list = queue.map(row => (row && extras[row.id] ? { ...row, ...extras[row.id], updated_at: row.updated_at } : row));
     try {
-      await events.sync();
+      await Promise.all([events.sync(), tasks && tasks.sync ? tasks.sync() : Promise.resolve()]);
       const attendance = await loadList(KEYS.attendance);
       list = list.map(row => (row ? { ...row, ...activityStatus(row, attendance) } : row));
     } catch (_e) {}
@@ -370,10 +370,55 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     const days = e.end_date && e.start_date ? Math.max(1, Math.round((Date.parse(e.end_date) - Date.parse(e.start_date)) / 86400000) + 1) : 1;
     return perDay * Math.min(days, 30);
   }
+  function userMatchesEntry(p, entry) {
+    if (!p || !entry) return false;
+    const pid = String(p.id || '');
+    const puser = String(p.username || '').toLowerCase();
+    const pmail = String(p.email || '').toLowerCase();
+    const eid = String(entry.id || '');
+    const euser = String(entry.username || '').toLowerCase();
+    const email = String(entry.email || '').toLowerCase();
+    return Boolean(
+      (pid && eid && pid === eid) ||
+      (puser && euser && puser === euser) ||
+      (pmail && email && pmail === email)
+    );
+  }
+  function dedupeParticipants(list) {
+    const seen = new Set();
+    const out = [];
+    for (const item of list) {
+      if (!item) continue;
+      const key = String(item.id || item.username || item.email || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }
+  function taskParticipants(t) {
+    if (Array.isArray(t.assignees) && t.assignees.length > 0) {
+      return dedupeParticipants(t.assignees);
+    }
+    if (Array.isArray(t.leads) && t.leads.length > 0) {
+      return dedupeParticipants(t.leads);
+    }
+    if (t.assignee_id) {
+      return [{ id: t.assignee_id, email: t.assignee_email || '' }];
+    }
+    if (Array.isArray(t.departments) && t.departments.length > 0 && Array.isArray(inMemoryProfiles)) {
+      const deptSet = new Set(t.departments.map(d => String(d || '').toLowerCase().trim()).filter(Boolean));
+      const deptMembers = inMemoryProfiles.filter(
+        prof => prof && prof.status === 'approved' && !prof.blocked && prof.department && deptSet.has(String(prof.department).toLowerCase().trim())
+      );
+      return dedupeParticipants(deptMembers);
+    }
+    return [];
+  }
   function activityStatus(p, attendance) {
     const since = Date.now() - ACTIVE_WINDOW_DAYS * 86400000;
     const present = new Set(attendance.filter(a => a.user_id === p.id && a.status === 'present').map(a => a.event_id));
-    let hours = 0;
+    let eventHoursTotal = 0;
     for (const r of events.registrations()) {
       if (!registrationMatches(p, r)) continue;
       const e = events.list().find(x => x.id === r.event_id);
@@ -381,18 +426,64 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       const scans = [r, ...(Array.isArray(r.attendees) ? r.attendees : [])].filter(a => a && a.checked_in_at && a.checked_out_at);
       const scanned = scans.length ? Math.max(...scans.map(a => (Date.parse(a.checked_out_at) - Date.parse(a.checked_in_at)) / 3600000)) : 0;
       const attended = r.checked_in || r.status === 'ATTENDED' || present.has(e.id);
-      hours += scanned > 0 ? Math.min(scanned, eventHours(e) || 12) : (attended ? eventHours(e) : 0);
+      eventHoursTotal += scanned > 0 ? Math.min(scanned, eventHours(e) || 12) : (attended ? eventHours(e) : 0);
     }
-    hours = Math.round(hours * 10) / 10;
+
+    let taskHoursTotal = 0;
+    const allTasks = tasks && typeof tasks.list === 'function' ? tasks.list() : [];
+    for (const t of allTasks) {
+      if (!t || t.approval_status === 'draft') continue;
+      const totalTaskHours = Math.max(0, Number(t.hours) || 0);
+      if (totalTaskHours <= 0) continue;
+
+      const subtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
+      if (subtasks.length > 0) {
+        const perSubtaskHours = totalTaskHours / subtasks.length;
+        for (const sub of subtasks) {
+          if (!sub || sub.approval_status === 'draft') continue;
+          const subAssignees = Array.isArray(sub.assignees) ? sub.assignees : [];
+          if (subAssignees.length > 0) {
+            const match = subAssignees.find(a => userMatchesEntry(p, a));
+            if (match && match.status === 'COMPLETED') {
+              const completedTs = Date.parse(match.completed_at || sub.completed_at || t.completed_at || t.updated_at);
+              if (!Number.isNaN(completedTs) && completedTs >= since) {
+                taskHoursTotal += perSubtaskHours / subAssignees.length;
+              }
+            }
+          } else if (sub.completed || sub.status === 'COMPLETED') {
+            const completedTs = Date.parse(sub.completed_at || t.completed_at || t.updated_at);
+            if (!Number.isNaN(completedTs) && completedTs >= since) {
+              const participants = taskParticipants(t);
+              if (participants.length > 0 && participants.some(part => userMatchesEntry(p, part))) {
+                taskHoursTotal += perSubtaskHours / participants.length;
+              }
+            }
+          }
+        }
+      } else if (t.status === 'COMPLETED') {
+        const completedTs = Date.parse(t.completed_at || t.updated_at);
+        if (!Number.isNaN(completedTs) && completedTs >= since) {
+          const participants = taskParticipants(t);
+          if (participants.length > 0 && participants.some(part => userMatchesEntry(p, part))) {
+            taskHoursTotal += totalTaskHours / participants.length;
+          }
+        }
+      }
+    }
+
+    const event_hours_90d = Math.round(eventHoursTotal * 10) / 10;
+    const task_hours_90d = Math.round(taskHoursTotal * 10) / 10;
+    const hours = Math.round((eventHoursTotal + taskHoursTotal) * 10) / 10;
     // Only judged once they have been a member for a full window
     const memberSince = Date.parse(p.approved_at || p.created_at);
-    const inactive = p.status === 'approved' && !p.blocked && memberSince < since && hours < ACTIVE_MIN_HOURS;
-    return { hours_90d: hours, inactive };
+    const isAdminRole = p.role === 'master_admin' || p.role === 'admin';
+    const inactive = p.status === 'approved' && !p.blocked && !isAdminRole && memberSince < since && hours < ACTIVE_MIN_HOURS;
+    return { hours_90d: hours, event_hours_90d, task_hours_90d, inactive };
   }
   async function memberActivity(p) {
     if (!p || !p.id) return {};
     try {
-      await events.sync();
+      await Promise.all([events.sync(), tasks && tasks.sync ? tasks.sync() : Promise.resolve()]);
       return activityStatus(p, await loadList(KEYS.attendance));
     } catch (_e) {
       return {};

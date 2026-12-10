@@ -56,6 +56,7 @@ export default function TaskManager() {
   const [taskPreDeadline, setTaskPreDeadline] = useState('');
   const [taskDeadline, setTaskDeadline] = useState('');
   const [taskPoints, setTaskPoints] = useState(0);
+  const [taskHours, setTaskHours] = useState('');
 
   // Attachments State
   const [taskFiles, setTaskFiles] = useState([]);
@@ -267,6 +268,7 @@ export default function TaskManager() {
       pre_deadline: taskPreDeadline || null,
       deadline: taskDeadline,
       points: Number(taskPoints) || 0,
+      hours: Math.max(0, Number(taskHours) || 0),
       files: taskFiles,
       links: taskLinks
     };
@@ -286,6 +288,7 @@ export default function TaskManager() {
       setTaskPreDeadline('');
       setTaskDeadline('');
       setTaskPoints(0);
+      setTaskHours('');
       setTaskFiles([]);
       setTaskLinks([]);
       showToast('Task successfully created and delegated.');
@@ -593,6 +596,21 @@ export default function TaskManager() {
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold bg-neutral-100 text-neutral-800 border border-neutral-300">
                           📁 {t.category || 'General'}
                         </span>
+
+                        {/* Work Hours Badge */}
+                        {Number(t.hours) > 0 && (
+                          <span
+                            title="Total work hours; divided equally among subtasks and assignees"
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200"
+                          >
+                            ⏱️ {Number(t.hours)}h
+                            {Array.isArray(t.subtasks) && t.subtasks.length > 0
+                              ? ` (${Math.round((Number(t.hours) / t.subtasks.length) * 10) / 10}h/subtask)`
+                              : Array.isArray(t.assignees) && t.assignees.length > 1
+                              ? ` (${Math.round((Number(t.hours) / t.assignees.length) * 10) / 10}h/member)`
+                              : ''}
+                          </span>
+                        )}
 
                         {/* Warning Badge (if active) */}
                         {warning.level !== 'NONE' && warning.level !== 'ON_TRACK' && (
@@ -1035,8 +1053,8 @@ export default function TaskManager() {
                   </div>
                 </div>
 
-                {/* 8. Priority & Task Points */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* 8. Priority, Work Hours & Task Points */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-neutral-ink mb-1">
                       Priority Level
@@ -1051,6 +1069,24 @@ export default function TaskManager() {
                       <option value="HIGH">High Priority</option>
                       <option value="URGENT">Urgent</option>
                     </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-ink mb-1">
+                      Work Hours (36h / 3m Quota)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={taskHours}
+                      onChange={e => setTaskHours(e.target.value)}
+                      placeholder="e.g. 6"
+                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    />
+                    <p className="text-[0.625rem] text-neutral-500 mt-1">
+                      Divided equally across assignees or subtasks.
+                    </p>
                   </div>
 
                   <div>

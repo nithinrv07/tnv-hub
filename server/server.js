@@ -3850,6 +3850,7 @@ async function handleRequest(req, res) {
         ...task,
         subtasks,
         points: Number(task.points) || 0,
+        hours: Number(task.hours) || 0,
         total_subtasks: subtasks.length,
         completed_subtasks: subtasks.filter(s => s.completed || s.status === 'COMPLETED').length,
         warning_level: computeTaskWarning(task)
@@ -4033,6 +4034,7 @@ async function handleRequest(req, res) {
         assigned_date: body.assigned_date || new Date().toISOString(),
         approval_status: body.approval_status === 'draft' ? 'draft' : 'assigned',
         points: Math.max(0, Number(body.points) || 0),
+        hours: Math.round(Math.max(0, Number(body.hours ?? body.duration_hours ?? 0) || 0) * 100) / 100,
         subtasks: [],
         status: body.status && TASK_STATUSES.includes(body.status) ? body.status : (body.status === 'TODO' ? 'TODO' : 'NOT_STARTED'),
         seen_status: 'not_seen',

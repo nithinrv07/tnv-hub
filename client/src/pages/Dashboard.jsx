@@ -2641,6 +2641,20 @@ function VolunteerTasksFeed({ userProfile }) {
                       </span>
                     )}
 
+                    {Number(t.hours) > 0 && (
+                      <span
+                        title="Total task hours (divided equally across subtasks and assignees)"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200"
+                      >
+                        ⏱️ {Number(t.hours)}h
+                        {Array.isArray(t.subtasks) && t.subtasks.length > 0
+                          ? ` (${Math.round((Number(t.hours) / t.subtasks.length) * 10) / 10}h/subtask)`
+                          : Array.isArray(t.assignees) && t.assignees.length > 1
+                          ? ` (${Math.round((Number(t.hours) / t.assignees.length) * 10) / 10}h/member)`
+                          : ''}
+                      </span>
+                    )}
+
                     {isLead && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                         👑 Task Lead
@@ -5157,7 +5171,39 @@ export default function Dashboard() {
 
               {profile.inactive && (
                 <div role="status" className="rounded-2xl border border-amber-300 bg-brand-yellow-tint/60 p-4 text-sm text-neutral-800">
-                  <strong>Your profile is inactive.</strong> Members give at least 36 hours every 3 months; you have {profile.hours_90d || 0} hours in the last 3 months. Join events to become active again.
+                  <strong>Your profile is inactive.</strong> Members must complete at least 36 hours every 3 months; you have {profile.hours_90d || 0} hours in the last 3 months. Complete assigned tasks or join events to become active again.
+                </div>
+              )}
+
+              {isApproved && profile.role !== 'master_admin' && profile.role !== 'admin' && (
+                <div className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-neutral-ink">
+                        3-Month Activity Requirement (36 hrs mandatory)
+                      </h3>
+                      <p className="text-xs text-neutral-muted mt-0.5">
+                        Tasks ({profile.task_hours_90d || 0}h) + Events ({profile.event_hours_90d || 0}h) in the last 90 days
+                      </p>
+                    </div>
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold border ${
+                      (profile.hours_90d || 0) >= 36
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : profile.inactive
+                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}>
+                      {profile.hours_90d || 0} / 36 hrs
+                    </span>
+                  </div>
+                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-neutral-100">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        (profile.hours_90d || 0) >= 36 ? 'bg-brand-green' : profile.inactive ? 'bg-rose-500' : 'bg-amber-500'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.round(((profile.hours_90d || 0) / 36) * 100))}%` }}
+                    />
+                  </div>
                 </div>
               )}
               <VerificationProgress profile={profile} isPaid={isPaid} paymentPending={paymentPending} isApproved={isApproved} onPay={() => navigate('/register/payment', { state: { profile } })} />
