@@ -17,7 +17,6 @@ import {
   approveApplicant,
   setMemberBlocked,
   deleteMember,
-  bulkDeleteMembersByOrg,
   getCollabApplications,
   decideCollabApplication,
   getMyAdminAccess
@@ -1681,15 +1680,10 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     setDeleteError('');
   };
 
-  const openBulkDeleteOrg = (orgQuery) => {
-    const q = orgQuery.toLowerCase();
-    const count = applicants.filter(a =>
-      [a.organization_name, a.employer_name, a.ngo_name].some(v => v && String(v).toLowerCase().includes(q))
-    ).length;
-    setDeleteTarget({ bulkOrgQuery: orgQuery, matchCount: count, full_name: `${count} "${orgQuery}" member(s)` });
-    setDeleteConfirmText('');
-    setDeleteError('');
-  };
+  const citMembers = useMemo(
+    () => applicants.filter(a => /chennai\s+instit/i.test(`${a.organization_name || ''} ${a.employer_name || ''} ${a.ngo_name || ''}`)),
+    [applicants]
+  );
 
   const handleConfirmDeleteMember = async (e) => {
     e.preventDefault();
@@ -1697,24 +1691,25 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     setDeletingMember(true);
     setDeleteError('');
     try {
-      if (deleteTarget.bulkOrgQuery) {
-        const res = await bulkDeleteMembersByOrg(deleteTarget.bulkOrgQuery);
-        if (!res.ok) {
-          setDeleteError(res.data?.error || 'Could not bulk delete members.');
-          return;
+      if (deleteTarget.bulkCit) {
+        const deletedIds = new Set();
+        for (const m of deleteTarget.members) {
+          const res = await deleteMember(m.id);
+          if (res.ok) deletedIds.add(m.id);
         }
-        const ids = new Set(res.data?.deleted_ids || []);
-        setApplicants(list => list.filter(a => !ids.has(a.id)));
-        if (selectedApplicant && ids.has(selectedApplicant.id)) setSelectedApplicant(null);
-      } else {
-        const res = await deleteMember(deleteTarget.id);
-        if (!res.ok) {
-          setDeleteError(res.data?.error || 'Could not delete member. Please try again.');
-          return;
-        }
-        setApplicants(list => list.filter(a => a.id !== deleteTarget.id));
-        if (selectedApplicant?.id === deleteTarget.id) setSelectedApplicant(null);
+        setApplicants(list => list.filter(a => !deletedIds.has(a.id)));
+        if (selectedApplicant && deletedIds.has(selectedApplicant.id)) setSelectedApplicant(null);
+        setDeleteTarget(null);
+        setDeleteConfirmText('');
+        return;
       }
+      const res = await deleteMember(deleteTarget.id);
+      if (!res.ok) {
+        setDeleteError(res.data?.error || 'Could not delete member. Please try again.');
+        return;
+      }
+      setApplicants(list => list.filter(a => a.id !== deleteTarget.id));
+      if (selectedApplicant?.id === deleteTarget.id) setSelectedApplicant(null);
       setDeleteTarget(null);
       setDeleteConfirmText('');
     } finally {
@@ -4138,13 +4133,13 @@ const handleExportMembers = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {isMasterAdmin && (
+                    {isMasterAdmin && citMembers.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => openBulkDeleteOrg('Chennai Institute of Technology')}
+                        onClick={() => openDeleteDialog({ bulkCit: true, count: citMembers.length, members: citMembers })}
                         className="text-xs font-bold px-3 py-1.5 rounded-lg border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
                       >
-                        Temp: Delete CIT Members
+                        Temp: Delete CIT Members ({citMembers.length})
                       </button>
                     )}
                     {activeNav === 'members-ngo' && (
@@ -5487,10 +5482,18 @@ const handleExportMembers = () => {
           <form onSubmit={handleConfirmDeleteMember} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-display text-lg font-extrabold text-rose-800">Delete Member Permanently</h3>
+                <h3 className="font-display text-lg font-extrabold text-rose-800">
+                  {deleteTarget.bulkCit ? `Delete ${deleteTarget.count} CIT Member(s)` : 'Delete Member Permanently'}
+                </h3>
                 <p className="mt-1 text-xs text-neutral-600">
-                  This will wipe all details for <strong>{deleteTarget.full_name || deleteTarget.username}</strong>
-                  {deleteTarget.tnv_id ? ` (${deleteTarget.tnv_id})` : ''} from the database (profile, login account, payments, call logs, and registrations). This cannot be undone.
+                  {deleteTarget.bulkCit ? (
+                    <>This will permanently wipe all <strong>{deleteTarget.count}</strong> member(s) matching <strong>Chennai Institute of Technology</strong> from the database. This cannot be undone.</>
+                  ) : (
+                    <>
+                      This will wipe all details for <strong>{deleteTarget.full_name || deleteTarget.username}</strong>
+                      {deleteTarget.tnv_id ? ` (${deleteTarget.tnv_id})` : ''} from the database (profile, login account, payments, call logs, and registrations). This cannot be undone.
+                    </>
+                  )}
                 </p>
               </div>
               <button
