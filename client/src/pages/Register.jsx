@@ -11,6 +11,7 @@ import { ZONES } from '../data/site.js';
 import { CHENNAI_ZONES, isChennai, wardsForZone, zoneLabel } from '../data/chennaiZones.js';
 import FormField, { inputClass } from '../components/form/FormField.jsx';
 import PasswordInput from '../components/form/PasswordInput.jsx';
+import PhotoCropModal from '../components/form/PhotoCropModal.jsx';
 import AboutTip, { FieldAboutContext } from '../components/form/AboutTip.jsx';
 import DistrictSelect from '../components/form/DistrictSelect.jsx';
 import OrganisationSearch from '../components/form/OrganisationSearch.jsx';
@@ -1135,6 +1136,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
   const lastChecked = useRef({ email: '' });
   const photoInputRef = useRef(null);
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [cropSource, setCropSource] = useState(null);
   const [photoError, setPhotoError] = useState('');
 
   const handlePhotoChange = e => {
@@ -1151,35 +1153,16 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     setPhotoError('');
     const reader = new FileReader();
     reader.onload = event => {
-      const img = new Image();
-      img.onload = () => {
-        // Resize to maximum 480x600 px for crisp, lightweight portrait
-        const maxW = 480;
-        const maxH = 600;
-        let w = img.width;
-        let h = img.height;
-        if (w > maxW || h > maxH) {
-          const ratio = Math.min(maxW / w, maxH / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-        setValue('photo_path', compressedDataUrl, { shouldValidate: true, shouldDirty: true });
-        setPhotoPreview(compressedDataUrl);
-      };
-      img.src = event.target.result;
+      setCropSource(event.target.result);
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handlePhotoRemove = () => {
     setValue('photo_path', '', { shouldValidate: true, shouldDirty: true });
     setPhotoPreview(null);
+    setCropSource(null);
     if (photoInputRef.current) photoInputRef.current.value = '';
   };
 
@@ -1696,18 +1679,37 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                       {photoPreview ? 'Change Photo' : 'Upload Portrait Photo'}
                     </label>
                     {photoPreview && (
-                      <button
-                        type="button"
-                        onClick={handlePhotoRemove}
-                        className="text-xs text-rose-600 hover:text-rose-800 font-medium"
-                      >
-                        Remove
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setCropSource(photoPreview)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-neutral-700 bg-white border border-neutral-300 hover:bg-neutral-50 transition-colors"
+                        >
+                          Edit / Crop
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handlePhotoRemove}
+                          className="text-xs text-rose-600 hover:text-rose-800 font-medium"
+                        >
+                          Remove
+                        </button>
+                      </>
                     )}
                   </div>
                   {photoError && <p className="text-xs text-rose-600 font-semibold">{photoError}</p>}
                 </div>
               </div>
+
+              <PhotoCropModal
+                src={cropSource}
+                onCancel={() => setCropSource(null)}
+                onSave={cropped => {
+                  setValue('photo_path', cropped, { shouldValidate: true, shouldDirty: true });
+                  setPhotoPreview(cropped);
+                  setCropSource(null);
+                }}
+              />
 
               <FormField id="full_name" label="Full Name *" error={errors.full_name?.message} className="sm:col-span-2">
                 {a => (
