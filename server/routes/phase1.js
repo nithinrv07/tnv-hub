@@ -219,16 +219,22 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     const residency = ['tamil_nadu', 'india', 'abroad'].includes(body.residency) ? body.residency : 'tamil_nadu';
     record.residency = residency;
     record.id_type = residency === 'abroad' ? 'passport' : 'aadhaar';
-    if (body.id_consent === true) record.id_consent_at = new Date().toISOString();
-    if (residency === 'abroad') {
-      record.country = clean(body.country);
-      record.nationality = clean(body.nationality) || record.country;
-      record.city = clean(body.city);
+    if (body.id_consent === true) {
+      record.id_consent = true;
+      record.id_consent_at = new Date().toISOString();
     }
-    if (residency === 'india') {
-      record.state = clean(body.state);
-      record.home_district = clean(body.home_district);
-      record.city = clean(body.city);
+    if (body.country) record.country = clean(body.country);
+    if (body.state) record.state = clean(body.state);
+    if (body.home_district) record.home_district = clean(body.home_district);
+    if (body.nationality) record.nationality = clean(body.nationality);
+    if (body.city) record.city = clean(body.city);
+    if (body.address) record.address = clean(body.address, 300);
+    if (body.pincode) record.pincode = clean(body.pincode, 20);
+    if (body.dob) record.dob = clean(body.dob, 20);
+    if (body.gender) record.gender = clean(body.gender, 30);
+    if (body.marital_status) record.marital_status = clean(body.marital_status, 30);
+    if (residency === 'abroad' && !record.nationality && record.country) {
+      record.nationality = record.country;
     }
     // Volunteer or TNV Club member, and whether they would lead a team
     record.registration_type = body.registration_type === 'club' ? 'club' : 'volunteer';

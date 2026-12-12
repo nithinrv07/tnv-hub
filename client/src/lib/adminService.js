@@ -12,12 +12,12 @@ export async function getFollowups() {
   return await api('/api/admin/followups', { token });
 }
 
-export async function revealAadhaar(profile_id, master_key) {
+export async function revealAadhaar(profile_id, admin_password) {
   const token = getToken();
   return await api('/api/admin/reveal-aadhaar', {
     method: 'POST',
     token,
-    body: { profile_id, master_key }
+    body: { profile_id, admin_password, master_key: admin_password, require_password: true }
   });
 }
 

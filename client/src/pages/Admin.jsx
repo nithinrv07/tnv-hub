@@ -540,6 +540,7 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
   const [revealedAadhaar, setRevealedAadhaar] = useState('');
   const [revealingAadhaar, setRevealingAadhaar] = useState(false);
   const [aadhaarError, setAadhaarError] = useState('');
+  const [showAadhaarUnlockModal, setShowAadhaarUnlockModal] = useState(false);
 
   // Appointment & Approval
   const [assignedWing, setAssignedWing] = useState('Youth Wing');
@@ -789,6 +790,9 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
     setAssignedWing(getShortWing(applicant?.wing_to_join || applicant?.wing_name));
     setAssignedRole(applicant?.preferred_designation || 'District Coordinator');
     setRevealedAadhaar('');
+    setMasterPasskey('');
+    setAadhaarError('');
+    setShowAadhaarUnlockModal(false);
     setScoreFeedback('');
     setApprovalError('');
     setApprovalSuccess('');
@@ -818,6 +822,10 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
 
   const handleCloseEvaluation = () => {
     setSelectedApplicant(null);
+    setRevealedAadhaar('');
+    setMasterPasskey('');
+    setAadhaarError('');
+    setShowAadhaarUnlockModal(false);
     setScoreFeedback('');
     setApprovalError('');
   };
@@ -947,11 +955,12 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
       if (res.ok && (res.data?.aadhaar || res.data?.aadhaar_number)) {
         setRevealedAadhaar(res.data.aadhaar || res.data.aadhaar_number);
         setMasterPasskey('');
+        setShowAadhaarUnlockModal(false);
       } else {
-        setAadhaarError(res.data?.error || 'Master Admin authorization rejected.');
+        setAadhaarError(res.data?.error || 'Incorrect admin password.');
       }
     } catch (err) {
-      setAadhaarError('Failed to verify passkey.');
+      setAadhaarError('Failed to verify admin password.');
     } finally {
       setRevealingAadhaar(false);
     }
@@ -4613,17 +4622,6 @@ const handleExportMembers = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setModalTab('aadhaar')}
-                className={`py-3 px-4 border-b-2 font-semibold transition-colors ${
-                  modalTab === 'aadhaar'
-                    ? 'border-brand-green text-brand-green-dark bg-white font-bold'
-                    : 'border-transparent hover:text-neutral-900'
-                }`}
-              >
-                {selectedApplicant.id_type === 'passport' ? 'Passport Verification (Audit)' : 'Aadhaar Verification (Audit)'}
-              </button>
-              <button
-                type="button"
                 onClick={() => setModalTab('appointment')}
                 className={`py-3 px-4 border-b-2 font-semibold transition-colors ${
                   modalTab === 'appointment'
@@ -4845,77 +4843,220 @@ const handleExportMembers = () => {
                     </div>
                   </div>
 
-                  {/* Comprehensive 3x3 Details Grid (No empty spaces) */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Requested Wing</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.wing_to_join || selectedApplicant.wing_name || 'Not provided'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Department</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.department || 'General Administration'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-xs font-semibold">Willing to lead</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.willing_to_lead === true ? 'Yes' : selectedApplicant.willing_to_lead === false ? 'No' : (selectedApplicant.preferred_designation || 'Not asked')}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-xs font-semibold">Registered as</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{registrationWayLabel(selectedApplicant)}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-xs font-semibold">Lives in</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.residency === 'abroad' ? [selectedApplicant.city, selectedApplicant.country].filter(Boolean).join(', ') || 'Outside India' : selectedApplicant.residency === 'india' ? [selectedApplicant.city || selectedApplicant.home_district, selectedApplicant.state].filter(Boolean).join(', ') : 'Tamil Nadu'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-xs font-semibold">ID given</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.id_type === 'passport' ? `Passport${selectedApplicant.nationality ? ` · ${selectedApplicant.nationality}` : ''}` : 'Aadhaar'}{selectedApplicant.id_consent_at ? ' · consent given' : ''}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Mode of Work</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.mode_of_work || 'On-Field / Offline'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Availability</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{[selectedApplicant.availability_days, selectedApplicant.availability_hours && `${selectedApplicant.availability_hours} a week`].filter(Boolean).join(' · ') || 'Not given'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Work / Study Status</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.work_study_status || 'Employed / Student'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Employer / College</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.employer_name || selectedApplicant.organization_name || selectedApplicant.company_area || 'Individual'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">District & Taluk</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.district_name || 'Not provided'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Assembly Constituency</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.assembly_constituency || 'General'}</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Panchayat / Ward</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.panchayat || 'Urban / Not specified'}</div>
-                    </div>
-                  </div>
+                  {/* Full Registration Details (Every field displayed; blank fields show "Not filled") */}
+                  {(() => {
+                    const a = selectedApplicant;
+                    const showVal = v => {
+                      if (Array.isArray(v)) return v.length ? v.join(', ') : null;
+                      const s = v === undefined || v === null ? '' : String(v).trim();
+                      return s ? s : null;
+                    };
+                    const renderBox = (labelText, rawVal, wide = false) => {
+                      const val = showVal(rawVal);
+                      return (
+                        <div key={labelText} className={`p-3 bg-neutral-50 rounded-xl border border-neutral-200 min-w-0 ${wide ? 'col-span-full' : ''}`}>
+                          <div className="text-neutral-600 text-[0.6875rem] uppercase font-bold tracking-wide">{labelText}</div>
+                          <div className={`mt-1 break-words text-sm ${val ? 'font-bold text-neutral-900' : 'font-medium italic text-neutral-500'}`}>
+                            {val || 'Not filled'}
+                          </div>
+                        </div>
+                      );
+                    };
 
-                  {/* Residential Address Card */}
-                  {selectedApplicant.address && (
-                    <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
-                      <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Residential Address</div>
-                      <div className="font-semibold text-neutral-800 mt-0.5 leading-relaxed">
-                        {selectedApplicant.address} {selectedApplicant.pincode ? `- ${selectedApplicant.pincode}` : ''}
+                    const ageYears = (() => {
+                      if (!a.dob) return null;
+                      const bd = new Date(a.dob);
+                      if (isNaN(bd.getTime())) return null;
+                      const now = new Date();
+                      let age = now.getFullYear() - bd.getFullYear();
+                      const m = now.getMonth() - bd.getMonth();
+                      if (m < 0 || (m === 0 && now.getDate() < bd.getDate())) age -= 1;
+                      return age >= 0 ? age : null;
+                    })();
+
+                    const isPassport = a.id_type === 'passport';
+                    const hasId = Boolean(a.aadhaar_last4 && a.aadhaar_last4 !== '----');
+                    const maskedId = hasId
+                      ? (isPassport ? `****${a.aadhaar_last4}` : `XXXX-XXXX-${a.aadhaar_last4}`)
+                      : null;
+
+                    return (
+                      <div className="space-y-4">
+                        {/* 1. Personal Information */}
+                        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3">
+                          <h5 className="font-display text-sm font-bold text-brand-green-dark">1. Personal Information</h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {renderBox('Full Name', a.full_name)}
+                            {renderBox('Mobile Number', a.phone)}
+                            {renderBox('Email Address', a.email)}
+                            {renderBox('Date of Birth', a.dob ? `${a.dob}${ageYears !== null ? ` (${ageYears} years)` : ''}` : null)}
+                            {renderBox('Blood Group', a.blood_group)}
+                            {renderBox('Gender', a.gender)}
+                            {renderBox('Marital Status', a.marital_status)}
+
+                            {/* Aadhaar / Passport with Unlock option */}
+                            <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200 min-w-0 sm:col-span-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="text-neutral-600 text-[0.6875rem] uppercase font-bold tracking-wide">
+                                  {isPassport ? 'Passport Number' : 'Aadhaar Number'}
+                                </div>
+                                {hasId && !revealedAadhaar && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAadhaarError('');
+                                      setMasterPasskey('');
+                                      setShowAadhaarUnlockModal(true);
+                                    }}
+                                    title="Unlock to view full number"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-brand-green/40 bg-white px-2.5 py-1 text-xs font-bold text-brand-green-dark hover:bg-brand-green-tint transition-colors"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                                    </svg>
+                                    Unlock
+                                  </button>
+                                )}
+                              </div>
+                              <div className={`mt-1 font-mono text-sm ${revealedAadhaar || maskedId ? 'font-bold text-neutral-900 tracking-wider' : 'font-sans font-medium italic text-neutral-500'}`}>
+                                {revealedAadhaar
+                                  ? (isPassport ? revealedAadhaar : revealedAadhaar.replace(/(\d{4})/g, '$1 ').trim())
+                                  : (maskedId || 'Not filled')}
+                              </div>
+                            </div>
+
+                            {renderBox('ID Consent', a.id_consent || a.id_consent_at ? 'Agreed' : null)}
+                          </div>
+                        </div>
+
+                        {/* 2. Where You Live */}
+                        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3">
+                          <h5 className="font-display text-sm font-bold text-brand-green-dark">2. Where You Live</h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {renderBox('Country', a.country || (a.residency !== 'abroad' ? 'India' : null))}
+                            {renderBox('Nationality', a.nationality)}
+                            {renderBox('State / Union Territory', a.state || (a.residency === 'tamil_nadu' ? 'Tamil Nadu' : null))}
+                            {renderBox('Native / Volunteering District', a.district_name)}
+                            {renderBox('Other State / County District', a.home_district)}
+                            {renderBox('Chennai Corporation Zone', a.zone_name ? `${a.zone_name} (Zone ${a.zone})` : a.zone ? `Zone ${a.zone}` : null)}
+                            {renderBox('Chennai Ward', a.ward ? `Ward ${a.ward}` : null)}
+                            {renderBox('Assembly Constituency', a.assembly_constituency)}
+                            {renderBox('Panchayat / Ward', a.panchayat)}
+                            {renderBox('Town / City', a.city)}
+                            {renderBox(a.residency === 'abroad' ? 'Postal Code' : 'PIN Code', a.pincode)}
+                            {renderBox('Street Address', a.address, true)}
+                          </div>
+                        </div>
+
+                        {/* 3. Affiliation & Occupation */}
+                        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3">
+                          <h5 className="font-display text-sm font-bold text-brand-green-dark">3. Affiliation &amp; Occupation</h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {renderBox('Affiliation / Category', a.affiliation || a.category)}
+                            {renderBox('Organization / College Name', a.organization_name || a.ngo_name)}
+                            {renderBox('Occupation / Field', a.occupation)}
+                            {renderBox('Work / Study Status', a.work_study_status)}
+                            {renderBox('Standard Studying', a.study_standard)}
+                            {renderBox('Degree', a.degree)}
+                            {renderBox('Year of Study', a.year_of_study)}
+                            {renderBox('Subject', a.subject)}
+                            {renderBox('Company / Workplace Name', a.employer_name)}
+                            {renderBox('Qualification', a.qualification)}
+                            {renderBox('Work / College / Locality Area', a.company_area, true)}
+                          </div>
+                        </div>
+
+                        {/* 4. Volunteering Preferences & Wings */}
+                        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3">
+                          <h5 className="font-display text-sm font-bold text-brand-green-dark">4. Volunteering Preferences &amp; Wings</h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {renderBox('Registered as', registrationWayLabel(a))}
+                            {renderBox('Join Type', a.participation_type === 'volunteer' ? 'Volunteer (Free)' : a.participation_type === 'membership' ? 'Membership (₹365 / year)' : null)}
+                            {renderBox('Willing to Lead', a.willing_to_lead === true ? 'Yes' : a.willing_to_lead === false ? 'No' : a.preferred_designation)}
+                            {renderBox('Wing to Join', a.wing_to_join || a.wing_name)}
+                            {renderBox('Department', a.department)}
+                            {renderBox('Preferred Mode of Work', a.mode_of_work)}
+                            {renderBox('When Available', a.availability_days)}
+                            {renderBox('Hours per Week', a.availability_hours)}
+                            {renderBox('Skills', Array.isArray(a.skills) && a.skills.length ? a.skills.join(', ') : null, true)}
+                            <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200 col-span-full">
+                              <div className="text-neutral-600 text-[0.6875rem] uppercase font-bold tracking-wide mb-1.5">Past Field Work Experience</div>
+                              {Array.isArray(a.past_field_work) && a.past_field_work.length > 0 ? (
+                                <FieldWorkList record={a} />
+                              ) : (
+                                <div className="text-sm font-medium italic text-neutral-500">Not filled</div>
+                              )}
+                            </div>
+                            {renderBox('Previous Experience', a.previous_works || a.previous_experience, true)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Admin Password Prompt Modal to Unlock Aadhaar / Passport */}
+                  {showAadhaarUnlockModal && (
+                    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4" onClick={() => setShowAadhaarUnlockModal(false)}>
+                      <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="unlock-id-title"
+                        className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+                        onClick={e => e.stopPropagation()}
+                        onKeyDown={e => { if (e.key === 'Escape') setShowAadhaarUnlockModal(false); }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <h3 id="unlock-id-title" className="font-display text-base font-bold text-brand-green-dark flex items-center gap-2">
+                            <svg className="w-5 h-5 text-brand-green" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                            </svg>
+                            Unlock {selectedApplicant.id_type === 'passport' ? 'Passport Number' : 'Aadhaar Number'}
+                          </h3>
+                          <button type="button" onClick={() => setShowAadhaarUnlockModal(false)} className="text-neutral-400 hover:text-neutral-700 font-bold text-sm">
+                            ✕
+                          </button>
+                        </div>
+                        <form onSubmit={handleRevealAadhaar} className="space-y-3">
+                          {aadhaarError && (
+                            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold">
+                              {aadhaarError}
+                            </div>
+                          )}
+                          <div>
+                            <label htmlFor="admin-unlock-password" className="block text-xs font-bold text-neutral-800 mb-1">
+                              Admin Password
+                            </label>
+                            <input
+                              id="admin-unlock-password"
+                              type="password"
+                              autoFocus
+                              required
+                              placeholder="Enter admin password"
+                              value={masterPasskey}
+                              onChange={(e) => setMasterPasskey(e.target.value)}
+                              className="w-full p-2.5 rounded-xl border border-neutral-300 text-sm focus:ring-2 focus:ring-brand-green focus:border-brand-green"
+                            />
+                          </div>
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setShowAadhaarUnlockModal(false)}
+                              className="px-4 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 hover:bg-neutral-50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={revealingAadhaar}
+                              className="px-4 py-2 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold shadow-sm"
+                            >
+                              {revealingAadhaar ? 'Verifying...' : 'Unlock'}
+                            </button>
+                          </div>
+                        </form>
                       </div>
                     </div>
                   )}
-
-                  {/* Prior Field Work Experience Card */}
-                  <div className="p-4 bg-neutral-50 rounded-xl border border-neutral-200">
-                    <div className="text-neutral-500 text-[0.625rem] uppercase font-bold mb-1.5">Prior Social & Field Work Experience</div>
-                    <FieldWorkList record={selectedApplicant} />
-                  </div>
 
                   {/* Official Credentials & Download Receipt Options */}
                   <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-2">
@@ -4985,66 +5126,7 @@ const handleExportMembers = () => {
                 </div>
               )}
 
-              {/* TAB 3: AADHAAR PASSKEY REVEAL (MASTER ADMIN ONLY) */}
-              {modalTab === 'aadhaar' && (
-                <div className="space-y-4 max-w-lg mx-auto py-6">
-                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-                    <div className="font-bold flex items-center gap-1.5">
-                      <svg className="w-4 h-4 text-amber-700" fill="currentColor" viewBox="0 0 20 20">
-                        <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
-                      </svg>
-                      <span>Restricted Master Admin Security Audit</span>
-                    </div>
-                    <p className="text-[0.6875rem] text-amber-800">
-                      Decryption of 12-digit Aadhaar writes a permanent tamper-evident timestamp to <code className="bg-amber-100 px-1 rounded">audit_log</code>.
-                    </p>
-                  </div>
-
-                  {revealedAadhaar ? (
-                    <div className="p-5 rounded-2xl bg-brand-green-tint border border-brand-green text-center space-y-2">
-                      <div className="text-xs text-brand-green-dark font-bold uppercase tracking-wider font-display">
-                        Decrypted Aadhaar Number
-                      </div>
-                      <div className="text-3xl font-mono font-black text-brand-green-dark tracking-widest">
-                        {revealedAadhaar.replace(/(\d{4})/g, '$1 ').trim()}
-                      </div>
-                      <p className="text-[0.625rem] text-brand-green">
-                        Verified matching candidate records. This view session is actively logged.
-                      </p>
-                    </div>
-                  ) : (
-                    <form onSubmit={handleRevealAadhaar} className="space-y-3">
-                      {aadhaarError && (
-                        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold">
-                          {aadhaarError}
-                        </div>
-                      )}
-                      <div>
-                        <label className="block text-xs font-bold text-neutral-800 mb-1">
-                          Master Admin Passkey
-                        </label>
-                        <input
-                          type="password"
-                          required
-                          placeholder="Enter Master Security Key"
-                          value={masterPasskey}
-                          onChange={(e) => setMasterPasskey(e.target.value)}
-                          className="w-full p-2.5 rounded-xl border border-neutral-300 text-xs focus:ring-2 focus:ring-brand-green font-mono"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={revealingAadhaar}
-                        className="w-full py-2.5 rounded-xl bg-brand-green-dark hover:bg-neutral-900 text-white font-bold text-xs shadow-sm transition-all"
-                      >
-                        {revealingAadhaar ? 'Decrypting Secure Key...' : 'Reveal Full 12-Digit Aadhaar'}
-                      </button>
-                    </form>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 4: APPOINTMENT & APPROVAL */}
+              {/* TAB 3: APPOINTMENT & APPROVAL */}
               {modalTab === 'appointment' && (
                 <div className="space-y-5 max-w-xl mx-auto py-4">
                   {approvalSuccess ? (

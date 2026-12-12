@@ -5349,7 +5349,16 @@ async function handleRequest(req, res) {
               aadhaar: aadhaar,
               district_id: districtId,
               address: body.address || '',
-              dob: body.dob || null,
+              residency: residency,
+          country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
+          nationality: body.nationality ? body.nationality.trim() : null,
+          state: body.state ? body.state.trim() : (residency === 'tamil_nadu' ? 'Tamil Nadu' : null),
+          home_district: body.home_district ? body.home_district.trim() : null,
+          city: body.city ? body.city.trim() : null,
+          zone: body.zone ? Number(body.zone) : null,
+          ward: body.ward ? Number(body.ward) : null,
+          id_consent: body.id_consent === true,
+          dob: body.dob || null,
               gender: body.gender || null,
               marital_status: body.marital_status || null,
               father_or_husband_name: body.father_or_husband_name || null,
@@ -5448,6 +5457,15 @@ async function handleRequest(req, res) {
           role: null, // Null until verified
           membership_paid: Boolean(isPayNow),
           receipt_no: regReceiptNo,
+          residency: residency,
+          country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
+          nationality: body.nationality ? body.nationality.trim() : null,
+          state: body.state ? body.state.trim() : (residency === 'tamil_nadu' ? 'Tamil Nadu' : null),
+          home_district: body.home_district ? body.home_district.trim() : null,
+          city: body.city ? body.city.trim() : null,
+          zone: body.zone ? Number(body.zone) : null,
+          ward: body.ward ? Number(body.ward) : null,
+          id_consent: body.id_consent === true,
           dob: body.dob || null,
           gender: body.gender || null,
           marital_status: body.marital_status || null,
@@ -6082,7 +6100,29 @@ async function handleRequest(req, res) {
         receipt_no: p.receipt_no || (inMemoryPayments.find(x => x.profile_id === p.id && x.status === 'paid') || {}).receipt_no || null,
         blocked: Boolean(p.blocked),
         blocked_at: p.blocked_at || null,
-        gender: p.gender || null
+        gender: p.gender || null,
+        marital_status: p.marital_status || null,
+        address: p.address || null,
+        residency: p.residency || 'tamil_nadu',
+        country: p.country || null,
+        nationality: p.nationality || null,
+        state: p.state || null,
+        home_district: p.home_district || null,
+        city: p.city || null,
+        zone: p.zone || null,
+        ward: p.ward || null,
+        id_consent: Boolean(p.id_consent),
+        study_standard: p.study_standard || null,
+        degree: p.degree || null,
+        year_of_study: p.year_of_study || null,
+        subject: p.subject || null,
+        qualification: p.qualification || null,
+        participation_type: p.participation_type || null,
+        skills: Array.isArray(p.skills) ? p.skills : [],
+        availability_days: p.availability_days || null,
+        availability_hours: p.availability_hours || null,
+        willing_to_lead: p.willing_to_lead !== undefined ? p.willing_to_lead : null,
+        registration_type: p.registration_type || null
       };
     });
 
@@ -6205,10 +6245,29 @@ async function handleRequest(req, res) {
     req.on('data', chunk => { bodyStr += chunk; });
     req.on('end', async () => {
       try {
-        const { profile_id } = JSON.parse(bodyStr || '{}');
+        const { profile_id, admin_password, master_key, require_password } = JSON.parse(bodyStr || '{}');
         if (!profile_id) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'profile_id is required' }));
+        }
+
+        if (require_password) {
+          const provided = String(admin_password || master_key || '').trim();
+          if (!provided) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Admin password is required.' }));
+          }
+          let verified = provided === ADMIN_PASSWORD || (user.password && provided === user.password);
+          if (!verified && supabaseBridge.isConfigured() && (user.email || user.username)) {
+            try {
+              const check = await supabaseBridge.loginUser(user.email || user.username, provided);
+              verified = Boolean(check && !check.error);
+            } catch (_e) {}
+          }
+          if (!verified) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Incorrect admin password.' }));
+          }
         }
 
         const token = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();

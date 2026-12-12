@@ -285,6 +285,38 @@ async function run() {
     assert.strictEqual(clubMe.data.profile.degree, 'B.Sc.');
     assert.strictEqual(clubMe.data.profile.participation_type, 'volunteer');
 
+    // 7. Master Admin queue includes all registration fields & Aadhaar unlock validates admin password
+    const adminLogin = await call('POST', '/api/login', {
+      username: 'masteradmin',
+      password: process.env.ADMIN_PASSWORD || 'AdminPassword2026!'
+    });
+    assert.strictEqual(adminLogin.status, 200);
+    const adminToken = adminLogin.data.session.access_token;
+
+    const queueRes = await call('GET', '/api/admin/queue', undefined, adminToken);
+    assert.strictEqual(queueRes.status, 200);
+    const schoolRow = queueRes.data.queue.find(q => q.email === 'school1@example.com');
+    assert(schoolRow, 'school1 must appear in admin queue');
+    assert.strictEqual(schoolRow.study_standard, '11th Standard');
+    assert.strictEqual(schoolRow.address, '10 North Usman Road');
+    assert.strictEqual(schoolRow.participation_type, 'volunteer');
+    assert.strictEqual(schoolRow.id_consent, true);
+
+    const badUnlock = await call('POST', '/api/admin/reveal-aadhaar', {
+      profile_id: schoolRow.id,
+      admin_password: 'WrongPassword!',
+      require_password: true
+    }, adminToken);
+    assert.strictEqual(badUnlock.status, 403);
+
+    const goodUnlock = await call('POST', '/api/admin/reveal-aadhaar', {
+      profile_id: schoolRow.id,
+      admin_password: process.env.ADMIN_PASSWORD || 'AdminPassword2026!',
+      require_password: true
+    }, adminToken);
+    assert.strictEqual(goodUnlock.status, 200);
+    assert.strictEqual(goodUnlock.data.aadhaar, '223456789011');
+
     console.log('ALL VOLUNTEER REGISTRATION UPDATE CHECKS PASSED');
   } finally {
     server.close();
