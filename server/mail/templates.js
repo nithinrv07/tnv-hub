@@ -417,6 +417,21 @@ ${volunteerBanner}
   return { subject, html, text, inlineImages };
 }
 
+function passwordResetEmail({ full_name, reset_url, portal_base_url }) {
+  const subject = 'Reset your Tamil Nadu Volunteers password';
+  const html = layout({
+    baseUrl: portal_base_url,
+    preheader: 'Use this link to set a new password for your TNV account.',
+    body: `<h1 style="margin:0 0 12px;font-size:20px;color:${BRAND.green}">Reset Your Password</h1>
+<p style="margin:0 0 12px">Vanakkam ${esc(firstName(full_name))},</p>
+<p style="margin:0 0 16px">We received a request to reset your Tamil Nadu Volunteers account password. This link expires in 30 minutes.</p>
+<p style="margin:0 0 20px">${button('Reset Password', reset_url)}</p>
+<p style="margin:0;font-size:12px;color:${BRAND.muted}">If you did not request this, you can safely ignore this email.</p>`
+  });
+  const text = `Vanakkam ${firstName(full_name)},\n\nReset your Tamil Nadu Volunteers password using this link (expires in 30 minutes):\n${reset_url}\n\nIf you did not request this, ignore this email.\n\n– Tamil Nadu Volunteers`;
+  return { subject, html, text };
+}
+
 module.exports = {
   welcome,
   approved,
@@ -432,5 +447,6 @@ module.exports = {
   eventRejected,
   eventOrganiserAppointed,
   eventTicketsConfirmation,
+  passwordResetEmail,
   portalUrl
 };

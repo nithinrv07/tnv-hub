@@ -4885,7 +4885,13 @@ const handleExportMembers = () => {
                     </div>
                     <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                       <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">Employer / College</div>
-                      <div className="font-bold text-neutral-900 mt-0.5">{selectedApplicant.employer_name || selectedApplicant.organization_name || selectedApplicant.company_area || 'Individual'}</div>
+                      <div className="font-bold text-neutral-900 mt-0.5">
+                        {[
+                          selectedApplicant.employer_name || selectedApplicant.organization_name || selectedApplicant.company_area || 'Individual',
+                          selectedApplicant.student_dept,
+                          selectedApplicant.student_year
+                        ].filter(Boolean).join(' · ')}
+                      </div>
                     </div>
                     <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200">
                       <div className="text-neutral-500 text-[0.625rem] uppercase font-bold">District & Taluk</div>

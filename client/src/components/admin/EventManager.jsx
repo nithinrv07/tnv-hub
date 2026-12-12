@@ -1,4 +1,4 @@
-﻿import { Fragment, useState, useEffect, useMemo } from 'react';
+import { Fragment, useState, useEffect, useMemo } from 'react';
 import {
   getEvents,
   createEvent,
@@ -60,6 +60,8 @@ const INITIAL_FORM = {
   points: 50,
   status: 'Published',
   show_average_rating: false,
+  scanner_username: '',
+  scanner_password: '',
   organizer_name: '',
   image_url: '',
   tags: '',
@@ -499,6 +501,8 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       points: evt.points !== undefined ? evt.points : 50,
       status: evt.status || 'Published',
       show_average_rating: Boolean(evt.show_average_rating),
+      scanner_username: evt.scanner_username || '',
+      scanner_password: evt.scanner_password || '',
       organizer_name: evt.organizer_name || '',
       image_url: evt.image_url || evt.banner_url || '',
       tags: Array.isArray(evt.tags) ? evt.tags.join(', ') : (evt.tags || ''),
@@ -562,7 +566,9 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       guests: formData.guests.filter(g => g.name && g.name.trim()),
       image_url: normalizedBanner,
       banner_url: normalizedBanner,
-      location_url: formData.location_url.trim()
+      location_url: formData.location_url.trim(),
+      ...(formData.scanner_username?.trim() ? { scanner_username: formData.scanner_username.trim() } : {}),
+      ...(formData.scanner_password?.trim() ? { scanner_password: formData.scanner_password.trim() } : {})
     };
 
     let res;
@@ -1849,6 +1855,33 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                     </span>
                   </span>
                 </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 mb-1">
+                      Scanner Desk Username <span className="font-normal text-neutral-muted">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.scanner_username || ''}
+                      onChange={e => setFormData({ ...formData, scanner_username: e.target.value })}
+                      placeholder="Auto-generated if blank"
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:ring-2 focus:ring-brand-green focus:border-brand-green"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 mb-1">
+                      Scanner Desk Password <span className="font-normal text-neutral-muted">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.scanner_password || ''}
+                      onChange={e => setFormData({ ...formData, scanner_password: e.target.value })}
+                      placeholder="Auto-generated if blank"
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:ring-2 focus:ring-brand-green focus:border-brand-green"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Special Guests Section */}

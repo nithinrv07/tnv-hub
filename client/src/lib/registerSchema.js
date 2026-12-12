@@ -44,6 +44,8 @@ export const registerSchema = z
     organization_name: z.string().optional().nullable(),
     work_study_status: z.string().min(1, 'Select your work / study status.'),
     employer_name: z.string().optional().nullable(),
+    student_dept: z.string().optional().nullable(),
+    student_year: z.string().optional().nullable(),
     company_area: z.string().optional().nullable(),
     occupation: z.string().optional().nullable(),
     address: z
@@ -129,6 +131,14 @@ export const registerSchema = z
   .refine(d => !d.affiliation || d.affiliation === 'Individual' || (d.organization_name || '').trim(), {
     path: ['organization_name'],
     message: 'Enter the name of your organization, trust or college.'
+  })
+  .refine(d => d.work_study_status !== 'Student' || Boolean((d.student_dept || '').trim()), {
+    path: ['student_dept'],
+    message: 'Enter your department or course.'
+  })
+  .refine(d => d.work_study_status !== 'Student' || Boolean((d.student_year || '').trim()), {
+    path: ['student_year'],
+    message: 'Select your year of study.'
   })
   .refine(d => !d.work_study_status || (d.company_area || '').trim(), {
     path: ['company_area'],

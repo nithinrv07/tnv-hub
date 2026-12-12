@@ -22,7 +22,7 @@ import { INDIAN_STATES, COUNTRIES, NATIONALITIES } from '../data/places.js';
 const FIELD_ORDER = [
   'photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status',
   'blood_group', 'aadhaarNumber', 'passport_number', 'id_consent',
-  'affiliation', 'organization_name', 'work_study_status', 'employer_name',
+  'affiliation', 'organization_name', 'work_study_status', 'employer_name', 'student_dept', 'student_year',
   'company_area', 'occupation',
   'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat',
   'city', 'address', 'pincode',
@@ -53,7 +53,7 @@ const STEPS = [
   },
   {
     title: 'Affiliation',
-    fields: ['affiliation', 'organization_name', 'ngo_id', 'work_study_status', 'employer_name', 'company_area', 'occupation']
+    fields: ['affiliation', 'organization_name', 'ngo_id', 'work_study_status', 'employer_name', 'student_dept', 'student_year', 'company_area', 'occupation']
   },
   {
     title: 'Where you live',
@@ -794,6 +794,13 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     }
   }, [hideStudentEmployerField, setValue]);
 
+  useEffect(() => {
+    if (watchedWorkStatus !== 'Student') {
+      setValue('student_dept', '');
+      setValue('student_year', '');
+    }
+  }, [watchedWorkStatus, setValue]);
+
   // Zone and ward only apply to Chennai; a new zone needs a new ward
   useEffect(() => {
     if (!inChennai) {
@@ -1366,6 +1373,45 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                     />
                   )}
                 </FormField>
+              )}
+
+              {/* Student Department & Year */}
+              {watchedWorkStatus === 'Student' && (
+                <>
+                  <FormField
+                    id="student_dept"
+                    label="Department / Course *"
+                    hint="e.g. B.E. CSE, B.Com, B.A. English"
+                    error={errors.student_dept?.message}
+                  >
+                    {a => (
+                      <input
+                        {...a}
+                        type="text"
+                        className={inputClass(errors.student_dept)}
+                        {...register('student_dept')}
+                      />
+                    )}
+                  </FormField>
+                  <FormField
+                    id="student_year"
+                    label="Year of Study *"
+                    error={errors.student_year?.message}
+                  >
+                    {a => (
+                      <select {...a} className={inputClass(errors.student_year)} {...register('student_year')}>
+                        <option value="">Select Year</option>
+                        <option value="1st Year">1st Year</option>
+                        <option value="2nd Year">2nd Year</option>
+                        <option value="3rd Year">3rd Year</option>
+                        <option value="4th Year">4th Year</option>
+                        <option value="5th Year">5th Year</option>
+                        <option value="Postgraduate / Research">Postgraduate / Research</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    )}
+                  </FormField>
+                </>
               )}
 
               {/* Company / Work Location Area */}

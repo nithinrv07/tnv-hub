@@ -234,6 +234,8 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     if (body.willing_to_lead === 'yes' || body.willing_to_lead === 'no') record.willing_to_lead = body.willing_to_lead === 'yes';
     if (body.availability_days) record.availability_days = clean(body.availability_days, 60);
     if (body.availability_hours) record.availability_hours = clean(body.availability_hours, 60);
+    if (body.student_dept) record.student_dept = clean(body.student_dept, 80);
+    if (body.student_year) record.student_year = clean(body.student_year, 40);
     if (Array.isArray(body.skills) && body.skills.length) {
       record.skills = body.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 30);
     }
