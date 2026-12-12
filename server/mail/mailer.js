@@ -127,7 +127,12 @@ function createMailer({ supabaseBridge }) {
 
   async function deliver(msg, cfg) {
     try {
-      return await PROVIDERS[cfg.provider](msg, cfg);
+      const res = await PROVIDERS[cfg.provider](msg, cfg);
+      if (!res.ok && cfg.provider === 'resend' && process.env.ZEPTOMAIL_TOKEN) {
+        const fb = await PROVIDERS.zeptomail(msg, cfg);
+        if (fb.ok) return { ...fb, provider: 'zeptomail' };
+      }
+      return res;
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -141,7 +146,7 @@ function createMailer({ supabaseBridge }) {
       to: msg.to,
       to_name: msg.toName || null,
       subject: msg.subject,
-      provider: cfg.provider,
+      provider: result.provider || cfg.provider,
       status, // sent | logged | failed | queued | skipped
       provider_id: result.id || null,
       error: result.error || null,
@@ -204,7 +209,7 @@ function createMailer({ supabaseBridge }) {
       if (budget <= 0) break;
       const result = await deliver({ to: entry.to, toName: entry.to_name, subject: entry.subject, html: entry.payload.html, text: entry.payload.text, kind: entry.kind, idempotencyKey: entry.idempotency_key }, cfg);
       entry.attempts = (entry.attempts || 0) + 1;
-      entry.provider = cfg.provider;
+      entry.provider = result.provider || cfg.provider;
       if (result.ok) {
         entry.status = cfg.provider === 'log' ? 'logged' : 'sent';
         entry.sent_at = new Date().toISOString();

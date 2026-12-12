@@ -968,12 +968,32 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
           portfolio: {
             id: org.id,
             organisation_name: org.organisation_name,
-            org_type: org.org_type || 'Institution / NGO',
-            district_name: org.district_name || null,
-            city: org.city || null,
+            org_type: org.category || org.org_type || 'Institution / NGO',
+            is_registered: org.is_registered || null,
+            reg_number: org.reg_number || null,
+            starting_year: org.starting_year || null,
+            years_running: org.years_running || null,
             website: org.website || null,
+            logo: org.logo || org.logo_path || null,
+            chairperson_name: org.chairperson_name || null,
+            poc_name: org.poc_name || null,
+            poc_designation: org.poc_designation || null,
+            nodal_name: org.nodal_name || null,
+            nodal_designation: org.nodal_designation || null,
+            district_name: org.district_name || null,
+            zone_name: org.zone_name || null,
+            ward: org.ward || null,
+            assembly_constituency: org.assembly_constituency || null,
+            panchayat: org.panchayat || null,
+            city: org.city || null,
+            state: org.state || null,
+            country: org.country || null,
+            pincode: org.pincode || null,
+            address: org.address || null,
+            volunteer_strength: org.volunteer_strength || null,
+            participation_type: org.participation_type || null,
+            interests: Array.isArray(org.interests) ? org.interests : [],
             proposal: org.proposal || null,
-            logo_path: org.logo_path || null,
             approved_at: org.approved_at || org.created_at || null,
             volunteer_count: memberIds.length,
             volunteers
@@ -1035,15 +1055,42 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
           }
           if (!profiles.length) profiles = inMemoryProfiles.filter(p => memberIds.includes(p.id));
         }
-        const members = profiles.map(p => ({
-          id: p.id,
-          full_name: p.full_name,
-          district_name: p.district_name,
-          status: p.status || 'pending',
-          tnv_id: p.tnv_id || null,
-          photo_path: p.photo_path || null,
-          created_at: p.created_at || null
-        }));
+        const allTasks = tasks ? tasks.list() : [];
+        const allEvents = events ? events.list() : [];
+        const allRegs = events ? events.registrations() : [];
+        const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+        const members = profiles.map(p => {
+          const taskPts = allTasks
+            .filter(t => t.assignee_id === p.id && t.status === 'COMPLETED')
+            .reduce((sum, t) => sum + (Number(t.points) || 0), 0);
+          const pEmail = (p.email || '').toLowerCase();
+          const pPhone = String(p.phone || '').replace(/\D/g, '');
+          const evtPts = allRegs.reduce((sum, r) => {
+            const matches = r.user_id === p.id ||
+              (pEmail && (r.volunteer_email || '').toLowerCase() === pEmail) ||
+              (pPhone && String(r.volunteer_phone || '').replace(/\D/g, '') === pPhone);
+            if (!matches) return sum;
+            const e = allEvents.find(ev => ev.id === r.event_id);
+            if (!e) return sum;
+            const endDate = String(e.end_date || e.start_date || '').slice(0, 10);
+            const isCompleted = e.status === 'Completed' || (Boolean(endDate) && todayIst > endDate && e.status !== 'Pending Approval');
+            const attended = Boolean(r.checked_in || r.status === 'ATTENDED' || (Array.isArray(r.attendees) && r.attendees.some(a => a && (a.checked_in || a.checked_out))));
+            return sum + (isCompleted && attended ? (e.points !== undefined ? Math.max(0, Number(e.points) || 0) : 50) : 0);
+          }, 0);
+          return {
+            id: p.id,
+            full_name: p.full_name,
+            district_name: p.district_name,
+            wing_name: p.wing_to_join || p.wing_name || null,
+            department: p.department || null,
+            status: p.status || 'pending',
+            tnv_id: p.tnv_id || null,
+            photo_path: p.photo_path || null,
+            points: taskPts + evtPts,
+            created_at: p.created_at || null
+          };
+        });
         return sendJson(res, 200, { ok: true, organisation: publicOrg(item), members }), true;
       }
 

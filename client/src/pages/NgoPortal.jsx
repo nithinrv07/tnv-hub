@@ -1,54 +1,121 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
-import { getToken } from '../lib/session.js';
 import { getCurrentUser, logout } from '../lib/authService.js';
-import Spinner from '../components/Spinner.jsx';
+import { getToken } from '../lib/session.js';
 import { institutionPortfolioPath, portfolioPath } from '../lib/portfolio.js';
+import Spinner from '../components/Spinner.jsx';
 
 const STATUS = {
-  pending: { label: 'Under review', cls: 'bg-amber-50 text-amber-800 border-amber-200', text: 'Our team reviews every application within 72 hours and will call your point of contact.' },
-  approved: { label: 'Approved', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', text: 'Your organisation is a TNV collaboration partner. Volunteers can now choose it when they register.' },
-  rejected: { label: 'Not approved', cls: 'bg-rose-50 text-rose-800 border-rose-200', text: 'Your application was not approved. See the note from our team below.' }
+  pending: { label: 'Under review', cls: 'bg-amber-50 text-amber-800 border-amber-200', text: 'Our team is reviewing your application and will be in touch shortly.' },
+  approved: { label: 'Approved Partner', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', text: 'Your organisation is an approved TNV partner.' },
+  rejected: { label: 'Not approved', cls: 'bg-rose-50 text-rose-800 border-rose-200', text: 'This application was not approved.' }
 };
 
-const formatDate = value => {
-  const d = new Date(value);
-  return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB');
-};
+function formatDate(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
 
-// Organisation portal: the application's status and the volunteers who registered
-// under this organisation
+function KpiCard({ label, value, note, accent = 'text-brand-green-dark' }) {
+  return (
+    <div className="rounded-2xl border border-brand-green-tint/80 bg-white p-5 shadow-sm">
+      <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-500">{label}</div>
+      <div className={`mt-1.5 font-display text-2xl font-black ${accent}`}>{value}</div>
+      {note && <div className="mt-1 text-xs text-neutral-muted">{note}</div>}
+    </div>
+  );
+}
+
+function InfoItem({ label, value }) {
+  if (!value) return null;
+  return (
+    <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 min-w-0">
+      <dt className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-500">{label}</dt>
+      <dd className="mt-1 break-words text-sm font-semibold text-neutral-ink">{value}</dd>
+    </div>
+  );
+}
+
 export default function NgoPortal() {
   const navigate = useNavigate();
   const location = useLocation();
   const [state, setState] = useState({ loading: true, error: '', organisation: null, members: [] });
+  const [activeTab, setActiveTab] = useState('overview');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Roster filters
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [wingFilter, setWingFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('newest');
 
   useEffect(() => {
+    const token = getToken();
     const user = getCurrentUser();
-    if (!getToken() || !user || user.role !== 'ngo') {
-      navigate('/login', { replace: true, state: { message: 'Sign in with your organisation email to open the portal.' } });
+    if (!token || user?.role !== 'ngo') {
+      navigate('/login', { replace: true });
       return;
     }
+    let live = true;
     (async () => {
-      const res = await api('/api/ngo/me', { token: getToken() });
+      const res = await api('/api/ngo/me', { token });
+      if (!live) return;
       if (res.status === 401) {
         logout();
-        navigate('/login', { replace: true, state: { message: 'Your session ended. Please sign in again.' } });
+        navigate('/login', { replace: true });
         return;
       }
       if (!res.ok) {
-        setState(s => ({ ...s, loading: false, error: res.data?.error || "We couldn't load your organisation. Please try again." }));
+        setState({ loading: false, error: res.data?.error || 'Could not load your organisation details.', organisation: null, members: [] });
         return;
       }
       setState({ loading: false, error: '', organisation: res.data.organisation, members: res.data.members || [] });
     })();
-  }, []);
+    return () => { live = false; };
+  }, [navigate]);
 
   const handleLogout = () => {
     logout();
-    navigate('/login');
+    navigate('/login', { replace: true });
   };
+
+  const switchTab = tab => {
+    setActiveTab(tab);
+    setSidebarOpen(false);
+  };
+
+  const org = state.organisation;
+  const members = state.members;
+
+  const stats = useMemo(() => {
+    const active = members.filter(m => m.status === 'approved').length;
+    const pending = members.filter(m => m.status !== 'approved').length;
+    const totalPoints = members.reduce((sum, m) => sum + (Number(m.points) || 0), 0);
+    return { total: members.length, active, pending, totalPoints };
+  }, [members]);
+
+  const wings = useMemo(() => {
+    const set = new Set(members.map(m => m.wing_name).filter(Boolean));
+    return Array.from(set).sort();
+  }, [members]);
+
+  const filteredMembers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = members.filter(m => {
+      if (statusFilter === 'active' && m.status !== 'approved') return false;
+      if (statusFilter === 'pending' && m.status === 'approved') return false;
+      if (wingFilter !== 'all' && m.wing_name !== wingFilter) return false;
+      if (!q) return true;
+      return [m.full_name, m.tnv_id, m.district_name, m.wing_name, m.department]
+        .some(v => v && String(v).toLowerCase().includes(q));
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'points') return (Number(b.points) || 0) - (Number(a.points) || 0);
+      if (sortBy === 'name') return String(a.full_name || '').localeCompare(String(b.full_name || ''));
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    });
+  }, [members, search, statusFilter, wingFilter, sortBy]);
 
   if (state.loading) {
     return (
@@ -58,144 +125,475 @@ export default function NgoPortal() {
     );
   }
 
-  const org = state.organisation;
   const status = STATUS[org?.status] || STATUS.pending;
+  const logoSrc = org?.logo || org?.logo_path || '';
+  const feePaid = Boolean(org?.membership_paid || org?.payment_status === 'paid');
+  const feePendingVerify = !feePaid && org?.payment_status === 'pending_verification';
+  const showMembership = org && org.participation_type !== 'volunteer';
+  const portfolioUrl = org?.status === 'approved' ? institutionPortfolioPath(org.organisation_name, org.id) : null;
+
+  const navItems = [
+    { id: 'overview', label: 'Overview', icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z' },
+    { id: 'volunteers', label: `Our Volunteers (${stats.total})`, icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
+    { id: 'profile', label: 'Organisation Profile', icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
+    ...(showMembership ? [{ id: 'membership', label: 'Membership & Fee', icon: 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z' }] : [])
+  ];
+
+  const renderMemberRow = m => (
+    <li key={m.id} className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-green-tint text-sm font-bold text-brand-green-dark">
+          {m.photo_path ? <img src={m.photo_path} alt="" className="h-full w-full object-cover" /> : (m.full_name || 'V').charAt(0).toUpperCase()}
+        </div>
+        <div className="min-w-0 flex-1">
+          {m.status === 'approved' && m.tnv_id ? (
+            <Link to={portfolioPath(m.full_name, m.tnv_id)} className="block truncate text-sm font-bold text-brand-green-dark hover:underline">
+              {m.full_name}
+            </Link>
+          ) : (
+            <p className="truncate text-sm font-bold text-neutral-ink">{m.full_name}</p>
+          )}
+          <p className="truncate text-xs text-neutral-muted">
+            {[m.tnv_id, m.district_name, m.wing_name, m.created_at ? `Joined ${formatDate(m.created_at)}` : ''].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 shrink-0 pl-14 sm:pl-0">
+        <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+          {m.points || 0} pts
+        </span>
+        <span className={`rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-bold ${m.status === 'approved' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
+          {m.status === 'approved' ? 'Active' : 'Pending'}
+        </span>
+      </div>
+    </li>
+  );
 
   return (
-    <div className="min-h-screen bg-neutral-bg">
-      <header className="border-b border-brand-green-tint bg-white">
-        <div className="container-page flex items-center justify-between gap-3 py-3">
-          <Link to="/" className="flex min-w-0 items-center gap-2.5">
-            <img src="/tnv-logo.png" alt="" className="h-9 w-9 shrink-0 rounded-full object-contain" />
-            <span className="truncate font-display text-sm font-bold text-brand-green-dark">Tamil Nadu Volunteers</span>
-          </Link>
-          <button type="button" onClick={handleLogout} className="min-h-tap shrink-0 rounded-lg px-3 text-sm font-semibold text-rose-700 hover:bg-rose-50">
-            Sign out
+    <div className="flex h-screen bg-neutral-bg font-sans antialiased text-neutral-ink overflow-hidden">
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 h-full flex-col justify-between bg-brand-green-dark text-slate-200 transition-transform duration-300 lg:relative lg:translate-x-0 shrink-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="flex items-center gap-3.5 border-b border-emerald-950/60 px-6 py-5 shrink-0">
+            <Link to="/" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white p-1 shadow-sm">
+              <img src="/tnv-logo.png" alt="TNV" className="h-full w-full object-contain" />
+            </Link>
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-sm font-extrabold tracking-wide text-white">
+                Tamil Nadu Volunteers
+              </h2>
+              <p className="truncate text-xs font-semibold text-brand-yellow font-display">Institution &amp; NGO Hub</p>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-1">
+            <div className="px-3 pb-1 text-[0.6875rem] font-bold uppercase tracking-wider text-emerald-300/60 font-display">
+              WORKSPACE
+            </div>
+            <nav className="space-y-1">
+              {navItems.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => switchTab(item.id)}
+                  className={`flex w-full min-h-tap items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold transition-all ${
+                    activeTab === item.id
+                      ? 'bg-brand-green text-white shadow-sm font-bold'
+                      : 'text-emerald-100/75 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 truncate">
+                    <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
+                    </svg>
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {activeTab === item.id && <span className="h-2 w-2 rounded-full bg-brand-yellow shrink-0" />}
+                </button>
+              ))}
+              {portfolioUrl && (
+                <Link
+                  to={portfolioUrl}
+                  className="flex w-full min-h-tap items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold text-emerald-100/75 hover:bg-white/10 hover:text-white transition-all"
+                >
+                  <span className="flex items-center gap-3">
+                    <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+                    </svg>
+                    <span>Public Portfolio</span>
+                  </span>
+                  <span className="text-xs font-bold text-brand-yellow">↗</span>
+                </Link>
+              )}
+            </nav>
+          </div>
+        </div>
+
+        <div className="border-t border-emerald-950/60 p-4 space-y-2">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full min-h-tap items-center justify-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-600/80 transition-colors"
+          >
+            Sign Out
           </button>
         </div>
-      </header>
+      </aside>
 
-      <main className="container-page max-w-4xl space-y-6 py-8">
-        {state.error && (
-          <p role="alert" className="rounded-xl border border-status-no-answer/40 bg-white p-4 text-sm font-medium text-status-no-answer">{state.error}</p>
-        )}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
-        {org && (
-          <>
-            {location.state?.ngoRegistered && (
-              <div className="rounded-xl border border-emerald-300 bg-emerald-50/90 p-4 text-sm font-semibold text-emerald-950">
-                Registered successfully! Welcome to Tamil Nadu Volunteers. Your organisation portal is ready.
+      {/* Main Workspace */}
+      <div className="flex flex-1 flex-col h-full overflow-hidden min-w-0">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-brand-green-tint/80 bg-white px-4 sm:px-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              className="min-h-tap min-w-[44px] grid place-items-center rounded-lg p-2 text-neutral-700 hover:bg-neutral-bg lg:hidden"
+              aria-label="Toggle sidebar"
+            >
+              <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-base sm:text-lg font-bold text-brand-green-dark">
+                {activeTab === 'volunteers'
+                  ? 'Linked Volunteers Roster'
+                  : activeTab === 'profile'
+                  ? 'Organisation Profile'
+                  : activeTab === 'membership'
+                  ? 'Membership & Fee'
+                  : 'Institution Dashboard'}
+              </h1>
+              <div className="truncate text-[0.6875rem] text-neutral-muted">Tamil Nadu Volunteers / Partner Portal</div>
+            </div>
+          </div>
+
+          {org && (
+            <button
+              type="button"
+              onClick={() => switchTab('profile')}
+              className="flex min-h-tap items-center gap-2.5 rounded-xl border border-brand-green-tint/80 bg-neutral-bg/60 px-2.5 py-1 text-left hover:bg-brand-green-tint/40 transition-colors"
+            >
+              <div className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-white ring-1 ring-brand-green/20">
+                {logoSrc ? (
+                  <img src={logoSrc} alt="" className="h-full w-full object-contain" />
+                ) : (
+                  <span className="text-xs font-bold text-brand-green-dark">{(org.organisation_name || 'O').charAt(0).toUpperCase()}</span>
+                )}
               </div>
-            )}
+              <span className="hidden sm:block max-w-[160px]">
+                <span className="block truncate text-xs font-bold text-neutral-ink">{org.organisation_name}</span>
+                <span className="block truncate text-[0.625rem] text-neutral-muted">{org.district_name || 'Partner'}</span>
+              </span>
+            </button>
+          )}
+        </header>
 
-            {location.state?.justRegistered && !location.state?.ngoRegistered && (
-              <div className="rounded-xl border border-brand-green/30 bg-brand-green-tint p-4 text-sm font-semibold text-brand-green-dark">
-                Thank you. Your application has been received.
-                {location.state?.paymentSubmitted && ' Your payment proof is being verified.'}
-              </div>
-            )}
+        <main className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-8 space-y-6">
+          {state.error && (
+            <p role="alert" className="rounded-xl border border-rose-200 bg-white p-4 text-sm font-medium text-rose-700">
+              {state.error}
+            </p>
+          )}
 
-            {/* The ₹365 registration fee applies only to Membership applications */}
-            {org.participation_type !== 'volunteer' &&
-              !location.state?.paymentSubmitted &&
-              !(org.membership_paid || ['paid', 'pending_verification'].includes(org.payment_status)) && (
-              <div role="status" className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="font-display font-bold text-amber-900">Registration fee pending</p>
-                  <p className="mt-0.5 text-sm text-amber-900/80">
-                    Pay the ₹365 registration fee to complete your organisation's registration. Our team reviews applications once the fee is paid.
-                  </p>
+          {org && (
+            <>
+              {location.state?.ngoRegistered && (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50/90 p-4 text-sm font-semibold text-emerald-950">
+                  Registered successfully! Welcome to Tamil Nadu Volunteers. Your organisation portal is ready.
                 </div>
-                <Link
-                  to="/register/payment"
-                  state={{ account: 'organisation', profile: getCurrentUser()?.profile }}
-                  className="btn-register min-h-tap shrink-0 px-5 text-sm font-bold"
-                >
-                  Pay ₹365 now
-                </Link>
-              </div>
-            )}
+              )}
 
-            <section className="flex flex-col gap-5 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-brand-green-tint/80 sm:flex-row sm:items-center sm:p-6">
-              <div className="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border border-neutral-200 bg-white">
-                {org.logo ? <img src={org.logo} alt={`${org.organisation_name} logo`} className="h-full w-full object-contain p-1" /> : null}
-              </div>
-              <div className="min-w-0 flex-1">
-                <h1 className="font-display text-2xl font-bold text-neutral-ink">{org.organisation_name}</h1>
-                <p className="mt-0.5 text-sm text-neutral-muted">
-                  {[org.category, org.district_name, org.zone ? `Zone ${org.zone}${org.ward ? `, Ward ${org.ward}` : ''}` : ''].filter(Boolean).join(' · ')}
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span className={`inline-block rounded-full border px-3 py-1 text-xs font-bold ${status.cls}`}>{status.label}</span>
-                  {org.status === 'approved' && (
-                    <Link
-                      to={institutionPortfolioPath(org.organisation_name, org.id)}
-                      className="inline-flex items-center gap-1 rounded-full border border-brand-green/30 bg-brand-green-tint px-3 py-1 text-xs font-bold text-brand-green-dark hover:bg-brand-green hover:text-white transition-colors"
+              {location.state?.justRegistered && !location.state?.ngoRegistered && (
+                <div className="rounded-xl border border-brand-green/30 bg-brand-green-tint p-4 text-sm font-semibold text-brand-green-dark">
+                  Thank you. Your application has been received.
+                  {location.state?.paymentSubmitted && ' Your payment proof is being verified.'}
+                </div>
+              )}
+
+              {showMembership && !location.state?.paymentSubmitted && !feePaid && !feePendingVerify && (
+                <div role="status" className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-display font-bold text-amber-900">Registration fee pending</p>
+                    <p className="mt-0.5 text-sm text-amber-900/80">
+                      Pay the ₹365 registration fee to complete your organisation&apos;s registration.
+                    </p>
+                  </div>
+                  <Link
+                    to="/register/payment"
+                    state={{ account: 'organisation', profile: getCurrentUser()?.profile }}
+                    className="btn-register min-h-tap shrink-0 px-5 text-sm font-bold"
+                  >
+                    Pay ₹365 now
+                  </Link>
+                </div>
+              )}
+
+              {/* OVERVIEW TAB */}
+              {activeTab === 'overview' && (
+                <div className="space-y-6">
+                  <section className="rounded-2xl border border-brand-green-tint bg-gradient-to-r from-brand-green-tint/80 via-white to-brand-yellow-tint/40 p-6 sm:p-8 shadow-sm">
+                    <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-center gap-5 min-w-0">
+                        <div className="grid h-16 w-16 sm:h-20 sm:w-20 shrink-0 place-items-center overflow-hidden rounded-2xl bg-white p-1.5 shadow-md ring-2 ring-brand-green/20">
+                          {logoSrc ? (
+                            <img src={logoSrc} alt={org.organisation_name} className="h-full w-full object-contain rounded-xl" />
+                          ) : (
+                            <span className="font-display text-2xl font-black text-brand-green-dark">
+                              {(org.organisation_name || 'O').charAt(0).toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-1.5">
+                          <h2 className="truncate font-display text-xl sm:text-2xl font-black text-brand-green-dark">
+                            {org.organisation_name}
+                          </h2>
+                          <p className="text-xs text-neutral-600">
+                            {[org.category, org.district_name, org.city].filter(Boolean).join(' · ')}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <span className={`inline-block rounded-full border px-3 py-0.5 text-xs font-bold ${status.cls}`}>
+                              {status.label}
+                            </span>
+                            {org.zone_name && (
+                              <span className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-neutral-700">
+                                {org.zone_name}{org.ward ? ` · Ward ${org.ward}` : ''}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap sm:flex-col gap-2 shrink-0">
+                        {portfolioUrl && (
+                          <Link
+                            to={portfolioUrl}
+                            className="btn-register min-h-tap px-4 text-xs font-bold flex items-center justify-center gap-1.5"
+                          >
+                            View Public Portfolio ↗
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => switchTab('volunteers')}
+                          className="btn-outline min-h-tap px-4 text-xs font-bold"
+                        >
+                          Manage Volunteers ({stats.total})
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <KpiCard label="Total Volunteers" value={stats.total} note="Joined via your institution" />
+                    <KpiCard label="Active Members" value={stats.active} note="Approved by TNV" accent="text-emerald-700" />
+                    <KpiCard label="Pending Review" value={stats.pending} note="Awaiting verification" accent="text-amber-700" />
+                    <KpiCard label="Total Points" value={stats.totalPoints} note="Earned by your volunteers" accent="text-amber-900" />
+                  </div>
+
+                  <section className="rounded-2xl bg-white p-5 sm:p-6 shadow-sm ring-1 ring-brand-green-tint/80">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-display text-base font-bold text-brand-green-dark">Recent Volunteers</h3>
+                        <p className="text-xs text-neutral-muted">Contact details remain private; click active members to view their portfolio.</p>
+                      </div>
+                      {members.length > 5 && (
+                        <button type="button" onClick={() => switchTab('volunteers')} className="text-xs font-bold text-brand-green hover:underline">
+                          View all →
+                        </button>
+                      )}
+                    </div>
+                    {members.length === 0 ? (
+                      <p className="py-10 text-center text-sm text-neutral-500">No volunteers have joined through your organisation yet.</p>
+                    ) : (
+                      <ul className="mt-4 divide-y divide-neutral-100">
+                        {members.slice(0, 5).map(renderMemberRow)}
+                      </ul>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* VOLUNTEERS ROSTER TAB */}
+              {activeTab === 'volunteers' && (
+                <section className="rounded-2xl bg-white p-5 sm:p-6 shadow-sm ring-1 ring-brand-green-tint/80 space-y-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-brand-green-dark">Our Volunteers ({filteredMembers.length})</h2>
+                      <p className="text-xs text-neutral-muted">Volunteers registered under {org.organisation_name}. Phone and email are kept private.</p>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={e => setSearch(e.target.value)}
+                      placeholder="Search name, TNV ID, district…"
+                      aria-label="Search volunteers"
+                      className="min-h-tap rounded-xl border border-neutral-300 px-3.5 text-sm focus:border-brand-green focus:outline-none"
+                    />
+                    <select
+                      value={statusFilter}
+                      onChange={e => setStatusFilter(e.target.value)}
+                      aria-label="Filter by status"
+                      className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
                     >
-                      View Public Portfolio ↗
-                    </Link>
+                      <option value="all">All Statuses</option>
+                      <option value="active">Active Only</option>
+                      <option value="pending">Pending Only</option>
+                    </select>
+                    <select
+                      value={wingFilter}
+                      onChange={e => setWingFilter(e.target.value)}
+                      aria-label="Filter by wing"
+                      className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
+                    >
+                      <option value="all">All Wings</option>
+                      {wings.map(w => <option key={w} value={w}>{w}</option>)}
+                    </select>
+                    <select
+                      value={sortBy}
+                      onChange={e => setSortBy(e.target.value)}
+                      aria-label="Sort volunteers"
+                      className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
+                    >
+                      <option value="newest">Newest First</option>
+                      <option value="points">Highest Points</option>
+                      <option value="name">Name (A–Z)</option>
+                    </select>
+                  </div>
+
+                  {filteredMembers.length === 0 ? (
+                    <p className="py-12 text-center text-sm text-neutral-500">No volunteers match your filters.</p>
+                  ) : (
+                    <ul className="divide-y divide-neutral-100">
+                      {filteredMembers.map(renderMemberRow)}
+                    </ul>
+                  )}
+                </section>
+              )}
+
+              {/* ORGANISATION PROFILE TAB */}
+              {activeTab === 'profile' && (
+                <div className="space-y-6">
+                  <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-brand-green-tint/80 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="font-display text-lg font-bold text-brand-green-dark">Application &amp; Status</h2>
+                        <p className="text-sm text-neutral-700 mt-0.5">{status.text}</p>
+                      </div>
+                      {portfolioUrl && (
+                        <Link to={portfolioUrl} className="btn-outline min-h-tap px-4 text-xs font-bold">
+                          Open Public Portfolio ↗
+                        </Link>
+                      )}
+                    </div>
+                    {org.remarks && (
+                      <p className="rounded-xl bg-neutral-bg p-3 text-sm text-neutral-700">
+                        <strong>Note from TNV:</strong> {org.remarks}
+                      </p>
+                    )}
+                  </section>
+
+                  <div className="grid gap-6 md:grid-cols-3">
+                    <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-200 space-y-3">
+                      <h3 className="font-display text-base font-bold text-brand-green-dark">Organisation Details</h3>
+                      <dl className="grid gap-2.5">
+                        <InfoItem label="Category" value={org.category} />
+                        <InfoItem label="Registration No." value={org.reg_number} />
+                        <InfoItem label="Year Established" value={org.starting_year} />
+                        <InfoItem label="Volunteer Strength" value={org.volunteer_strength} />
+                        <InfoItem label="Website" value={org.website} />
+                        <InfoItem label="Applied On" value={formatDate(org.created_at)} />
+                      </dl>
+                    </section>
+
+                    <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-200 space-y-3">
+                      <h3 className="font-display text-base font-bold text-brand-green-dark">Location &amp; Address</h3>
+                      <dl className="grid gap-2.5">
+                        <InfoItem label="Address" value={org.address} />
+                        <InfoItem label="City & PIN" value={[org.city, org.pincode].filter(Boolean).join(' - ')} />
+                        <InfoItem label="District" value={org.district_name} />
+                        <InfoItem label="Chennai Zone / Ward" value={org.zone_name ? `${org.zone_name}${org.ward ? ` · Ward ${org.ward}` : ''}` : null} />
+                        <InfoItem label="Constituency / Panchayat" value={[org.assembly_constituency, org.panchayat].filter(Boolean).join(' · ')} />
+                      </dl>
+                    </section>
+
+                    <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-200 space-y-3">
+                      <h3 className="font-display text-base font-bold text-brand-green-dark">Contacts &amp; Leadership</h3>
+                      <dl className="grid gap-2.5">
+                        <InfoItem label="Organisation Email" value={org.org_email} />
+                        <InfoItem label="Organisation Phone" value={org.org_phone} />
+                        <InfoItem label="Chairperson" value={org.chairperson_name} />
+                        <InfoItem label="Point of Contact" value={[org.poc_name, org.poc_designation, org.poc_phone].filter(Boolean).join(' · ')} />
+                        <InfoItem label="Nodal Person" value={[org.nodal_name, org.nodal_designation, org.nodal_phone].filter(Boolean).join(' · ')} />
+                      </dl>
+                    </section>
+                  </div>
+
+                  {(org.interests?.length > 0 || org.proposal) && (
+                    <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-neutral-200 space-y-4">
+                      {Array.isArray(org.interests) && org.interests.length > 0 && (
+                        <div>
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500">Areas of Collaboration</h3>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {org.interests.map(tag => (
+                              <span key={tag} className="rounded-full bg-brand-green-tint px-3 py-1 text-xs font-semibold text-brand-green-dark">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {org.proposal && (
+                        <div>
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500">Proposed Initiative</h3>
+                          <p className="mt-1.5 whitespace-pre-line text-sm text-neutral-ink">{org.proposal}</p>
+                        </div>
+                      )}
+                    </section>
                   )}
                 </div>
-              </div>
-            </section>
-
-            <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-brand-green-tint/80 sm:p-6">
-              <h2 className="font-display text-base font-bold text-brand-green-dark">Application</h2>
-              <p className="mt-1 text-sm text-neutral-700">{status.text}</p>
-              {org.remarks && (
-                <p className="mt-3 rounded-lg bg-neutral-bg p-3 text-sm text-neutral-700"><strong>Note from TNV:</strong> {org.remarks}</p>
               )}
-              <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-                {[
-                  ['Organisation email', org.org_email],
-                  ['Organisation phone', org.org_phone],
-                  ['Point of contact', [org.poc_name, org.poc_designation].filter(Boolean).join(', ')],
-                  ['Contact mobile', org.poc_phone],
-                  ['Applied on', formatDate(org.created_at)]
-                ].filter(([, v]) => v).map(([k, v]) => (
-                  <div key={k} className="min-w-0">
-                    <dt className="text-xs font-semibold uppercase tracking-wider text-neutral-500">{k}</dt>
-                    <dd className="break-words font-medium text-neutral-ink">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
 
-            <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-brand-green-tint/80 sm:p-6">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-display text-base font-bold text-brand-green-dark">Our volunteers ({state.members.length})</h2>
-              </div>
-              <p className="mt-1 text-sm text-neutral-muted">Volunteers who chose your organisation when they registered with TNV.</p>
-              {state.members.length === 0 ? (
-                <p className="py-10 text-center text-sm text-neutral-500">No volunteers have joined through your organisation yet.</p>
-              ) : (
-                <ul className="mt-4 divide-y divide-neutral-100">
-                  {state.members.map(m => (
-                    <li key={m.id} className="flex items-center gap-3 py-3">
-                      <div className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-green-tint text-sm font-bold text-brand-green-dark">
-                        {m.photo_path ? <img src={m.photo_path} alt="" className="h-full w-full object-cover" /> : (m.full_name || 'V').charAt(0).toUpperCase()}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        {m.status === 'approved' && m.tnv_id ? (
-                          <Link to={portfolioPath(m.full_name, m.tnv_id)} className="block truncate text-sm font-bold text-brand-green-dark hover:underline">{m.full_name}</Link>
-                        ) : (
-                          <p className="truncate text-sm font-bold text-neutral-ink">{m.full_name}</p>
-                        )}
-                        <p className="truncate text-xs text-neutral-muted">
-                          {[m.district_name, m.tnv_id, m.created_at ? `Joined ${formatDate(m.created_at)}` : ''].filter(Boolean).join(' · ')}
-                        </p>
-                      </div>
-                      <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-bold ${m.status === 'approved' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
-                        {m.status === 'approved' ? 'Active' : 'Pending'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+              {/* MEMBERSHIP & FEE TAB */}
+              {activeTab === 'membership' && showMembership && (
+                <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-brand-green-tint/80 space-y-4 max-w-xl">
+                  <h2 className="font-display text-lg font-bold text-brand-green-dark">Organisation Membership Fee</h2>
+                  <p className="text-sm text-neutral-700">
+                    Status:{' '}
+                    <strong className={feePaid ? 'text-emerald-700' : feePendingVerify ? 'text-amber-700' : 'text-rose-700'}>
+                      {feePaid ? 'Paid & Verified' : feePendingVerify ? 'Payment Proof Pending Verification' : 'Payment Pending (₹365)'}
+                    </strong>
+                  </p>
+                  {!feePaid && !feePendingVerify && (
+                    <Link
+                      to="/register/payment"
+                      state={{ account: 'organisation', profile: getCurrentUser()?.profile }}
+                      className="btn-register min-h-tap inline-flex items-center px-5 text-sm font-bold"
+                    >
+                      Pay ₹365 Now
+                    </Link>
+                  )}
+                </section>
               )}
-            </section>
-          </>
-        )}
-      </main>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
