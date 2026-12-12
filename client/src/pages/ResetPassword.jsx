@@ -1,17 +1,25 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '../lib/api.js';
 
 export default function ResetPassword() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token') || '';
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
+    if (!token) {
+      setError('Reset link is missing or invalid. Please request a new password reset.');
+      return;
+    }
 
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.');
@@ -24,11 +32,17 @@ export default function ResetPassword() {
     }
 
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
-      setSuccess(true);
-      setTimeout(() => navigate('/login'), 2000);
-    }, 800);
+    const res = await api('/api/auth/reset-password', {
+      method: 'POST',
+      body: { token, password }
+    });
+    setLoading(false);
+    if (!res.ok) {
+      setError(res.data?.error || 'Failed to update password. Please request a new reset link.');
+      return;
+    }
+    setSuccess(true);
+    setTimeout(() => navigate('/login'), 2000);
   };
 
   return (

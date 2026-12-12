@@ -1213,6 +1213,39 @@ async function saveSupabaseSnapshot(actionKind, detailData) {
   }
 }
 
+async function resolveUserForReset(identifier) {
+  const id = String(identifier || '').trim();
+  if (!id) return null;
+  let email = id.includes('@') ? id.toLowerCase() : null;
+  if (!email) {
+    const emailRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/login_email_for`, {
+      method: 'POST',
+      headers: getAnonHeaders(),
+      body: JSON.stringify({ username: id })
+    });
+    if (emailRes.ok) email = await emailRes.json();
+  }
+  if (!email) return null;
+  const profRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/profiles?email=eq.${encodeURIComponent(email)}&select=id,email,full_name,blocked&limit=1`,
+    { headers: getServiceHeaders() }
+  );
+  if (!profRes.ok) return null;
+  const rows = await profRes.json();
+  const row = Array.isArray(rows) ? rows[0] : null;
+  return row && !row.blocked ? row : null;
+}
+
+async function updateUserPassword(userId, newPassword) {
+  if (!userId || !newPassword) return false;
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PUT',
+    headers: getServiceHeaders(),
+    body: JSON.stringify({ password: newPassword })
+  });
+  return res.ok;
+}
+
 module.exports = {
   SECRET_KEY,
   getSupabaseSnapshot,
@@ -1241,6 +1274,8 @@ module.exports = {
   registerUser,
   loginUser,
   refreshSession,
+  resolveUserForReset,
+  updateUserPassword,
   getProfileFromToken,
   getProfileById,
   isProfileBlocked,

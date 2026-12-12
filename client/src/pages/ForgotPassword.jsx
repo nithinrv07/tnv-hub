@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { api } from '../lib/api.js';
 
 export default function ForgotPassword() {
   const [identifier, setIdentifier] = useState('');
@@ -7,18 +8,23 @@ export default function ForgotPassword() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!identifier.trim()) return;
 
     setLoading(true);
     setError('');
 
-    // Simulate recovery lookup
-    setTimeout(() => {
-      setLoading(false);
-      setSubmitted(true);
-    }, 800);
+    const res = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { identifier: identifier.trim() }
+    });
+    setLoading(false);
+    if (!res.ok) {
+      setError(res.data?.error || 'Could not send reset link. Please try again.');
+      return;
+    }
+    setSubmitted(true);
   };
 
   return (

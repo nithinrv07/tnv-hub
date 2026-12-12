@@ -2067,12 +2067,14 @@ async function handleRequest(req, res) {
 
         const eventId = `evt-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
 
-        // Generate scanner credentials on creation if approved/published
-        let scannerUsername = null;
-        let scannerPassword = null;
+        // Use custom scanner credentials if provided; auto-generate when published/ongoing if blank
+        const customScannerUser = String(body.scanner_username || '').trim();
+        const customScannerPass = String(body.scanner_password || '').trim();
+        let scannerUsername = customScannerUser || null;
+        let scannerPassword = customScannerPass || null;
         if (initialStatus === 'Published' || initialStatus === 'Ongoing') {
-          scannerUsername = 'scan_' + eventId.slice(-6).replace(/[^a-zA-Z0-9]/g, 'x');
-          scannerPassword = 'TNV' + Math.floor(100000 + Math.random() * 900000);
+          if (!scannerUsername) scannerUsername = 'scan_' + eventId.slice(-6).replace(/[^a-zA-Z0-9]/g, 'x');
+          if (!scannerPassword) scannerPassword = 'TNV' + Math.floor(100000 + Math.random() * 900000);
         }
 
         const organisersList = organisersForValidation
@@ -2266,9 +2268,15 @@ async function handleRequest(req, res) {
             currentEvent.approved_at = new Date().toISOString();
             currentEvent.approved_by = authUser.full_name || 'Master Admin';
 
-            // Generate scanner credentials if not present
-            if (!currentEvent.scanner_username) {
+            // Use custom credentials if provided, keep existing, or auto-generate
+            if (body.scanner_username && String(body.scanner_username).trim()) {
+              currentEvent.scanner_username = String(body.scanner_username).trim();
+            } else if (!currentEvent.scanner_username) {
               currentEvent.scanner_username = 'scan_' + eventId.slice(-6).replace(/[^a-zA-Z0-9]/g, 'x');
+            }
+            if (body.scanner_password && String(body.scanner_password).trim()) {
+              currentEvent.scanner_password = String(body.scanner_password).trim();
+            } else if (!currentEvent.scanner_password) {
               currentEvent.scanner_password = 'TNV' + Math.floor(100000 + Math.random() * 900000);
             }
 
@@ -3661,6 +3669,12 @@ async function handleRequest(req, res) {
             organisers: nextOrganisers,
             guests: Array.isArray(body.guests) ? body.guests : currentEvent.guests,
             tags: body.tags !== undefined ? (Array.isArray(body.tags) ? body.tags : body.tags.split(',').map(t => t.trim())) : currentEvent.tags,
+            scanner_username: (body.scanner_username !== undefined && String(body.scanner_username).trim())
+              ? String(body.scanner_username).trim()
+              : currentEvent.scanner_username,
+            scanner_password: (body.scanner_password !== undefined && String(body.scanner_password).trim())
+              ? String(body.scanner_password).trim()
+              : currentEvent.scanner_password,
             updated_at: new Date().toISOString()
           };
 
@@ -5694,6 +5708,126 @@ async function handleRequest(req, res) {
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: 'Malformed request: ' + err.message }));
+      }
+    });
+    return;
+  }
+
+  // --- POST /api/auth/forgot-password ---
+  if (req.method === 'POST' && pathname === '/api/auth/forgot-password') {
+    let bodyStr = '';
+    req.on('data', chunk => { bodyStr += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = JSON.parse(bodyStr || '{}');
+        const identifier = String(body.identifier || body.email || body.username || '').trim();
+        if (!identifier) {
+          return sendJson(res, 400, { ok: false, error: 'Username or email is required.' });
+        }
+
+        let target = null;
+        if (supabaseBridge.isConfigured()) {
+          try {
+            target = await supabaseBridge.resolveUserForReset(identifier);
+          } catch (e) {
+            console.warn('Supabase reset lookup error:', e.message);
+          }
+        }
+        if (!target) {
+          const lower = identifier.toLowerCase();
+          const prof = inMemoryProfiles.find(p =>
+            lower.includes('@') ? (p.email || '').toLowerCase() === lower : (p.username || '').toLowerCase() === lower
+          );
+          if (prof && !prof.blocked && prof.email) {
+            target = { id: prof.id, email: prof.email, full_name: prof.full_name, source: 'memory' };
+          }
+        }
+
+        if (target && target.email) {
+          const payload = {
+            id: target.id,
+            email: target.email,
+            source: target.source || 'supabase',
+            exp: Date.now() + 30 * 60 * 1000,
+            jti: crypto.randomBytes(8).toString('hex')
+          };
+          const b64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+          const sig = crypto.createHmac('sha256', SECRET_KEY).update(b64).digest('base64url');
+          const resetToken = `${b64}.${sig}`;
+          const portalBase = emailPortalBaseUrl(req);
+          const resetUrl = `${portalBase}/reset-password?token=${encodeURIComponent(resetToken)}`;
+          const msg = mailTemplates.passwordResetEmail({
+            full_name: target.full_name || 'Volunteer',
+            reset_url: resetUrl,
+            portal_base_url: portalBase
+          });
+          await mailer.send({
+            to: target.email,
+            toName: target.full_name || 'Volunteer',
+            ...msg,
+            kind: 'password_reset'
+          });
+        }
+
+        return sendJson(res, 200, {
+          ok: true,
+          message: 'If an account matches, a password reset link has been sent.'
+        });
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: 'Unable to process password reset request.' });
+      }
+    });
+    return;
+  }
+
+  // --- POST /api/auth/reset-password ---
+  if (req.method === 'POST' && pathname === '/api/auth/reset-password') {
+    let bodyStr = '';
+    req.on('data', chunk => { bodyStr += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = JSON.parse(bodyStr || '{}');
+        const token = String(body.token || '').trim();
+        const newPassword = String(body.password || '');
+        if (!token) return sendJson(res, 400, { ok: false, error: 'Reset token is missing.' });
+        if (newPassword.length < 8) return sendJson(res, 400, { ok: false, error: 'Password must be at least 8 characters long.' });
+
+        const [b64, sig] = token.split('.');
+        if (!b64 || !sig) return sendJson(res, 400, { ok: false, error: 'Invalid reset link.' });
+        const expected = crypto.createHmac('sha256', SECRET_KEY).update(b64).digest('base64url');
+        const sigBuf = Buffer.from(sig);
+        const expBuf = Buffer.from(expected);
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid reset link.' });
+        }
+
+        const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+        if (!payload.exp || Date.now() > payload.exp) {
+          return sendJson(res, 400, { ok: false, error: 'This reset link has expired. Please request a new one.' });
+        }
+
+        // shortcut: in-memory Set prevents replay per instance; add a DB column if strict cross-instance single-use is needed
+        if (!global.__tnvUsedResetTokens) global.__tnvUsedResetTokens = new Set();
+        if (global.__tnvUsedResetTokens.has(payload.jti)) {
+          return sendJson(res, 400, { ok: false, error: 'This reset link has already been used.' });
+        }
+
+        let updated = false;
+        if (payload.source !== 'memory' && supabaseBridge.isConfigured()) {
+          updated = await supabaseBridge.updateUserPassword(payload.id, newPassword);
+        }
+        const memProf = inMemoryProfiles.find(p => p.id === payload.id || (p.email || '').toLowerCase() === String(payload.email || '').toLowerCase());
+        if (memProf) {
+          memProf.password = newPassword;
+          updated = true;
+        }
+        if (!updated) {
+          return sendJson(res, 400, { ok: false, error: 'Unable to update password for this account.' });
+        }
+        global.__tnvUsedResetTokens.add(payload.jti);
+        return sendJson(res, 200, { ok: true, message: 'Password updated successfully.' });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid or expired reset link.' });
       }
     });
     return;

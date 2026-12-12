@@ -2,37 +2,45 @@ import { lazy, Suspense } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import AppShell from './components/AppShell.jsx';
 import Landing from './pages/Landing.jsx';
-import Register from './pages/Register.jsx';
-import Payment from './pages/Payment.jsx';
-import Login from './pages/Login.jsx';
-import ForgotPassword from './pages/ForgotPassword.jsx';
-import ResetPassword from './pages/ResetPassword.jsx';
-import Donate from './pages/Donate.jsx';
-import Events from './pages/Events.jsx';
-import District from './pages/District.jsx';
-import Dashboard from './pages/Dashboard.jsx';
-import NgoPortal from './pages/NgoPortal.jsx';
-import VolunteerPortfolio from './pages/VolunteerPortfolio.jsx';
-import Volunteers from './pages/Volunteers.jsx';
-import Admin from './pages/Admin.jsx';
-import AdminReview from './pages/AdminReview.jsx';
-import ManageQuestions from './pages/ManageQuestions.jsx';
-import Policy from './pages/Policy.jsx';
-import VerifyCertificate from './pages/VerifyCertificate.jsx';
-import VerifyMember from './pages/VerifyMember.jsx';
-import Campaigns from './pages/Campaigns.jsx';
-import Feedback from './pages/Feedback.jsx';
-import VerifyDonationReceipt from './pages/VerifyDonationReceipt.jsx';
-import ScannerDesk from './pages/ScannerDesk.jsx';
-import NotFound from './pages/NotFound.jsx';
-import JoinVolunteer from './pages/JoinVolunteer.jsx';
-import CollaborateInstitution from './pages/CollaborateInstitution.jsx';
+
+const Register = lazy(() => import('./pages/Register.jsx'));
+const Payment = lazy(() => import('./pages/Payment.jsx'));
+const Login = lazy(() => import('./pages/Login.jsx'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword.jsx'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword.jsx'));
+const Donate = lazy(() => import('./pages/Donate.jsx'));
+const Events = lazy(() => import('./pages/Events.jsx'));
+const District = lazy(() => import('./pages/District.jsx'));
+const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
+const NgoPortal = lazy(() => import('./pages/NgoPortal.jsx'));
+const VolunteerPortfolio = lazy(() => import('./pages/VolunteerPortfolio.jsx'));
+const Volunteers = lazy(() => import('./pages/Volunteers.jsx'));
+const Admin = lazy(() => import('./pages/Admin.jsx'));
+const AdminReview = lazy(() => import('./pages/AdminReview.jsx'));
+const ManageQuestions = lazy(() => import('./pages/ManageQuestions.jsx'));
+const Policy = lazy(() => import('./pages/Policy.jsx'));
+const VerifyCertificate = lazy(() => import('./pages/VerifyCertificate.jsx'));
+const VerifyMember = lazy(() => import('./pages/VerifyMember.jsx'));
+const Campaigns = lazy(() => import('./pages/Campaigns.jsx'));
+const Feedback = lazy(() => import('./pages/Feedback.jsx'));
+const VerifyDonationReceipt = lazy(() => import('./pages/VerifyDonationReceipt.jsx'));
+const ScannerDesk = lazy(() => import('./pages/ScannerDesk.jsx'));
+const NotFound = lazy(() => import('./pages/NotFound.jsx'));
+const JoinVolunteer = lazy(() => import('./pages/JoinVolunteer.jsx'));
+const CollaborateInstitution = lazy(() => import('./pages/CollaborateInstitution.jsx'));
 
 const UiKit = import.meta.env.DEV ? lazy(() => import('./pages/dev/UiKit.jsx')) : null;
 
+const PageFallback = (
+  <div className="min-h-[60vh] grid place-items-center text-sm text-neutral-500">
+    Loading…
+  </div>
+);
+
 export default function App() {
   return (
-    <Routes>
+    <Suspense fallback={PageFallback}>
+      <Routes>
       {/* Public / Civic Marketing Shell with TopBar, Brand Header & Footer */}
       <Route element={<AppShell />}>
         <Route path="/" element={<Landing />} />
@@ -87,6 +95,7 @@ export default function App() {
 
       {/* Fallback 404 */}
       <Route path="*" element={<NotFound />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
