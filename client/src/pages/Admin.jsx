@@ -350,12 +350,12 @@ export default function Admin() {
   const location = useLocation();
   const [adminUser, setAdminUser] = useState(() => getCurrentUser());
   const [activeNav, setActiveNav] = useState(() => {
-  const params = new URLSearchParams(location.search);
-  return params.get('nav') || params.get('tab') || location.state?.nav || 'dashboard';
-}); // see NAV_LABELS
+    const params = new URLSearchParams(location.search);
+    return params.get('nav') || params.get('tab') || location.state?.nav || 'dashboard';
+  }); // see NAV_LABELS
 
-const [showAddMember, setShowAddMember] = useState(false);
-const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
+  const [showAddMember, setShowAddMember] = useState(false);
+  const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
   const [memberNotice, setMemberNotice] = useState(() =>
     location.state?.memberAdded ? `${location.state.memberAdded} was added and is waiting under Pending Approval.` : ''
   );
@@ -626,18 +626,18 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
         const rawApplicants = Array.isArray(qRes.data.queue)
           ? qRes.data.queue
           : Array.isArray(qRes.data.applicants)
-          ? qRes.data.applicants
-          : Array.isArray(qRes.data.profiles)
-          ? qRes.data.profiles
-          : Array.isArray(qRes.data)
-          ? qRes.data
-          : [];
+            ? qRes.data.applicants
+            : Array.isArray(qRes.data.profiles)
+              ? qRes.data.profiles
+              : Array.isArray(qRes.data)
+                ? qRes.data
+                : [];
         setApplicants(rawApplicants.filter(isMemberRecord));
 
         console.log(
-  'TNV applicant fields:',
-  rawApplicants[0] ? Object.keys(rawApplicants[0]) : []
-);
+          'TNV applicant fields:',
+          rawApplicants[0] ? Object.keys(rawApplicants[0]) : []
+        );
 
         // Extract call logs if provided or synthesize recent call logs
         const aggregatedCalls = [];
@@ -670,8 +670,8 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
         const qList = Array.isArray(questRes.data.questions)
           ? questRes.data.questions
           : Array.isArray(questRes.data)
-          ? questRes.data
-          : [];
+            ? questRes.data
+            : [];
         setQuestions(qList);
         const activeIds = new Set(qList.filter(q => q && (q.active || q.is_active)).map(q => q.id));
         setActiveQuestionIds(activeIds);
@@ -1244,7 +1244,7 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
     };
   }, [allRecentCallLogs, dashboardDateBounds]);
 
-  
+
   // Call Activity Trend: group available call records by date
   const dashboardCallTrend = useMemo(() => {
     const logs = Array.isArray(allRecentCallLogs)
@@ -1331,36 +1331,36 @@ const [hasOpenedAddMember, setHasOpenedAddMember] = useState(false);
 
 
   // District Coverage: calculated from actual applicant data
-const districtCoverage = useMemo(() => {
-  const list = Array.isArray(applicants) ? applicants : [];
+  const districtCoverage = useMemo(() => {
+    const list = Array.isArray(applicants) ? applicants : [];
 
-  const districtCounts = TN_DISTRICTS.map(district => {
-    const name = typeof district === 'string'
-      ? district
-      : district.name;
+    const districtCounts = TN_DISTRICTS.map(district => {
+      const name = typeof district === 'string'
+        ? district
+        : district.name;
 
-    const count = list.filter(applicant =>
-      applicant &&
-      (applicant.district_name || '').trim().toLowerCase() ===
+      const count = list.filter(applicant =>
+        applicant &&
+        (applicant.district_name || '').trim().toLowerCase() ===
         name.trim().toLowerCase()
+      ).length;
+
+      return { name, count };
+    });
+
+    const activeDistricts = districtCounts.filter(
+      district => district.count > 0
     ).length;
 
-    return { name, count };
-  });
-
-  const activeDistricts = districtCounts.filter(
-    district => district.count > 0
-  ).length;
-
-  return {
-    districts: districtCounts,
-    activeDistricts,
-    totalDistricts: districtCounts.length,
-    weakDistricts: districtCounts.filter(
-      district => district.count <= 2
-    )
-  };
-}, [applicants]);
+    return {
+      districts: districtCounts,
+      activeDistricts,
+      totalDistricts: districtCounts.length,
+      weakDistricts: districtCounts.filter(
+        district => district.count <= 2
+      )
+    };
+  }, [applicants]);
 
 
   // New dashboard panel: applicants requiring attention
@@ -1410,7 +1410,7 @@ const districtCoverage = useMemo(() => {
   }, [applicants, metrics]);
 
 
-  
+
   // Quick Stats: today, this month, and previous month
   const quickStats = useMemo(() => {
     const list = Array.isArray(applicants) ? applicants : [];
@@ -1499,71 +1499,71 @@ const districtCoverage = useMemo(() => {
     );
 
     const blockedThisMonth = countBetween(
-  'blocked_at',
-  monthStart,
-  nextMonthStart
-);
+      'blocked_at',
+      monthStart,
+      nextMonthStart
+    );
 
-const blockedLastMonth = countBetween(
-  'blocked_at',
-  previousMonthStart,
-  monthStart
-);
+    const blockedLastMonth = countBetween(
+      'blocked_at',
+      previousMonthStart,
+      monthStart
+    );
 
-const callsThisMonth = (allRecentCallLogs || []).filter((log) => {
-  if (!log?.created_at) return false;
-  const time = new Date(log.created_at).getTime();
-  return time >= monthStart && time < nextMonthStart;
-}).length;
+    const callsThisMonth = (allRecentCallLogs || []).filter((log) => {
+      if (!log?.created_at) return false;
+      const time = new Date(log.created_at).getTime();
+      return time >= monthStart && time < nextMonthStart;
+    }).length;
 
-const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
-  if (!log?.created_at) return false;
-  const time = new Date(log.created_at).getTime();
-  return time >= previousMonthStart && time < monthStart;
-}).length;
+    const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
+      if (!log?.created_at) return false;
+      const time = new Date(log.created_at).getTime();
+      return time >= previousMonthStart && time < monthStart;
+    }).length;
 
     return {
-  joinedToday: since('created_at', dayStart),
-  joinedThisMonth,
-  joinedLastMonth,
-  approvedThisMonth,
-  approvedLastMonth,
-  paidThisMonth,
-  paidLastMonth,
-  blockedThisMonth,
-  blockedLastMonth,
-  callsThisMonth,
-  callsLastMonth,
-  feesThisMonth: paidThisMonth * MEMBERSHIP_FEE,
-  calledToday: since('latest_call_at', dayStart),
-};
+      joinedToday: since('created_at', dayStart),
+      joinedThisMonth,
+      joinedLastMonth,
+      approvedThisMonth,
+      approvedLastMonth,
+      paidThisMonth,
+      paidLastMonth,
+      blockedThisMonth,
+      blockedLastMonth,
+      callsThisMonth,
+      callsLastMonth,
+      feesThisMonth: paidThisMonth * MEMBERSHIP_FEE,
+      calledToday: since('latest_call_at', dayStart),
+    };
   }, [applicants]);
 
   const getMonthlyChange = (current, previous) => {
-  const difference = current - previous;
+    const difference = current - previous;
 
-  if (difference > 0) {
+    if (difference > 0) {
+      return {
+        arrow: '↑',
+        color: 'text-green-700 bg-green-50',
+        text: `+${difference} this month`,
+      };
+    }
+
+    if (difference < 0) {
+      return {
+        arrow: '↓',
+        color: 'text-red-700 bg-red-50',
+        text: `${difference} this month`,
+      };
+    }
+
     return {
-      arrow: '↑',
-      color: 'text-green-700 bg-green-50',
-      text: `+${difference} this month`,
+      arrow: '→',
+      color: 'text-gray-600 bg-gray-100',
+      text: 'No change',
     };
-  }
-
-  if (difference < 0) {
-    return {
-      arrow: '↓',
-      color: 'text-red-700 bg-red-50',
-      text: `${difference} this month`,
-    };
-  }
-
-  return {
-    arrow: '→',
-    color: 'text-gray-600 bg-gray-100',
-    text: 'No change',
   };
-};
 
   // Registrations and approvals over the last 6 months
   const monthlyRegistrations = useMemo(() => {
@@ -1680,29 +1680,12 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     setDeleteError('');
   };
 
-  const citMembers = useMemo(
-    () => applicants.filter(a => /chennai\s+instit/i.test(`${a.organization_name || ''} ${a.employer_name || ''} ${a.ngo_name || ''}`)),
-    [applicants]
-  );
-
   const handleConfirmDeleteMember = async (e) => {
     e.preventDefault();
     if (!deleteTarget || deleteConfirmText.trim().toLowerCase() !== 'delete') return;
     setDeletingMember(true);
     setDeleteError('');
     try {
-      if (deleteTarget.bulkCit) {
-        const deletedIds = new Set();
-        for (const m of deleteTarget.members) {
-          const res = await deleteMember(m.id);
-          if (res.ok) deletedIds.add(m.id);
-        }
-        setApplicants(list => list.filter(a => !deletedIds.has(a.id)));
-        if (selectedApplicant && deletedIds.has(selectedApplicant.id)) setSelectedApplicant(null);
-        setDeleteTarget(null);
-        setDeleteConfirmText('');
-        return;
-      }
       const res = await deleteMember(deleteTarget.id);
       if (!res.ok) {
         setDeleteError(res.data?.error || 'Could not delete member. Please try again.');
@@ -1788,9 +1771,9 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
         name,
         count: list.filter(app =>
           (app.district_name || '').trim().toLowerCase() ===
-            name.trim().toLowerCase() &&
+          name.trim().toLowerCase() &&
           (app.status || app.application_status || '').toLowerCase() ===
-            'approved'
+          'approved'
         ).length
       };
     }).sort((a, b) => a.count - b.count);
@@ -1963,48 +1946,48 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
   }, [collab.items, applicants]);
 
 
-const handleExportMembers = () => {
-  const headers = [
-    'Name',
-    'Username',
-    'Phone',
-    'Email',
-    'TNV ID',
-    'District',
-    'Status',
-  ];
+  const handleExportMembers = () => {
+    const headers = [
+      'Name',
+      'Username',
+      'Phone',
+      'Email',
+      'TNV ID',
+      'District',
+      'Status',
+    ];
 
-  const rows = filteredApplicants.map((app) => [
-    app.full_name,
-    app.username,
-    app.phone,
-    app.email,
-    app.tnv_id,
-    app.district_name,
-    app.status,
-  ]);
+    const rows = filteredApplicants.map((app) => [
+      app.full_name,
+      app.username,
+      app.phone,
+      app.email,
+      app.tnv_id,
+      app.district_name,
+      app.status,
+    ]);
 
-  const csv = [headers, ...rows]
-    .map((row) =>
-      row
-        .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
-        .join(',')
-    )
-    .join('\n');
+    const csv = [headers, ...rows]
+      .map((row) =>
+        row
+          .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
+          .join(',')
+      )
+      .join('\n');
 
-  const blob = new Blob([csv], {
-    type: 'text/csv;charset=utf-8;',
-  });
+    const blob = new Blob([csv], {
+      type: 'text/csv;charset=utf-8;',
+    });
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
 
-  link.href = url;
-  link.download = 'tnv-members.csv';
-  link.click();
+    link.href = url;
+    link.download = 'tnv-members.csv';
+    link.click();
 
-  URL.revokeObjectURL(url);
-};
+    URL.revokeObjectURL(url);
+  };
 
   // Time-aware greeting
   const greetingText = useMemo(() => {
@@ -2033,11 +2016,10 @@ const handleExportMembers = () => {
     { id: 'members-blocked', label: 'Blocked Members', icon: 'ban', count: metrics.blockedCount }
   ];
 
-  const navItemClass = (active) => `w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-    active
-      ? 'bg-brand-green text-white shadow-md ring-1 ring-brand-yellow/30 font-bold'
-      : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
-  }`;
+  const navItemClass = (active) => `w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${active
+    ? 'bg-brand-green text-white shadow-md ring-1 ring-brand-yellow/30 font-bold'
+    : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
+    }`;
   const navBadgeClass = (active) => `text-[0.625rem] px-2 py-0.5 rounded-full font-extrabold ${active ? 'bg-brand-yellow text-neutral-900' : 'bg-emerald-500/20 text-emerald-200'}`;
 
   const soonKey = activeNav.startsWith('soon-') ? activeNav.split('-')[1] : null;
@@ -2171,9 +2153,8 @@ const handleExportMembers = () => {
       {/* 1. LEFT SIDEBAR (TNV Civic Forest Green Style)       */}
       {/* ==================================================== */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-72 h-full bg-brand-green-dark text-slate-200 flex flex-col border-r border-emerald-950/60 transition-transform duration-300 md:relative md:translate-x-0 shrink-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-0 max-md:-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-50 w-72 h-full bg-brand-green-dark text-slate-200 flex flex-col border-r border-emerald-950/60 transition-transform duration-300 md:relative md:translate-x-0 shrink-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-0 max-md:-translate-x-full'
+          }`}
       >
         {/* Brand Header */}
         <div className="p-5 border-b border-emerald-950/60 flex items-center justify-between shrink-0">
@@ -2242,11 +2223,10 @@ const handleExportMembers = () => {
               <button
                 type="button"
                 onClick={() => openNav('dashboard')}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                  activeNav === 'dashboard'
-                    ? 'bg-brand-green text-white shadow-md ring-1 ring-brand-yellow/30 font-bold'
-                    : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
-                }`}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${activeNav === 'dashboard'
+                  ? 'bg-brand-green text-white shadow-md ring-1 ring-brand-yellow/30 font-bold'
+                  : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
+                  }`}
               >
                 <div className="flex items-center gap-2.5">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2286,9 +2266,8 @@ const handleExportMembers = () => {
                         type="button"
                         onClick={() => setOpenMenus(m => ({ ...m, [menu.id]: !m[menu.id] }))}
                         aria-expanded={open}
-                        className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                          holdsActive ? 'bg-white/10 text-white' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
-                        }`}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${holdsActive ? 'bg-white/10 text-white' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
+                          }`}
                       >
                         <span className="flex items-center gap-2.5 min-w-0">
                           <StatIcon name={menu.icon} className="w-4 h-4 shrink-0" />
@@ -2305,13 +2284,12 @@ const handleExportMembers = () => {
                       {open && (
                         <div className="mt-1 mb-2 ml-5 pl-3 border-l border-emerald-800/80 space-y-0.5">
                           {menu.items.map(item => {
-                          const active = showAddMember
-  ? item.id === 'add-member'
-  : item.id === activeNav &&
-    (!item.tab || item.tab === birthdayTab);
-                            const cls = `w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs transition-all ${
-                              active ? 'bg-brand-green text-white font-bold shadow-sm' : 'text-emerald-100/70 hover:bg-white/10 hover:text-white'
-                            }`;
+                            const active = showAddMember
+                              ? item.id === 'add-member'
+                              : item.id === activeNav &&
+                              (!item.tab || item.tab === birthdayTab);
+                            const cls = `w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs transition-all ${active ? 'bg-brand-green text-white font-bold shadow-sm' : 'text-emerald-100/70 hover:bg-white/10 hover:text-white'
+                              }`;
                             const label = (
                               <span className="flex items-center gap-2.5 min-w-0">
                                 <span className="w-1 h-1 rounded-full bg-current opacity-60 shrink-0" />
@@ -2326,20 +2304,20 @@ const handleExportMembers = () => {
                               <button
                                 key={item.label}
                                 type="button"
-                              onClick={() => {
-  if (item.id === 'add-member') {
-    setHasOpenedAddMember(true);
-    setShowAddMember(true);
-    setSidebarOpen(false);
-    setActiveNav('add-member');
-    return;
-  }
+                                onClick={() => {
+                                  if (item.id === 'add-member') {
+                                    setHasOpenedAddMember(true);
+                                    setShowAddMember(true);
+                                    setSidebarOpen(false);
+                                    setActiveNav('add-member');
+                                    return;
+                                  }
 
-  setShowAddMember(false);
+                                  setShowAddMember(false);
 
-  if (item.tab) setBirthdayTab(item.tab);
-  openNav(item.id);
-}}
+                                  if (item.tab) setBirthdayTab(item.tab);
+                                  openNav(item.id);
+                                }}
                                 className={cls}
                               >
                                 {label}
@@ -2431,21 +2409,21 @@ const handleExportMembers = () => {
           <div className="flex items-center gap-3">
             {/* Quick Log Call: only where screening calls happen */}
             {(activeNav === 'dashboard' || showCallColumns) && (
-            <button
-              type="button"
-              onClick={() => {
-                if (applicants.length > 0) {
-                  const candidate = applicants.find(a => a.status === 'pending') || applicants[0];
-                  handleOpenCallModal(candidate);
-                }
-              }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-brand-green text-white hover:bg-brand-green-dark shadow-sm transition-all"
-            >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-              </svg>
-              <span>Quick Log Call</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (applicants.length > 0) {
+                    const candidate = applicants.find(a => a.status === 'pending') || applicants[0];
+                    handleOpenCallModal(candidate);
+                  }
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-brand-green text-white hover:bg-brand-green-dark shadow-sm transition-all"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                </svg>
+                <span>Quick Log Call</span>
+              </button>
             )}
 
             <button
@@ -2464,47 +2442,47 @@ const handleExportMembers = () => {
         {/* Dashboard Body Container */}
         <div className="p-4 sm:p-8 space-y-6">
           {activeNav === 'dashboard' && (
-  <>
-    {/* Greeting Banner */}
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div>
-        <p lang="ta" className="text-lg font-bold text-brand-green">{greetingText.ta}, {getAdminFirstName(adminUser)}</p>
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-brand-green-dark tracking-tight font-display">
-          {greetingText.en}, {getAdminFirstName(adminUser)}
-        </h2>
-        <p className="text-sm text-neutral-muted mt-0.5">
-          Here's what's happening across Tamil Nadu Volunteers verification and interview pipelines today.
-        </p>
-      </div>
+            <>
+              {/* Greeting Banner */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p lang="ta" className="text-lg font-bold text-brand-green">{greetingText.ta}, {getAdminFirstName(adminUser)}</p>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-brand-green-dark tracking-tight font-display">
+                    {greetingText.en}, {getAdminFirstName(adminUser)}
+                  </h2>
+                  <p className="text-sm text-neutral-muted mt-0.5">
+                    Here's what's happening across Tamil Nadu Volunteers verification and interview pipelines today.
+                  </p>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {/* The admin's own ID card and appointment letter (Master Admin included) */}
-              {myDocumentId && (
-                <>
-                  <a
-                    href={`/api/id-card/${encodeURIComponent(myDocumentId)}.pdf?t=${encodeURIComponent(getToken() || '')}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-white text-brand-green-dark border border-brand-green/40 hover:bg-brand-green-tint"
-                  >
-                    <StatIcon name="idcard" className="w-3.5 h-3.5" />
-                    My ID Card
-                  </a>
-                  <a
-                    href={`/api/appointment/${encodeURIComponent(myDocumentId)}.pdf?t=${encodeURIComponent(getToken() || '')}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-white text-brand-green-dark border border-brand-green/40 hover:bg-brand-green-tint"
-                  >
-                    <StatIcon name="document" className="w-3.5 h-3.5" />
-                    Appointment Letter
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-  </>
-)}
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* The admin's own ID card and appointment letter (Master Admin included) */}
+                  {myDocumentId && (
+                    <>
+                      <a
+                        href={`/api/id-card/${encodeURIComponent(myDocumentId)}.pdf?t=${encodeURIComponent(getToken() || '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-white text-brand-green-dark border border-brand-green/40 hover:bg-brand-green-tint"
+                      >
+                        <StatIcon name="idcard" className="w-3.5 h-3.5" />
+                        My ID Card
+                      </a>
+                      <a
+                        href={`/api/appointment/${encodeURIComponent(myDocumentId)}.pdf?t=${encodeURIComponent(getToken() || '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-white text-brand-green-dark border border-brand-green/40 hover:bg-brand-green-tint"
+                      >
+                        <StatIcon name="document" className="w-3.5 h-3.5" />
+                        Appointment Letter
+                      </a>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
 
           {sessionExpired && (
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 px-5 py-4 text-sm text-rose-900 shadow-sm">
@@ -2778,218 +2756,217 @@ const handleExportMembers = () => {
           )}
 
 
-                    {/* NEW: Dashboard Date Filter */}
-                    {activeNav === 'dashboard' && (
-                    <section className="mt-6 rounded-2xl border border-brand-green-tint bg-white p-4 shadow-sm sm:p-5">
-                      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                        <div>
-                          <h2 className="font-display text-lg font-bold text-neutral-ink">
-                            Dashboard Overview
-                          </h2>
-                          <p className="mt-1 text-sm text-neutral-muted">
-                            Choose a period for the new dashboard insights.
-                          </p>
-                        </div>
+          {/* NEW: Dashboard Date Filter */}
+          {activeNav === 'dashboard' && (
+            <section className="mt-6 rounded-2xl border border-brand-green-tint bg-white p-4 shadow-sm sm:p-5">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-neutral-ink">
+                    Dashboard Overview
+                  </h2>
+                  <p className="mt-1 text-sm text-neutral-muted">
+                    Choose a period for the new dashboard insights.
+                  </p>
+                </div>
 
-                        <div className="flex flex-wrap gap-2">
-                          {[
-                            { label: 'Today', value: 'today' },
-                            { label: 'Last 7 Days', value: '7days' },
-                            { label: 'Last 30 Days', value: '30days' },
-                            { label: 'Custom', value: 'custom' }
-                          ].map(option => (
-                            <button
-                              key={option.value}
-                              type="button"
-                              onClick={() => setDashboardDateRange(option.value)}
-                              className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${
-                                dashboardDateRange === option.value
-                                  ? 'border-brand-green bg-brand-green text-white'
-                                  : 'border-brand-green-tint bg-white text-brand-green hover:bg-brand-green-tint'
-                              }`}
-                            >
-                              {option.label}
-                            </button>
-                          ))}
-                        </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { label: 'Today', value: 'today' },
+                    { label: 'Last 7 Days', value: '7days' },
+                    { label: 'Last 30 Days', value: '30days' },
+                    { label: 'Custom', value: 'custom' }
+                  ].map(option => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setDashboardDateRange(option.value)}
+                      className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${dashboardDateRange === option.value
+                        ? 'border-brand-green bg-brand-green text-white'
+                        : 'border-brand-green-tint bg-white text-brand-green hover:bg-brand-green-tint'
+                        }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {dashboardDateRange === 'custom' && (
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:max-w-xl sm:grid-cols-2">
+                  <label className="text-sm font-semibold text-neutral-ink">
+                    Start date
+                    <input
+                      type="date"
+                      value={dashboardCustomStart}
+                      onChange={event => setDashboardCustomStart(event.target.value)}
+                      max={dashboardCustomEnd || undefined}
+                      className="mt-1 min-h-11 w-full rounded-lg border border-brand-green-tint bg-white px-3 text-sm"
+                    />
+                  </label>
+                  <label className="text-sm font-semibold text-neutral-ink">
+                    End date
+                    <input
+                      type="date"
+                      value={dashboardCustomEnd}
+                      min={dashboardCustomStart || undefined}
+                      onChange={event => setDashboardCustomEnd(event.target.value)}
+                      className="mt-1 min-h-11 w-full rounded-lg border border-brand-green-tint bg-white px-3 text-sm"
+                    />
+                  </label>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* NEW: Date-filtered call insights */}
+          {activeNav === 'dashboard' && (
+            <section className="mt-6">
+              <div className="mb-4">
+                <h2 className="font-display text-lg font-bold text-neutral-ink">
+                  Call Activity Insights
+                </h2>
+                <p className="mt-1 text-sm text-neutral-muted">
+                  Latest recorded call activity within your selected period.
+                </p>
+              </div>
+
+              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-100 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  { label: 'Call Activities', value: dashboardCallInsights.totalCalls, description: 'Latest call records', color: 'text-brand-green' },
+                  { label: 'Candidates Attended', value: dashboardCallInsights.attending, description: 'Marked as attending', color: 'text-brand-green' },
+                  { label: 'No Answer', value: dashboardCallInsights.noAnswer, description: 'Unanswered attempts', color: 'text-status-no-answer' },
+                  { label: 'Declined', value: dashboardCallInsights.declined, description: 'Not attending', color: 'text-neutral-muted' }
+                ].map(card => (
+                  <div key={card.label} className="min-w-0 bg-white px-4 py-4 sm:px-5">
+                    <dt className="text-xs font-semibold text-neutral-600">{card.label}</dt>
+                    <dd className={`mt-1 font-display text-2xl font-bold ${card.color}`}>{card.value}</dd>
+                    <dd className="mt-0.5 text-[0.6875rem] text-neutral-muted">{card.description}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+
+
+          {/* Call Activity Trend */}
+          {activeNav === 'dashboard' && (
+            <section className="mt-6 rounded-2xl border border-brand-green-tint bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-6">
+                <h2 className="font-display text-lg font-bold text-neutral-ink">
+                  Call Activity Trend
+                </h2>
+                <p className="mt-1 text-sm text-neutral-muted">
+                  Latest recorded call outcomes across your selected date range.
+                </p>
+              </div>
+
+              {dashboardCallTrend.length === 0 ? (
+                <p className="py-8 text-center text-sm text-neutral-muted">
+                  No call activity available for this period.
+                </p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap gap-4 mb-5 text-xs text-neutral-muted">
+                    {[
+                      { label: 'Attending', color: 'bg-emerald-500' },
+                      { label: 'No answer', color: 'bg-amber-500' },
+                      { label: 'Declined', color: 'bg-rose-500' }
+                    ].map(item => (
+                      <div key={item.label} className="flex items-center gap-2">
+                        <span className={`h-2.5 w-2.5 rounded-sm ${item.color}`} />
+                        {item.label}
                       </div>
+                    ))}
+                  </div>
 
-                      {dashboardDateRange === 'custom' && (
-                        <div className="mt-4 grid grid-cols-1 gap-3 sm:max-w-xl sm:grid-cols-2">
-                          <label className="text-sm font-semibold text-neutral-ink">
-                            Start date
-                            <input
-                              type="date"
-                              value={dashboardCustomStart}
-                              onChange={event => setDashboardCustomStart(event.target.value)}
-                              max={dashboardCustomEnd || undefined}
-                              className="mt-1 min-h-11 w-full rounded-lg border border-brand-green-tint bg-white px-3 text-sm"
-                            />
-                          </label>
-                          <label className="text-sm font-semibold text-neutral-ink">
-                            End date
-                            <input
-                              type="date"
-                              value={dashboardCustomEnd}
-                              min={dashboardCustomStart || undefined}
-                              onChange={event => setDashboardCustomEnd(event.target.value)}
-                              className="mt-1 min-h-11 w-full rounded-lg border border-brand-green-tint bg-white px-3 text-sm"
-                            />
-                          </label>
+                  <div className="space-y-5">
+                    {dashboardCallTrend.map(bucket => {
+                      const maxValue = Math.max(
+                        1,
+                        ...dashboardCallTrend.map(day => day.total)
+                      );
+
+                      return (
+                        <div key={bucket.start}>
+                          <div className="mb-2 flex items-center justify-between gap-3 text-xs">
+                            <span className="font-semibold text-neutral-700">
+                              {bucket.label}
+                            </span>
+                            <span className="text-neutral-muted">
+                              {bucket.total} record{bucket.total === 1 ? '' : 's'}
+                            </span>
+                          </div>
+
+                          <div
+                            className="flex h-5 w-full overflow-hidden rounded-md bg-neutral-100"
+                            role="img"
+                            aria-label={`${bucket.label}: ${bucket.total} call records`}
+                          >
+                            {[
+                              { value: bucket.attending, color: 'bg-emerald-500' },
+                              { value: bucket.noAnswer, color: 'bg-amber-500' },
+                              { value: bucket.declined, color: 'bg-rose-500' }
+                            ].map((segment, index) => (
+                              <div
+                                key={index}
+                                className={`${segment.color} h-full transition-all`}
+                                style={{
+                                  width: `${(segment.value / maxValue) * 100}%`
+                                }}
+                                title={`${segment.value}`}
+                              />
+                            ))}
+                          </div>
                         </div>
-                      )}
-                    </section>
+                      );
+                    })}
+                  </div>
+
+                  <p className="mt-5 text-xs text-neutral-muted">
+                    Each record represents the latest available call record for an applicant, not necessarily every call attempt.
+                  </p>
+                </>
+              )}
+            </section>
+          )}
+
+
+          {/* Application Conversion Funnel */}
+          {activeNav === 'dashboard' && (
+            <section className="mt-6 mb-6 rounded-2xl border border-brand-green-tint bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-5">
+                <h2 className="font-display text-lg font-bold text-neutral-ink">
+                  Application Conversion Funnel
+                </h2>
+                <p className="mt-1 text-sm text-neutral-muted">
+                  Track applicants from registration through approval.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                {conversionFunnel.map((stage, index) => (
+                  <div key={stage.label} className="rounded-xl border border-brand-green-tint bg-neutral-bg/50 p-4">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-neutral-700">{stage.label}</span>
+                      <span className="text-xs font-bold text-brand-green">{stage.percentage}%</span>
+                    </div>
+                    <div className="text-2xl font-black text-neutral-ink">{stage.count.toLocaleString()}</div>
+                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-200">
+                      <div
+                        className="h-full rounded-full bg-brand-green transition-all"
+                        style={{ width: `${Math.min(stage.percentage, 100)}%` }}
+                      />
+                    </div>
+                    {index > 0 && (
+                      <p className="mt-3 text-xs text-neutral-muted">
+                        {stage.dropOff} fewer than {conversionFunnel[index - 1].label}
+                      </p>
                     )}
-
-                    {/* NEW: Date-filtered call insights */}
-                    {activeNav === 'dashboard' && (
-                      <section className="mt-6">
-                        <div className="mb-4">
-                          <h2 className="font-display text-lg font-bold text-neutral-ink">
-                            Call Activity Insights
-                          </h2>
-                          <p className="mt-1 text-sm text-neutral-muted">
-                            Latest recorded call activity within your selected period.
-                          </p>
-                        </div>
-
-                        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-100 sm:grid-cols-2 xl:grid-cols-4">
-                          {[
-                            { label: 'Call Activities', value: dashboardCallInsights.totalCalls, description: 'Latest call records', color: 'text-brand-green' },
-                            { label: 'Candidates Attended', value: dashboardCallInsights.attending, description: 'Marked as attending', color: 'text-brand-green' },
-                            { label: 'No Answer', value: dashboardCallInsights.noAnswer, description: 'Unanswered attempts', color: 'text-status-no-answer' },
-                            { label: 'Declined', value: dashboardCallInsights.declined, description: 'Not attending', color: 'text-neutral-muted' }
-                          ].map(card => (
-                            <div key={card.label} className="min-w-0 bg-white px-4 py-4 sm:px-5">
-                              <dt className="text-xs font-semibold text-neutral-600">{card.label}</dt>
-                              <dd className={`mt-1 font-display text-2xl font-bold ${card.color}`}>{card.value}</dd>
-                              <dd className="mt-0.5 text-[0.6875rem] text-neutral-muted">{card.description}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </section>
-                    )}
-
-                    
-                    {/* Call Activity Trend */}
-                    {activeNav === 'dashboard' && (
-                      <section className="mt-6 rounded-2xl border border-brand-green-tint bg-white p-5 shadow-sm sm:p-6">
-                        <div className="mb-6">
-                          <h2 className="font-display text-lg font-bold text-neutral-ink">
-                            Call Activity Trend
-                          </h2>
-                          <p className="mt-1 text-sm text-neutral-muted">
-                            Latest recorded call outcomes across your selected date range.
-                          </p>
-                        </div>
-
-                        {dashboardCallTrend.length === 0 ? (
-                          <p className="py-8 text-center text-sm text-neutral-muted">
-                            No call activity available for this period.
-                          </p>
-                        ) : (
-                          <>
-                            <div className="flex flex-wrap gap-4 mb-5 text-xs text-neutral-muted">
-                              {[
-                                { label: 'Attending', color: 'bg-emerald-500' },
-                                { label: 'No answer', color: 'bg-amber-500' },
-                                { label: 'Declined', color: 'bg-rose-500' }
-                              ].map(item => (
-                                <div key={item.label} className="flex items-center gap-2">
-                                  <span className={`h-2.5 w-2.5 rounded-sm ${item.color}`} />
-                                  {item.label}
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className="space-y-5">
-                              {dashboardCallTrend.map(bucket => {
-                                const maxValue = Math.max(
-                                  1,
-                                  ...dashboardCallTrend.map(day => day.total)
-                                );
-
-                                return (
-                                  <div key={bucket.start}>
-                                    <div className="mb-2 flex items-center justify-between gap-3 text-xs">
-                                      <span className="font-semibold text-neutral-700">
-                                        {bucket.label}
-                                      </span>
-                                      <span className="text-neutral-muted">
-                                        {bucket.total} record{bucket.total === 1 ? '' : 's'}
-                                      </span>
-                                    </div>
-
-                                    <div
-                                      className="flex h-5 w-full overflow-hidden rounded-md bg-neutral-100"
-                                      role="img"
-                                      aria-label={`${bucket.label}: ${bucket.total} call records`}
-                                    >
-                                      {[
-                                        { value: bucket.attending, color: 'bg-emerald-500' },
-                                        { value: bucket.noAnswer, color: 'bg-amber-500' },
-                                        { value: bucket.declined, color: 'bg-rose-500' }
-                                      ].map((segment, index) => (
-                                        <div
-                                          key={index}
-                                          className={`${segment.color} h-full transition-all`}
-                                          style={{
-                                            width: `${(segment.value / maxValue) * 100}%`
-                                          }}
-                                          title={`${segment.value}`}
-                                        />
-                                      ))}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-
-                            <p className="mt-5 text-xs text-neutral-muted">
-                              Each record represents the latest available call record for an applicant, not necessarily every call attempt.
-                            </p>
-                          </>
-                        )}
-                      </section>
-                    )}
-
-
-                    {/* Application Conversion Funnel */}
-                    {activeNav === 'dashboard' && (
-                      <section className="mt-6 mb-6 rounded-2xl border border-brand-green-tint bg-white p-5 shadow-sm sm:p-6">
-                        <div className="mb-5">
-                          <h2 className="font-display text-lg font-bold text-neutral-ink">
-                            Application Conversion Funnel
-                          </h2>
-                          <p className="mt-1 text-sm text-neutral-muted">
-                            Track applicants from registration through approval.
-                          </p>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                          {conversionFunnel.map((stage, index) => (
-                            <div key={stage.label} className="rounded-xl border border-brand-green-tint bg-neutral-bg/50 p-4">
-                              <div className="mb-3 flex items-center justify-between gap-2">
-                                <span className="text-sm font-bold text-neutral-700">{stage.label}</span>
-                                <span className="text-xs font-bold text-brand-green">{stage.percentage}%</span>
-                              </div>
-                              <div className="text-2xl font-black text-neutral-ink">{stage.count.toLocaleString()}</div>
-                              <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-200">
-                                <div
-                                  className="h-full rounded-full bg-brand-green transition-all"
-                                  style={{ width: `${Math.min(stage.percentage, 100)}%` }}
-                                />
-                              </div>
-                              {index > 0 && (
-                                <p className="mt-3 text-xs text-neutral-muted">
-                                  {stage.dropOff} fewer than {conversionFunnel[index - 1].label}
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </section>
-                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* NEW: Needs Attention panel */}
           {activeNav === 'dashboard' && (
@@ -3044,222 +3021,220 @@ const handleExportMembers = () => {
           {/* Telecall desk, recent call activity and governance: main dashboard only */}
           {activeNav === 'dashboard' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 items-start">
-            {/* Telecall Operations Desk Card */}
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-brand-green-tint/80">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold text-brand-green-dark text-sm font-display flex items-center gap-2">
-                  <svg className="w-4 h-4 text-brand-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                  </svg>
-                  <span>Telecall Operations Desk</span>
-                </h3>
-                <span className="text-[0.625rem] font-bold text-brand-green-dark bg-brand-green-tint px-2.5 py-0.5 rounded-full border border-brand-green/30">
-                  {metrics.totalCalls} Calls
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-100 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-neutral-700">Candidates Attended</span>
-                  <span className="font-bold text-brand-green bg-brand-green-tint px-2 py-0.5 rounded-full border border-brand-green/20">
-                    {metrics.attendedCount}
+              {/* Telecall Operations Desk Card */}
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-brand-green-tint/80">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="font-bold text-brand-green-dark text-sm font-display flex items-center gap-2">
+                    <svg className="w-4 h-4 text-brand-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                    </svg>
+                    <span>Telecall Operations Desk</span>
+                  </h3>
+                  <span className="text-[0.625rem] font-bold text-brand-green-dark bg-brand-green-tint px-2.5 py-0.5 rounded-full border border-brand-green/30">
+                    {metrics.totalCalls} Calls
                   </span>
                 </div>
 
-                <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-100 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-neutral-700">Unanswered / Switch Off</span>
-                  <span className="font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-full">
-                    {metrics.noAnswerCount}
-                  </span>
-                </div>
-
-                <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-100 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-neutral-700">Declined / Not Attending</span>
-                  <span className="font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">
-                    {metrics.declinedCount}
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-neutral-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (Array.isArray(applicants) && applicants.length > 0) handleOpenCallModal(applicants[0]);
-                  }}
-                  className="w-full py-2.5 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white font-bold text-xs shadow-sm transition-all flex items-center justify-center gap-1.5"
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
-                  </svg>
-                  <span>Log Screening Call</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Recent Call Activity Feed */}
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-brand-green-tint/80">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold text-brand-green-dark text-sm font-display">
-                  Recent Call Activity
-                </h3>
-              </div>
-
-              {allRecentCallLogs.length === 0 ? (
-                <p className="text-xs text-neutral-400 text-center py-6">
-                  No recent call activity logged yet.
-                </p>
-              ) : (
                 <div className="space-y-3">
-                  {allRecentCallLogs.slice(0, 5).map((log, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-xl bg-neutral-50 border border-neutral-100 text-xs hover:border-brand-green-tint transition-colors"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-neutral-900 truncate max-w-[140px]">
-                          {log.candidate_name}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[0.625rem] font-bold ${
-                            log.status === 'Attending'
+                  <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-100 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-neutral-700">Candidates Attended</span>
+                    <span className="font-bold text-brand-green bg-brand-green-tint px-2 py-0.5 rounded-full border border-brand-green/20">
+                      {metrics.attendedCount}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-100 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-neutral-700">Unanswered / Switch Off</span>
+                    <span className="font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-full">
+                      {metrics.noAnswerCount}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-100 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-neutral-700">Declined / Not Attending</span>
+                    <span className="font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">
+                      {metrics.declinedCount}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-neutral-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (Array.isArray(applicants) && applicants.length > 0) handleOpenCallModal(applicants[0]);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white font-bold text-xs shadow-sm transition-all flex items-center justify-center gap-1.5"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
+                    </svg>
+                    <span>Log Screening Call</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Recent Call Activity Feed */}
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-brand-green-tint/80">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="font-bold text-brand-green-dark text-sm font-display">
+                    Recent Call Activity
+                  </h3>
+                </div>
+
+                {allRecentCallLogs.length === 0 ? (
+                  <p className="text-xs text-neutral-400 text-center py-6">
+                    No recent call activity logged yet.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {allRecentCallLogs.slice(0, 5).map((log, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-xl bg-neutral-50 border border-neutral-100 text-xs hover:border-brand-green-tint transition-colors"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-neutral-900 truncate max-w-[140px]">
+                            {log.candidate_name}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[0.625rem] font-bold ${log.status === 'Attending'
                               ? 'bg-emerald-100 text-emerald-800'
                               : log.status === 'No Answer'
-                              ? 'bg-slate-200 text-slate-800'
-                              : 'bg-rose-100 text-rose-800'
-                          }`}
-                        >
-                          {log.status}
-                        </span>
+                                ? 'bg-slate-200 text-slate-800'
+                                : 'bg-rose-100 text-rose-800'
+                              }`}
+                          >
+                            {log.status}
+                          </span>
+                        </div>
+                        <p className="text-neutral-500 text-[0.6875rem] mt-1 line-clamp-1 italic">
+                          "{log.notes}"
+                        </p>
+                        <div className="flex items-center justify-between text-[0.625rem] text-neutral-400 mt-1.5 pt-1 border-t border-neutral-100">
+                          <span>{log.district_name || 'Tamil Nadu'}</span>
+                          <span>{formatSafeTime(log.created_at)}</span>
+                        </div>
                       </div>
-                      <p className="text-neutral-500 text-[0.6875rem] mt-1 line-clamp-1 italic">
-                        "{log.notes}"
-                      </p>
-                      <div className="flex items-center justify-between text-[0.625rem] text-neutral-400 mt-1.5 pt-1 border-t border-neutral-100">
-                        <span>{log.district_name || 'Tamil Nadu'}</span>
-                        <span>{formatSafeTime(log.created_at)}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-            {/* Quick Operational Stats */}
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-brand-green-tint/80">
-              <h3 className="font-bold text-brand-green-dark text-sm font-display mb-3">
-                Governance & Compliance
-              </h3>
-              <div className="space-y-2.5 text-xs">
-                <div className="flex justify-between items-center py-1 border-b border-neutral-100">
-                  <span className="text-neutral-600">Aadhaar Encryption</span>
-                  <span className="font-mono font-bold text-brand-green bg-brand-green-tint px-2 py-0.5 rounded border border-brand-green/20">
-                    AES-256-GCM
-                  </span>
-                </div>
-                <div className="flex justify-between items-center py-1 border-b border-neutral-100">
-                  <span className="text-neutral-600">Active Interview Rubric</span>
-                  <span className="font-bold text-neutral-800 font-mono">
-                    {activeQuestionIds.size} of {questions.length} active
-                  </span>
-                </div>
-                <div className="flex justify-between items-center py-1 border-b border-neutral-100">
-                  <span className="text-neutral-600">Blocked members</span>
-                  <span className="font-bold text-neutral-800">{metrics.blockedCount}</span>
-                </div>
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-neutral-600">Districts covered</span>
-                  <span className="font-bold text-neutral-800">{districtCoverage.activeDistricts} of {districtCoverage.totalDistricts}</span>
+              {/* Quick Operational Stats */}
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-brand-green-tint/80">
+                <h3 className="font-bold text-brand-green-dark text-sm font-display mb-3">
+                  Governance & Compliance
+                </h3>
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex justify-between items-center py-1 border-b border-neutral-100">
+                    <span className="text-neutral-600">Aadhaar Encryption</span>
+                    <span className="font-mono font-bold text-brand-green bg-brand-green-tint px-2 py-0.5 rounded border border-brand-green/20">
+                      AES-256-GCM
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center py-1 border-b border-neutral-100">
+                    <span className="text-neutral-600">Active Interview Rubric</span>
+                    <span className="font-bold text-neutral-800 font-mono">
+                      {activeQuestionIds.size} of {questions.length} active
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center py-1 border-b border-neutral-100">
+                    <span className="text-neutral-600">Blocked members</span>
+                    <span className="font-bold text-neutral-800">{metrics.blockedCount}</span>
+                  </div>
+                  <div className="flex justify-between items-center py-1">
+                    <span className="text-neutral-600">Districts covered</span>
+                    <span className="font-bold text-neutral-800">{districtCoverage.activeDistricts} of {districtCoverage.totalDistricts}</span>
+                  </div>
                 </div>
               </div>
-            </div>
             </div>
           )}
 
 
           {/* NEW FEATURE: District Membership Breakdown (collapsible) */}
           {activeNav === 'dashboard' && (
-<section className="rounded-xl border border-neutral-200 bg-white p-5">
-  <button
-    type="button"
-    onClick={() => setDistrictBreakdownOpen(open => !open)}
-    aria-expanded={districtBreakdownOpen}
-    className="flex w-full items-center justify-between gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green"
-  >
-    <div>
-      <h2 className="font-display text-base font-bold text-neutral-ink">
-        Members by district
-      </h2>
-      <p className="mt-0.5 text-sm text-neutral-muted">
-        Approved members in each of the 38 districts.
-        {' '}
-        {(n => (n ? `${n} district${n === 1 ? ' has' : 's have'} none yet.` : 'Every district has members.'))(districtCounts.filter(d => d.count === 0).length)}
-      </p>
-    </div>
-    <svg
-      className={`h-5 w-5 shrink-0 text-neutral-500 transition-transform ${districtBreakdownOpen ? 'rotate-180' : ''}`}
-      viewBox="0 0 20 20"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.39a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-    </svg>
-  </button>
+            <section className="rounded-xl border border-neutral-200 bg-white p-5">
+              <button
+                type="button"
+                onClick={() => setDistrictBreakdownOpen(open => !open)}
+                aria-expanded={districtBreakdownOpen}
+                className="flex w-full items-center justify-between gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green"
+              >
+                <div>
+                  <h2 className="font-display text-base font-bold text-neutral-ink">
+                    Members by district
+                  </h2>
+                  <p className="mt-0.5 text-sm text-neutral-muted">
+                    Approved members in each of the 38 districts.
+                    {' '}
+                    {(n => (n ? `${n} district${n === 1 ? ' has' : 's have'} none yet.` : 'Every district has members.'))(districtCounts.filter(d => d.count === 0).length)}
+                  </p>
+                </div>
+                <svg
+                  className={`h-5 w-5 shrink-0 text-neutral-500 transition-transform ${districtBreakdownOpen ? 'rotate-180' : ''}`}
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.39a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                </svg>
+              </button>
 
-  {districtBreakdownOpen && (
-  <>
-  <div className="mb-4 mt-4 flex flex-wrap items-center gap-2 border-t border-neutral-100 pt-4">
-    <span className="mr-1 text-sm text-neutral-muted">Export the member list:</span>
-    <button
-      type="button"
-      onClick={exportApplicantsCSV}
-      className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
-    >
-      CSV
-    </button>
+              {districtBreakdownOpen && (
+                <>
+                  <div className="mb-4 mt-4 flex flex-wrap items-center gap-2 border-t border-neutral-100 pt-4">
+                    <span className="mr-1 text-sm text-neutral-muted">Export the member list:</span>
+                    <button
+                      type="button"
+                      onClick={exportApplicantsCSV}
+                      className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
+                    >
+                      CSV
+                    </button>
 
-    <button
-      type="button"
-      onClick={exportApplicantsExcel}
-      className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
-    >
-      Excel
-    </button>
+                    <button
+                      type="button"
+                      onClick={exportApplicantsExcel}
+                      className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
+                    >
+                      Excel
+                    </button>
 
-    <button
-      type="button"
-      onClick={exportApplicantsPDF}
-      className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
-    >
-      PDF
-    </button>
-  </div>
+                    <button
+                      type="button"
+                      onClick={exportApplicantsPDF}
+                      className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
+                    >
+                      PDF
+                    </button>
+                  </div>
 
 
-  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-    {districtCounts.map(({ name, count }) => (
-      <div
-        key={name}
-        className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2"
-      >
-        <span className={`text-sm ${count === 0 ? 'text-neutral-500' : 'font-semibold text-neutral-800'}`}>
-          {name}
-        </span>
-        <span
-          className={`min-w-8 rounded-md px-2 py-0.5 text-center text-sm font-bold tabular-nums ${
-            count === 0
-              ? 'bg-neutral-100 text-neutral-400'
-              : 'bg-brand-green-tint text-brand-green-dark'
-          }`}
-        >
-          {count}
-        </span>
-      </div>
-    ))}
-  </div>
-  </>
-  )}
-</section>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                    {districtCounts.map(({ name, count }) => (
+                      <div
+                        key={name}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2"
+                      >
+                        <span className={`text-sm ${count === 0 ? 'text-neutral-500' : 'font-semibold text-neutral-800'}`}>
+                          {name}
+                        </span>
+                        <span
+                          className={`min-w-8 rounded-md px-2 py-0.5 text-center text-sm font-bold tabular-nums ${count === 0
+                            ? 'bg-neutral-100 text-neutral-400'
+                            : 'bg-brand-green-tint text-brand-green-dark'
+                            }`}
+                        >
+                          {count}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
           )}
 
           {/* ==================================================== */}
@@ -3296,256 +3271,249 @@ const handleExportMembers = () => {
               )}
 
               <div className={questionSet === 'collaboration' ? 'hidden' : 'space-y-6'}>
-              {/* Question Bank Header */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-neutral-200/80">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-brand-green animate-pulse" />
-                    <span className="text-[0.6875rem] font-bold text-brand-green uppercase tracking-wider font-display">
-                      Interview Rubric Governance
-                    </span>
+                {/* Question Bank Header */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-neutral-200/80">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-brand-green animate-pulse" />
+                      <span className="text-[0.6875rem] font-bold text-brand-green uppercase tracking-wider font-display">
+                        Interview Rubric Governance
+                      </span>
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-black text-brand-green-dark font-display mt-1">
+                      Interview Question Bank ({questions.length} Questions)
+                    </h2>
+                    <p className="text-xs text-neutral-muted mt-0.5">
+                      Official bilingual screening rubric. Choose or unchoose questions to activate or deactivate them. Exactly 10 questions are used for candidate interview scoring.
+                    </p>
                   </div>
-                  <h2 className="text-xl sm:text-2xl font-black text-brand-green-dark font-display mt-1">
-                    Interview Question Bank ({questions.length} Questions)
-                  </h2>
-                  <p className="text-xs text-neutral-muted mt-0.5">
-                    Official bilingual screening rubric. Choose or unchoose questions to activate or deactivate them. Exactly 10 questions are used for candidate interview scoring.
-                  </p>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {/* Live Counter Pill */}
-                  <div
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold flex items-center gap-2 border transition-all ${
-                      activeQuestionIds.size === 10
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {/* Live Counter Pill */}
+                    <div
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold flex items-center gap-2 border transition-all ${activeQuestionIds.size === 10
                         ? 'bg-emerald-50 text-emerald-900 border-emerald-300 shadow-xs'
                         : 'bg-amber-50 text-amber-900 border-amber-300'
-                    }`}
-                  >
-                    <span className="font-mono text-sm">{activeQuestionIds.size} / 10 Active</span>
-                    <span>
-                      {activeQuestionIds.size === 10
-                        ? 'âœ“ Standard Rubric (Ready to Save)'
-                        : `(${activeQuestionIds.size < 10 ? `Select ${10 - activeQuestionIds.size} more` : `Unchoose ${activeQuestionIds.size - 10} questions`})`}
-                    </span>
+                        }`}
+                    >
+                      <span className="font-mono text-sm">{activeQuestionIds.size} / 10 Active</span>
+                      <span>
+                        {activeQuestionIds.size === 10
+                          ? 'âœ“ Standard Rubric (Ready to Save)'
+                          : `(${activeQuestionIds.size < 10 ? `Select ${10 - activeQuestionIds.size} more` : `Unchoose ${activeQuestionIds.size - 10} questions`})`}
+                      </span>
+                    </div>
+
+                    {/* Add New Question Button */}
+                    <button
+                      type="button"
+                      onClick={() => setShowAddQuestionModal(true)}
+                      className="px-4 py-2 rounded-xl bg-white border border-brand-green text-brand-green hover:bg-brand-green-tint font-bold text-xs transition-colors shadow-sm flex items-center gap-1.5"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
+                      </svg>
+                      <span>Add Question</span>
+                    </button>
+
+                    {/* Save Active Set Button */}
+                    <button
+                      type="button"
+                      onClick={handleSaveActiveQuestions}
+                      disabled={savingQuestionSet || activeQuestionIds.size === 0}
+                      className="px-4 py-2 rounded-xl bg-brand-yellow hover:bg-yellow-400 text-neutral-900 font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {savingQuestionSet ? (
+                        <span>Saving Active Set...</span>
+                      ) : (
+                        <>
+                          <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                          </svg>
+                          <span>Save Active ({activeQuestionIds.size}) Questions</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-
-                  {/* Add New Question Button */}
-                  <button
-                    type="button"
-                    onClick={() => setShowAddQuestionModal(true)}
-                    className="px-4 py-2 rounded-xl bg-white border border-brand-green text-brand-green hover:bg-brand-green-tint font-bold text-xs transition-colors shadow-sm flex items-center gap-1.5"
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
-                    </svg>
-                    <span>Add Question</span>
-                  </button>
-
-                  {/* Save Active Set Button */}
-                  <button
-                    type="button"
-                    onClick={handleSaveActiveQuestions}
-                    disabled={savingQuestionSet || activeQuestionIds.size === 0}
-                    className="px-4 py-2 rounded-xl bg-brand-yellow hover:bg-yellow-400 text-neutral-900 font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {savingQuestionSet ? (
-                      <span>Saving Active Set...</span>
-                    ) : (
-                      <>
-                        <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                          <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                        </svg>
-                        <span>Save Active ({activeQuestionIds.size}) Questions</span>
-                      </>
-                    )}
-                  </button>
                 </div>
-              </div>
 
-              {/* Feedback Alert */}
-              {questionSetFeedback && (
-                <div
-                  className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between ${
-                    questionSetFeedback.includes('âœ“') || questionSetFeedback.includes('successfully') || questionSetFeedback.includes('updated')
+                {/* Feedback Alert */}
+                {questionSetFeedback && (
+                  <div
+                    className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between ${questionSetFeedback.includes('âœ“') || questionSetFeedback.includes('successfully') || questionSetFeedback.includes('updated')
                       ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                       : 'bg-amber-50 text-amber-900 border-amber-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <svg className="w-4 h-4 shrink-0 text-brand-green" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                    </svg>
-                    <span>{questionSetFeedback}</span>
+                      }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <svg className="w-4 h-4 shrink-0 text-brand-green" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+                      </svg>
+                      <span>{questionSetFeedback}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setQuestionSetFeedback('')}
+                      className="text-neutral-500 hover:text-neutral-900 font-bold ml-3"
+                    >
+                      âœ•
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setQuestionSetFeedback('')}
-                    className="text-neutral-500 hover:text-neutral-900 font-bold ml-3"
-                  >
-                    âœ•
-                  </button>
-                </div>
-              )}
+                )}
 
-              {/* Filter Tabs & Quick Actions Bar */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-neutral-50/80 rounded-xl border border-neutral-200/80">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setQuestionFilterTab('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
-                      questionFilterTab === 'all'
+                {/* Filter Tabs & Quick Actions Bar */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-neutral-50/80 rounded-xl border border-neutral-200/80">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setQuestionFilterTab('all')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${questionFilterTab === 'all'
                         ? 'bg-brand-green text-white shadow-2xs'
                         : 'text-neutral-600 hover:bg-neutral-200/60'
-                    }`}
-                  >
-                    All Questions ({questions.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQuestionFilterTab('active')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 ${
-                      questionFilterTab === 'active'
+                        }`}
+                    >
+                      All Questions ({questions.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestionFilterTab('active')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 ${questionFilterTab === 'active'
                         ? 'bg-brand-green text-white shadow-2xs'
                         : 'text-neutral-600 hover:bg-neutral-200/60'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span>Active ({activeQuestionIds.size})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQuestionFilterTab('inactive')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 ${
-                      questionFilterTab === 'inactive'
+                        }`}
+                    >
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      <span>Active ({activeQuestionIds.size})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestionFilterTab('inactive')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 ${questionFilterTab === 'inactive'
                         ? 'bg-brand-green text-white shadow-2xs'
                         : 'text-neutral-600 hover:bg-neutral-200/60'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-neutral-400" />
-                    <span>Deactivated ({Math.max(0, questions.length - activeQuestionIds.size)})</span>
-                  </button>
+                        }`}
+                    >
+                      <span className="w-2 h-2 rounded-full bg-neutral-400" />
+                      <span>Deactivated ({Math.max(0, questions.length - activeQuestionIds.size)})</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSelectTop10}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold text-brand-green bg-white border border-brand-green/30 hover:bg-brand-green-tint transition-colors"
+                    >
+                      Select Top 10
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearAllActive}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold text-neutral-600 bg-white border border-neutral-300 hover:bg-neutral-100 transition-colors"
+                    >
+                      Deactivate All
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleSelectTop10}
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold text-brand-green bg-white border border-brand-green/30 hover:bg-brand-green-tint transition-colors"
-                  >
-                    Select Top 10
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClearAllActive}
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold text-neutral-600 bg-white border border-neutral-300 hover:bg-neutral-100 transition-colors"
-                  >
-                    Deactivate All
-                  </button>
-                </div>
-              </div>
-
-              {/* Question Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {questions
-                  .filter(q => {
-                    if (questionFilterTab === 'active') return activeQuestionIds.has(q.id);
-                    if (questionFilterTab === 'inactive') return !activeQuestionIds.has(q.id);
-                    return true;
-                  })
-                  .map((q, idx) => {
-                    const isActive = activeQuestionIds.has(q.id);
-                    return (
-                      <div
-                        key={q.id || idx}
-                        className={`p-5 rounded-2xl border transition-all flex flex-col justify-between ${
-                          isActive
+                {/* Question Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {questions
+                    .filter(q => {
+                      if (questionFilterTab === 'active') return activeQuestionIds.has(q.id);
+                      if (questionFilterTab === 'inactive') return !activeQuestionIds.has(q.id);
+                      return true;
+                    })
+                    .map((q, idx) => {
+                      const isActive = activeQuestionIds.has(q.id);
+                      return (
+                        <div
+                          key={q.id || idx}
+                          className={`p-5 rounded-2xl border transition-all flex flex-col justify-between ${isActive
                             ? 'bg-white border-brand-green shadow-sm ring-2 ring-brand-green/20'
                             : 'bg-neutral-50/70 border-neutral-200/80 hover:border-neutral-300'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2 mb-3">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-800">
-                                Q{q.position || idx + 1}
-                              </span>
-                              <span
-                                className={`px-2.5 py-0.5 rounded-full text-[0.6875rem] font-extrabold flex items-center gap-1.5 border ${
-                                  isActive
+                            }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-3">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-800">
+                                  Q{q.position || idx + 1}
+                                </span>
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[0.6875rem] font-extrabold flex items-center gap-1.5 border ${isActive
                                     ? 'bg-brand-green-tint text-brand-green-dark border-brand-green/30'
                                     : 'bg-neutral-200/80 text-neutral-600 border-neutral-300'
-                                }`}
-                              >
-                                <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-brand-green animate-pulse' : 'bg-neutral-400'}`} />
-                                <span>{isActive ? 'Active Rubric' : 'Deactivated'}</span>
-                              </span>
+                                    }`}
+                                >
+                                  <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-brand-green animate-pulse' : 'bg-neutral-400'}`} />
+                                  <span>{isActive ? 'Active Rubric' : 'Deactivated'}</span>
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                {/* Direct Activate / Deactivate Toggle Button */}
+                                {isActive ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeactivateQuestion(q.id)}
+                                    className="px-3 py-1 rounded-lg text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors flex items-center gap-1"
+                                    title="Deactivate this question"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span>Deactivate</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleActivateQuestion(q.id)}
+                                    className="px-3 py-1 rounded-lg text-xs font-bold text-white bg-brand-green hover:bg-brand-green-dark shadow-2xs transition-colors flex items-center gap-1"
+                                    title="Activate this question"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span>Activate</span>
+                                  </button>
+                                )}
+
+                                {/* Delete Question Button */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteQuestion(q.id)}
+                                  className="p-1 text-neutral-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
+                                  title="Delete from Question Bank"
+                                  aria-label={`Delete question ${q.id}`}
+                                >
+                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                  </svg>
+                                </button>
+                              </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5">
-                              {/* Direct Activate / Deactivate Toggle Button */}
-                              {isActive ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeactivateQuestion(q.id)}
-                                  className="px-3 py-1 rounded-lg text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors flex items-center gap-1"
-                                  title="Deactivate this question"
-                                >
-                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                  </svg>
-                                  <span>Deactivate</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleActivateQuestion(q.id)}
-                                  className="px-3 py-1 rounded-lg text-xs font-bold text-white bg-brand-green hover:bg-brand-green-dark shadow-2xs transition-colors flex items-center gap-1"
-                                  title="Activate this question"
-                                >
-                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                  </svg>
-                                  <span>Activate</span>
-                                </button>
-                              )}
-
-                              {/* Delete Question Button */}
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteQuestion(q.id)}
-                                className="p-1 text-neutral-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
-                                title="Delete from Question Bank"
-                                aria-label={`Delete question ${q.id}`}
-                              >
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                </svg>
-                              </button>
+                            <div className="space-y-2">
+                              <div className="font-bold text-neutral-900 text-sm leading-snug">
+                                {q.question_en}
+                              </div>
+                              <div className="font-display font-semibold text-brand-green-dark text-sm leading-relaxed">
+                                {q.question_ta}
+                              </div>
                             </div>
                           </div>
 
-                          <div className="space-y-2">
-                            <div className="font-bold text-neutral-900 text-sm leading-snug">
-                              {q.question_en}
+                          {q.hint && (
+                            <div className="mt-3.5 bg-brand-green-tint/40 border border-brand-green-tint rounded-xl p-2.5 text-xs text-neutral-700">
+                              <span className="font-bold text-brand-green-dark">Evaluator Hint: </span>
+                              <span className="italic">{q.hint}</span>
                             </div>
-                            <div className="font-display font-semibold text-brand-green-dark text-sm leading-relaxed">
-                              {q.question_ta}
-                            </div>
-                          </div>
+                          )}
                         </div>
-
-                        {q.hint && (
-                          <div className="mt-3.5 bg-brand-green-tint/40 border border-brand-green-tint rounded-xl p-2.5 text-xs text-neutral-700">
-                            <span className="font-bold text-brand-green-dark">Evaluator Hint: </span>
-                            <span className="italic">{q.hint}</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-              </div>
+                      );
+                    })}
+                </div>
               </div>
             </div>
           ) : (activeNav === 'crowdfunding' || activeNav.startsWith('crowdfunding') || soonKey === 'crowdfunding') ? (
@@ -3579,20 +3547,20 @@ const handleExportMembers = () => {
                 <StatIcon name={SOON_FEATURES[soonKey].icon} className="w-6 h-6" />
               </div>
               <h3 className="font-bold text-brand-green-dark text-lg font-display">{SOON_FEATURES[soonKey].title}</h3>
-              
-{soonKey === 'settings' && (
-  <div className="mt-4 flex flex-wrap justify-center gap-2">
-    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-brand-green-tint text-brand-green-dark border border-brand-green-tint">
-      <svg className="w-3.5 h-3.5 text-brand-green" fill="currentColor" viewBox="0 0 20 20">
-        <path fillRule="evenodd" d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-      </svg>
-      AES-256 Aadhaar Guard
-    </span>
-    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-brand-yellow-tint text-amber-900 border border-brand-yellow/40">
-      10-Point Score Rubric Active
-    </span>
-  </div>
-)}
+
+              {soonKey === 'settings' && (
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-brand-green-tint text-brand-green-dark border border-brand-green-tint">
+                    <svg className="w-3.5 h-3.5 text-brand-green" fill="currentColor" viewBox="0 0 20 20">
+                      <path fillRule="evenodd" d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                    </svg>
+                    AES-256 Aadhaar Guard
+                  </span>
+                  <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-brand-yellow-tint text-amber-900 border border-brand-yellow/40">
+                    10-Point Score Rubric Active
+                  </span>
+                </div>
+              )}
 
               <span className="inline-block mt-2 px-3 py-1 rounded-full text-xs font-bold bg-brand-yellow-tint text-amber-900 border border-brand-yellow/40">
                 Not set up yet
@@ -3793,12 +3761,11 @@ const handleExportMembers = () => {
                             </td>
                             <td className="py-3 px-3 text-neutral-600">{formatShortDate(a.created_at)}</td>
                             <td className="py-3 px-3">
-                              <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold border ${
-                                pState === 'paid' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : pState === 'pending' ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold border ${pState === 'paid' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : pState === 'pending' ? 'bg-amber-50 text-amber-800 border-amber-200'
                                   : pState === 'rejected' ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-neutral-100 text-neutral-600 border-neutral-200'
-                              }`}>
+                                    : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                                }`}>
                                 {PAYMENT_LABEL[pState][0]}
                               </span>
                               {lastDecision && (
@@ -4047,46 +4014,46 @@ const handleExportMembers = () => {
               </div>
 
               {hasOpenedAddMember && (
-  <div
-    className={`${showAddMember ? 'block' : 'hidden'} mb-6 rounded-2xl border border-brand-green-tint bg-white p-5 shadow-sm`}
-  >   
-    <div className="mb-4 flex items-center justify-between gap-3">
-      <div>
-        <h3 className="text-lg font-bold text-brand-green-dark">
-          Add New Member
-        </h3>
-        <p className="text-sm text-neutral-muted">
-          Register a volunteer on behalf of TNV.
-        </p>
-      </div>
+                <div
+                  className={`${showAddMember ? 'block' : 'hidden'} mb-6 rounded-2xl border border-brand-green-tint bg-white p-5 shadow-sm`}
+                >
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-bold text-brand-green-dark">
+                        Add New Member
+                      </h3>
+                      <p className="text-sm text-neutral-muted">
+                        Register a volunteer on behalf of TNV.
+                      </p>
+                    </div>
 
-      <button
-        type="button"
-        onClick={() => setShowAddMember(false)}
-        className="rounded-lg border px-3 py-2 text-sm font-semibold"
-      >
-        Cancel
-      </button>
-    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMember(false)}
+                      className="rounded-lg border px-3 py-2 text-sm font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
 
-    <Register
-      embeddedAdmin
-      onAdminSuccess={(memberName) => {
-        setShowAddMember(false);
-        setActiveNav('members-all');
-        setSearchQuery('');
-        setFilterDistrict('');
-        setFilterStatus('');
-        setFilterWing('');
-        setFilterCallStatus('');
-        setFilterRegistrationType('');
-        setMemberNotice(
-          `${memberName} was added successfully and is waiting under Pending Approval.`
-        );
-      }}
-    />
-  </div>
-)}
+                  <Register
+                    embeddedAdmin
+                    onAdminSuccess={(memberName) => {
+                      setShowAddMember(false);
+                      setActiveNav('members-all');
+                      setSearchQuery('');
+                      setFilterDistrict('');
+                      setFilterStatus('');
+                      setFilterWing('');
+                      setFilterCallStatus('');
+                      setFilterRegistrationType('');
+                      setMemberNotice(
+                        `${memberName} was added successfully and is waiting under Pending Approval.`
+                      );
+                    }}
+                  />
+                </div>
+              )}
 
               {/* Coloured status tabs */}
               {activeNav.startsWith('members-') && activeNav !== 'members-ngo' && (
@@ -4133,15 +4100,6 @@ const handleExportMembers = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {isMasterAdmin && citMembers.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => openDeleteDialog({ bulkCit: true, count: citMembers.length, members: citMembers })}
-                        className="text-xs font-bold px-3 py-1.5 rounded-lg border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
-                      >
-                        Temp: Delete CIT Members ({citMembers.length})
-                      </button>
-                    )}
                     {activeNav === 'members-ngo' && (
                       <button type="button" onClick={() => openNav('collab-approved')} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-green-tint text-brand-green-dark hover:bg-brand-green-tint">
                         Back to partners
@@ -4243,12 +4201,11 @@ const handleExportMembers = () => {
                                     className="text-left"
                                     title="Call history and new call"
                                   >
-                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold border ${
-                                      callSt === 'Attending' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                        : callSt === 'No Answer' ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-bold border ${callSt === 'Attending' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : callSt === 'No Answer' ? 'bg-blue-50 text-blue-700 border-blue-200'
                                         : callSt === 'Not Attending' ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                        : 'bg-neutral-100 text-neutral-600 border-neutral-200'
-                                    }`}>
+                                          : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                                      }`}>
                                       {callSt}
                                     </span>
                                     <span className="block text-[0.625rem] text-blue-600 mt-0.5 underline">
@@ -4325,9 +4282,8 @@ const handleExportMembers = () => {
                                           type="button"
                                           onClick={() => { setOpenActionMenuId(null); handleToggleBlock(app); }}
                                           disabled={blockingId === app.id}
-                                          className={`flex w-full items-center px-3 py-2 text-left text-xs font-bold hover:bg-neutral-50 disabled:opacity-50 ${
-                                            app.blocked ? 'text-brand-green-dark' : 'text-neutral-800'
-                                          }`}
+                                          className={`flex w-full items-center px-3 py-2 text-left text-xs font-bold hover:bg-neutral-50 disabled:opacity-50 ${app.blocked ? 'text-brand-green-dark' : 'text-neutral-800'
+                                            }`}
                                         >
                                           {blockingId === app.id ? '…' : app.blocked ? 'Unblock Member' : 'Block Member'}
                                         </button>
@@ -4382,10 +4338,10 @@ const handleExportMembers = () => {
                 )}
               </div>
             </div>
-        )}
+          )}
+        </div>
       </div>
-    </div>
-   
+
 
       {/* ==================================================== */}
       {/* 5. THE CALL LOG MODEL (Dedicated Telephone Modal)    */}
@@ -4488,13 +4444,12 @@ const handleExportMembers = () => {
                       >
                         <div className="flex items-center justify-between">
                           <span
-                            className={`px-2 py-0.5 rounded text-[0.625rem] font-bold ${
-                              log.status === 'Attending'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : log.status === 'No Answer'
+                            className={`px-2 py-0.5 rounded text-[0.625rem] font-bold ${log.status === 'Attending'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : log.status === 'No Answer'
                                 ? 'bg-blue-100 text-blue-800'
                                 : 'bg-rose-100 text-rose-800'
-                            }`}
+                              }`}
                           >
                             {log.status}
                           </span>
@@ -4682,33 +4637,30 @@ const handleExportMembers = () => {
               <button
                 type="button"
                 onClick={() => setModalTab('dossier')}
-                className={`py-3 px-4 border-b-2 font-semibold transition-colors ${
-                  modalTab === 'dossier'
-                    ? 'border-brand-green text-brand-green-dark bg-white font-bold'
-                    : 'border-transparent hover:text-neutral-900'
-                }`}
+                className={`py-3 px-4 border-b-2 font-semibold transition-colors ${modalTab === 'dossier'
+                  ? 'border-brand-green text-brand-green-dark bg-white font-bold'
+                  : 'border-transparent hover:text-neutral-900'
+                  }`}
               >
                 Profile Details
               </button>
               <button
                 type="button"
                 onClick={() => setModalTab('evaluation')}
-                className={`py-3 px-4 border-b-2 font-semibold transition-colors ${
-                  modalTab === 'evaluation'
-                    ? 'border-brand-green text-brand-green-dark bg-white font-bold'
-                    : 'border-transparent hover:text-neutral-900'
-                }`}
+                className={`py-3 px-4 border-b-2 font-semibold transition-colors ${modalTab === 'evaluation'
+                  ? 'border-brand-green text-brand-green-dark bg-white font-bold'
+                  : 'border-transparent hover:text-neutral-900'
+                  }`}
               >
                 10-Question Scoresheet ({currentTotalScore.toFixed(1)} / {activeQuestionsList.length})
               </button>
               <button
                 type="button"
                 onClick={() => setModalTab('appointment')}
-                className={`py-3 px-4 border-b-2 font-semibold transition-colors ${
-                  modalTab === 'appointment'
-                    ? 'border-brand-green text-brand-green-dark bg-white font-bold'
-                    : 'border-transparent hover:text-neutral-900'
-                }`}
+                className={`py-3 px-4 border-b-2 font-semibold transition-colors ${modalTab === 'appointment'
+                  ? 'border-brand-green text-brand-green-dark bg-white font-bold'
+                  : 'border-transparent hover:text-neutral-900'
+                  }`}
               >
                 Appointment & Approval
               </button>
@@ -4787,33 +4739,30 @@ const handleExportMembers = () => {
                               <button
                                 type="button"
                                 onClick={() => handleScoreChange(q.id, 0)}
-                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                  currentVal === 0
-                                    ? 'bg-rose-600 text-white shadow-sm'
-                                    : 'text-neutral-600 hover:text-neutral-900'
-                                }`}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${currentVal === 0
+                                  ? 'bg-rose-600 text-white shadow-sm'
+                                  : 'text-neutral-600 hover:text-neutral-900'
+                                  }`}
                               >
                                 0.0 (Poor)
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleScoreChange(q.id, 0.5)}
-                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                  currentVal === 0.5
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${currentVal === 0.5
                                   ? 'bg-amber-600 text-white shadow-sm'
                                   : 'text-neutral-600 hover:text-neutral-900'
-                                }`}
+                                  }`}
                               >
                                 0.5 (Average)
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleScoreChange(q.id, 1)}
-                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                  currentVal === 1
-                                    ? 'bg-brand-green text-white shadow-sm'
-                                    : 'text-neutral-600 hover:text-neutral-900'
-                                }`}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${currentVal === 1
+                                  ? 'bg-brand-green text-white shadow-sm'
+                                  : 'text-neutral-600 hover:text-neutral-900'
+                                  }`}
                               >
                                 1.0 (Excellent)
                               </button>
@@ -5482,18 +5431,10 @@ const handleExportMembers = () => {
           <form onSubmit={handleConfirmDeleteMember} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-display text-lg font-extrabold text-rose-800">
-                  {deleteTarget.bulkCit ? `Delete ${deleteTarget.count} CIT Member(s)` : 'Delete Member Permanently'}
-                </h3>
+                <h3 className="font-display text-lg font-extrabold text-rose-800">Delete Member Permanently</h3>
                 <p className="mt-1 text-xs text-neutral-600">
-                  {deleteTarget.bulkCit ? (
-                    <>This will permanently wipe all <strong>{deleteTarget.count}</strong> member(s) matching <strong>Chennai Institute of Technology</strong> from the database. This cannot be undone.</>
-                  ) : (
-                    <>
-                      This will wipe all details for <strong>{deleteTarget.full_name || deleteTarget.username}</strong>
-                      {deleteTarget.tnv_id ? ` (${deleteTarget.tnv_id})` : ''} from the database (profile, login account, payments, call logs, and registrations). This cannot be undone.
-                    </>
-                  )}
+                  This will wipe all details for <strong>{deleteTarget.full_name || deleteTarget.username}</strong>
+                  {deleteTarget.tnv_id ? ` (${deleteTarget.tnv_id})` : ''} from the database (profile, login account, payments, call logs, and registrations). This cannot be undone.
                 </p>
               </div>
               <button
