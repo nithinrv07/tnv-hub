@@ -933,6 +933,54 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
         }), true;
       }
 
+      // ---- Public: an approved institution/NGO portfolio ----
+      if (method === 'GET' && pathname.startsWith('/api/ngo-portfolio/')) {
+        const key = decodeURIComponent(pathname.slice('/api/ngo-portfolio/'.length)).trim();
+        const list = await loadList(KEYS.collab);
+        const item = list.find(x => x.id === key || key.endsWith(`-${x.id}`) || key.endsWith(x.id));
+        if (!item || item.status !== 'approved') {
+          return fail(404, 'No public portfolio was found for this institution.'), true;
+        }
+        const extras = await loadMap(KEYS.extras);
+        const memberIds = Object.keys(extras).filter(id => extras[id] && extras[id].ngo_id === item.id);
+        let profiles = [];
+        if (memberIds.length) {
+          if (supabaseBridge.isConfigured()) {
+            try {
+              const queue = await supabaseBridge.getAdminQueue(null);
+              profiles = (queue || []).filter(p => memberIds.includes(p.id));
+            } catch (_e) {}
+          }
+          if (!profiles.length) profiles = inMemoryProfiles.filter(p => memberIds.includes(p.id));
+        }
+        const volunteers = profiles
+          .filter(p => p.status === 'approved' && p.tnv_id && !(extras[p.id] && extras[p.id].portfolio_hidden))
+          .map(p => ({
+            full_name: p.full_name,
+            tnv_id: p.tnv_id,
+            district_name: p.district_name || null,
+            photo_path: p.photo_path || null,
+            wing_name: p.wing_to_join || p.wing_name || null
+          }));
+        const org = publicOrg(item);
+        return sendJson(res, 200, {
+          ok: true,
+          portfolio: {
+            id: org.id,
+            organisation_name: org.organisation_name,
+            org_type: org.org_type || 'Institution / NGO',
+            district_name: org.district_name || null,
+            city: org.city || null,
+            website: org.website || null,
+            proposal: org.proposal || null,
+            logo_path: org.logo_path || null,
+            approved_at: org.approved_at || org.created_at || null,
+            volunteer_count: memberIds.length,
+            volunteers
+          }
+        }), true;
+      }
+
       // ---- Public: a volunteer's portfolio ----
       if (method === 'GET' && pathname.startsWith('/api/portfolio/')) {
         const key = decodeURIComponent(pathname.slice('/api/portfolio/'.length));

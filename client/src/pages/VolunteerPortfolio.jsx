@@ -221,7 +221,8 @@ export default function VolunteerPortfolio() {
             <p className="mt-4 font-display text-lg font-bold text-neutral-ink">{p.full_name}</p>
             <p className="text-sm text-neutral-muted">{p.role}</p>
             <span className="mt-2 inline-block rounded-full bg-brand-yellow-tint px-3 py-0.5 text-xs font-bold text-amber-900">{p.district_name}</span>
-            <div className="mt-5 grid grid-cols-3 gap-1.5 sm:gap-2 border-t border-neutral-100 pt-4 [&>*]:min-w-0">
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 border-t border-neutral-100 pt-4 [&>*]:min-w-0">
+              <StatBlock value={s.points || 0} label="Points" />
               <StatBlock value={s.events} label="Events" />
               <StatBlock value={s.certificates} label="Certificates" />
               <StatBlock value={s.tasks_completed} label="Tasks" />
@@ -249,6 +250,12 @@ export default function VolunteerPortfolio() {
                 ))}
             </div>
             <p className="mt-4 text-sm leading-relaxed text-neutral-700 sm:text-base">{summaryFor(p)}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs">
+              <span className="font-display text-base font-extrabold text-amber-900">{s.points || 0} Points</span>
+              <span className="text-amber-800">
+                {s.event_points || 0} from completed events · {s.task_points || 0} from tasks
+              </span>
+            </div>
           </div>
         </div>
 
@@ -321,7 +328,11 @@ export default function VolunteerPortfolio() {
               <Fact label="Marked present" value={s.present} note={s.events ? `${Math.round((s.present / s.events) * 100)}% of events` : '—'} />
               <Fact label="Certificates" value={s.certificates} note="of appreciation" />
               <Fact label="Tasks completed" value={`${s.tasks_completed}${s.tasks_total ? ` / ${s.tasks_total}` : ''}`} note="assigned by TNV" />
-              <Fact label="Points" value={s.points} note="from tasks & completed events" />
+              <Fact
+                label="Points"
+                value={s.points || 0}
+                note={s.points ? `${s.task_points || 0} tasks · ${s.event_points || 0} events` : 'from tasks & completed events'}
+              />
               <Fact label="Districts served" value={s.districts_served} note="unique event districts" />
             </div>
           </div>

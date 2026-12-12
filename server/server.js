@@ -3764,7 +3764,9 @@ async function handleRequest(req, res) {
         department: v.department || '',
         email: v.email || '',
         phone: v.phone || '',
-        tnv_id: v.tnv_id || ''
+        tnv_id: v.tnv_id || '',
+        registration_type: v.registration_type || 'volunteer',
+        organization_name: v.organization_name || v.ngo_name || ''
       }));
 
     if (searchQ) {
@@ -3775,7 +3777,9 @@ async function handleRequest(req, res) {
         (v.phone && v.phone.toLowerCase().includes(searchQ)) ||
         (v.tnv_id && v.tnv_id.toLowerCase().includes(searchQ)) ||
         (v.department && v.department.toLowerCase().includes(searchQ)) ||
-        (v.district && v.district.toLowerCase().includes(searchQ))
+        (v.district && v.district.toLowerCase().includes(searchQ)) ||
+        (v.organization_name && v.organization_name.toLowerCase().includes(searchQ)) ||
+        (v.registration_type && v.registration_type.toLowerCase().includes(searchQ))
       );
     }
 

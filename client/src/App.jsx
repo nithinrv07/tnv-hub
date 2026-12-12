@@ -14,6 +14,7 @@ const District = lazy(() => import('./pages/District.jsx'));
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
 const NgoPortal = lazy(() => import('./pages/NgoPortal.jsx'));
 const VolunteerPortfolio = lazy(() => import('./pages/VolunteerPortfolio.jsx'));
+const InstitutionPortfolio = lazy(() => import('./pages/InstitutionPortfolio.jsx'));
 const Volunteers = lazy(() => import('./pages/Volunteers.jsx'));
 const Admin = lazy(() => import('./pages/Admin.jsx'));
 const AdminReview = lazy(() => import('./pages/AdminReview.jsx'));
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="/feedback" element={<Feedback />} />
         <Route path="/volunteers" element={<Volunteers />} />
         <Route path="/volunteer/:slug" element={<VolunteerPortfolio />} />
+        <Route path="/institution/:slug" element={<InstitutionPortfolio />} />
         <Route path="/terms-conditions" element={<Policy slug="terms-conditions" />} />
         <Route path="/refund-policy" element={<Policy slug="refund-policy" />} />
         <Route path="/privacy-policy" element={<Policy slug="privacy-policy" />} />

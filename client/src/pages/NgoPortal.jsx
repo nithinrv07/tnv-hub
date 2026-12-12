@@ -4,7 +4,7 @@ import { api } from '../lib/api.js';
 import { getToken } from '../lib/session.js';
 import { getCurrentUser, logout } from '../lib/authService.js';
 import Spinner from '../components/Spinner.jsx';
-import { portfolioPath } from '../lib/portfolio.js';
+import { institutionPortfolioPath, portfolioPath } from '../lib/portfolio.js';
 
 const STATUS = {
   pending: { label: 'Under review', cls: 'bg-amber-50 text-amber-800 border-amber-200', text: 'Our team reviews every application within 72 hours and will call your point of contact.' },
@@ -125,7 +125,17 @@ export default function NgoPortal() {
                 <p className="mt-0.5 text-sm text-neutral-muted">
                   {[org.category, org.district_name, org.zone ? `Zone ${org.zone}${org.ward ? `, Ward ${org.ward}` : ''}` : ''].filter(Boolean).join(' · ')}
                 </p>
-                <span className={`mt-2 inline-block rounded-full border px-3 py-1 text-xs font-bold ${status.cls}`}>{status.label}</span>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className={`inline-block rounded-full border px-3 py-1 text-xs font-bold ${status.cls}`}>{status.label}</span>
+                  {org.status === 'approved' && (
+                    <Link
+                      to={institutionPortfolioPath(org.organisation_name, org.id)}
+                      className="inline-flex items-center gap-1 rounded-full border border-brand-green/30 bg-brand-green-tint px-3 py-1 text-xs font-bold text-brand-green-dark hover:bg-brand-green hover:text-white transition-colors"
+                    >
+                      View Public Portfolio ↗
+                    </Link>
+                  )}
+                </div>
               </div>
             </section>
 

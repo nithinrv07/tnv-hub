@@ -30,3 +30,18 @@ export async function getMyPortfolio() {
 export async function setMyPortfolioPublic(isPublic) {
   return await api('/api/my-portfolio', { method: 'POST', token: getToken(), body: { public: isPublic } });
 }
+
+export function institutionPortfolioPath(orgName, id) {
+  if (!id) return null;
+  const name = String(orgName || 'institution')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'institution';
+  return `/institution/${name}-${id}`;
+}
+
+export async function getInstitutionPortfolio(slugOrId) {
+  return await api(`/api/ngo-portfolio/${encodeURIComponent(slugOrId)}`);
+}

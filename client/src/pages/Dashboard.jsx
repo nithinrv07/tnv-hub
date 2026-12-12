@@ -7,6 +7,7 @@ import { getToken } from '../lib/session.js';
 import Spinner from '../components/Spinner.jsx';
 import FieldWorkList from '../components/FieldWorkList.jsx';
 import PortfolioCard from '../components/PortfolioCard.jsx';
+import { getPortfolio, portfolioPath } from '../lib/portfolio.js';
 import BirthdayBanner from '../components/BirthdayBanner.jsx';
 import {
   getEvents,
@@ -3185,6 +3186,7 @@ export default function Dashboard() {
 
   // Volunteer Certificates Spotlight State
   const [overviewCertificates, setOverviewCertificates] = useState([]);
+  const [myPoints, setMyPoints] = useState(null);
   const [overviewDownloadingCertId, setOverviewDownloadingCertId] = useState(null);
   const [overviewPreviewCert, setOverviewPreviewCert] = useState(null);
   const [overviewPreviewBlobUrl, setOverviewPreviewBlobUrl] = useState(null);
@@ -3282,6 +3284,15 @@ export default function Dashboard() {
       window.removeEventListener('focus', onFocus);
     };
   }, []);
+
+  useEffect(() => {
+    if (profile?.status !== 'approved' || !profile?.tnv_id) return;
+    getPortfolio(profile.tnv_id).then(res => {
+      if (res.ok && res.data?.portfolio?.stats) {
+        setMyPoints(res.data.portfolio.stats);
+      }
+    });
+  }, [profile?.status, profile?.tnv_id]);
 
   const handleLogout = () => {
     setShowSignOutModal(true);
@@ -3444,6 +3455,21 @@ export default function Dashboard() {
   const paymentPending = !isPaid && profile.payment_status === 'pending_verification';
   const isAdmin = profile.role === 'master_admin' || profile.role === 'dept_admin' || profile.role === 'admin';
   const initial = (profile.full_name || 'V').trim().charAt(0).toUpperCase();
+  const photoSrc = profile.photo_path || profile.photo_url || '';
+  const renderAvatar = (boxClass, textClass = 'text-2xl') => (
+    <div className={`flex shrink-0 items-center justify-center overflow-hidden bg-brand-green-dark font-display font-black text-brand-yellow ${boxClass}`}>
+      {photoSrc ? (
+        <img
+          src={photoSrc}
+          alt={profile.full_name || 'Member photo'}
+          className="h-full w-full object-cover"
+          onError={e => { e.currentTarget.style.display = 'none'; }}
+        />
+      ) : (
+        <span className={textClass}>{initial}</span>
+      )}
+    </div>
+  );
   const joinedDate = new Date(profile.created_at || Date.now()).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
   const authToken = getToken();
   const cacheKey = profile.approved_at || profile.updated_at || profile.status || '1';
@@ -3536,6 +3562,38 @@ export default function Dashboard() {
                   <span className="h-2 w-2 rounded-full bg-brand-yellow" />
                 )}
               </button>
+
+              {/* Public Portfolio Link */}
+              {isApproved && profile.tnv_id ? (
+                <Link
+                  to={portfolioPath(profile.full_name, profile.tnv_id)}
+                  className="flex w-full items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold text-emerald-100/75 hover:bg-white/10 hover:text-white transition-all"
+                >
+                  <div className="flex items-center gap-3">
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+                    </svg>
+                    <span>My Portfolio</span>
+                  </div>
+                  <span className="text-xs font-bold text-brand-yellow">
+                    {myPoints ? `${myPoints.points || 0} pts` : '↗'}
+                  </span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => switchTab('profile')}
+                  className="flex w-full items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold text-emerald-100/75 hover:bg-white/10 hover:text-white transition-all"
+                >
+                  <div className="flex items-center gap-3">
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+                    </svg>
+                    <span>My Portfolio</span>
+                  </div>
+                  <span className="text-[0.625rem] font-semibold text-emerald-200/70">Pending</span>
+                </button>
+              )}
 
               {/* Requirement 5: Membership & Renewal Tab */}
               <button
@@ -3817,14 +3875,26 @@ export default function Dashboard() {
             <button
               type="button"
               onClick={() => setRenewalModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-yellow hover:bg-amber-400 text-neutral-900 font-extrabold text-xs shadow-xs transition-all font-display"
+              className="inline-flex min-h-tap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-yellow hover:bg-amber-400 text-neutral-900 font-extrabold text-xs shadow-xs transition-all font-display focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green"
             >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
               <span>Renew Membership</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => switchTab('profile')}
+              aria-label="Open volunteer profile"
+              className="flex min-h-tap items-center gap-2.5 rounded-xl border border-brand-green-tint/80 bg-neutral-bg/60 px-2.5 py-1 text-left hover:bg-brand-green-tint/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green"
+            >
+              {renderAvatar('h-8 w-8 rounded-full ring-2 ring-brand-green/20', 'text-xs')}
+              <span className="hidden sm:block max-w-[140px]">
+                <span className="block truncate text-xs font-bold text-neutral-ink">{profile.full_name}</span>
+                <span className="block truncate font-mono text-[0.625rem] text-neutral-muted">{memberId}</span>
+              </span>
+            </button>
           </div>
         </header>
 
@@ -3894,9 +3964,7 @@ export default function Dashboard() {
               <div className="rounded-2xl border border-brand-green-tint bg-white p-6 sm:p-8 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
                   <div className="flex items-center gap-5">
-                    <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-brand-green-dark font-display text-3xl font-black text-brand-yellow shadow-md ring-4 ring-brand-green-tint">
-                      {initial}
-                    </div>
+                    {renderAvatar('h-20 w-20 sm:h-24 sm:w-24 rounded-2xl shadow-md ring-4 ring-brand-green-tint', 'text-3xl')}
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="font-display text-2xl font-black text-neutral-ink">
@@ -3910,14 +3978,17 @@ export default function Dashboard() {
                         @{profile.username} &bull; Member ID: <strong className="font-mono text-neutral-900">{memberId}</strong> &bull; Enrolled {joinedDate}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2 text-xs">
-                        <span className="rounded-lg bg-neutral-100 px-2.5 py-1 font-semibold text-neutral-700 border border-neutral-200">
-                          📍 {profile.district_name || 'Tamil Nadu'}
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-100 px-2.5 py-1 font-semibold text-neutral-700 border border-neutral-200">
+                          <svg className="h-3.5 w-3.5 text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                          {profile.district_name || 'Tamil Nadu'}
                         </span>
-                        <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 border border-emerald-200">
-                          🛡️ {profile.wing_to_join || profile.wing || 'Not assigned yet'}
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 border border-emerald-200">
+                          <svg className="h-3.5 w-3.5 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
+                          {profile.wing_to_join || profile.wing || 'Not assigned yet'}
                         </span>
-                        <span className="rounded-lg bg-amber-50 px-2.5 py-1 font-bold text-amber-900 border border-amber-200 font-display">
-                          📅 Valid until {currentValidity}
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 font-bold text-amber-900 border border-amber-200 font-display">
+                          <svg className="h-3.5 w-3.5 text-amber-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+                          Valid until {currentValidity}
                         </span>
                       </div>
                     </div>
@@ -3978,7 +4049,7 @@ export default function Dashboard() {
                     <div>
                       <span className="text-neutral-500 block">Blood Group</span>
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 mt-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200">
-                        🩸 {profile.blood_group || 'O+'}
+                        {profile.blood_group || 'O+'}
                       </span>
                     </div>
                     <div>
@@ -5075,9 +5146,7 @@ export default function Dashboard() {
               <div className="relative overflow-hidden rounded-2xl border border-brand-green-tint bg-gradient-to-r from-brand-green-tint/80 via-white to-brand-yellow-tint/40 p-6 sm:p-8 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
                   <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-brand-green font-display text-3xl font-extrabold text-white shadow-md">
-                      {initial}
-                    </div>
+                    {renderAvatar('h-16 w-16 sm:h-20 sm:w-20 rounded-2xl shadow-md ring-4 ring-white', 'text-3xl')}
 
                     <div className="space-y-1.5">
                       <p lang="ta" className="text-base font-bold text-brand-green">வணக்கம், {profile.full_name}!</p>
@@ -5098,6 +5167,17 @@ export default function Dashboard() {
                         <span className="inline-flex items-center rounded-full bg-brand-yellow-tint text-amber-900 border border-amber-300 px-2.5 py-0.5 text-xs font-bold font-display">
                           Valid until {currentValidity}
                         </span>
+                        {myPoints && (
+                          <Link
+                            to={portfolioPath(profile.full_name, profile.tnv_id)}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-xs font-extrabold text-amber-950 hover:bg-amber-200 transition-colors"
+                          >
+                            <span>{myPoints.points || 0} Points</span>
+                            <span className="font-medium text-amber-800">
+                              ({myPoints.event_points || 0} events · {myPoints.task_points || 0} tasks)
+                            </span>
+                          </Link>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -5131,8 +5211,8 @@ export default function Dashboard() {
                 <div className="rounded-2xl border-2 border-brand-yellow/80 bg-gradient-to-r from-amber-50 via-emerald-50/70 to-white p-5 sm:p-6 shadow-sm">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-amber-200/60">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-yellow to-amber-500 text-neutral-900 shadow-sm text-2xl">
-                        🎓
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-yellow to-amber-500 text-neutral-900 shadow-sm">
+                        <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z" /></svg>
                       </div>
                       <div>
                         <div className="flex flex-wrap items-center gap-2">

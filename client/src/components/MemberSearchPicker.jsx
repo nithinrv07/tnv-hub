@@ -165,6 +165,11 @@ export default function MemberSearchPicker({
                           {volunteer.tnv_id}
                         </span>
                       )}
+                      {volunteer.registration_type === 'club' && (
+                        <span className="ml-1.5 text-[0.625rem] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                          TNV Club{volunteer.organization_name ? ` · ${volunteer.organization_name}` : ''}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[0.6875rem] text-neutral-500 truncate flex items-center gap-1.5 mt-0.5">
                       <span>{volunteer.district || 'Tamil Nadu'}</span>
