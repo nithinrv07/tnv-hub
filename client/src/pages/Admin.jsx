@@ -17,6 +17,7 @@ import {
   approveApplicant,
   setMemberBlocked,
   deleteMember,
+  bulkDeleteMembersByOrg,
   getCollabApplications,
   decideCollabApplication,
   getMyAdminAccess
@@ -1669,6 +1670,7 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
   };
 
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [openActionMenuId, setOpenActionMenuId] = useState(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingMember, setDeletingMember] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -1679,19 +1681,40 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
     setDeleteError('');
   };
 
+  const openBulkDeleteOrg = (orgQuery) => {
+    const q = orgQuery.toLowerCase();
+    const count = applicants.filter(a =>
+      [a.organization_name, a.employer_name, a.ngo_name].some(v => v && String(v).toLowerCase().includes(q))
+    ).length;
+    setDeleteTarget({ bulkOrgQuery: orgQuery, matchCount: count, full_name: `${count} "${orgQuery}" member(s)` });
+    setDeleteConfirmText('');
+    setDeleteError('');
+  };
+
   const handleConfirmDeleteMember = async (e) => {
     e.preventDefault();
     if (!deleteTarget || deleteConfirmText.trim().toLowerCase() !== 'delete') return;
     setDeletingMember(true);
     setDeleteError('');
     try {
-      const res = await deleteMember(deleteTarget.id);
-      if (!res.ok) {
-        setDeleteError(res.data?.error || 'Could not delete member. Please try again.');
-        return;
+      if (deleteTarget.bulkOrgQuery) {
+        const res = await bulkDeleteMembersByOrg(deleteTarget.bulkOrgQuery);
+        if (!res.ok) {
+          setDeleteError(res.data?.error || 'Could not bulk delete members.');
+          return;
+        }
+        const ids = new Set(res.data?.deleted_ids || []);
+        setApplicants(list => list.filter(a => !ids.has(a.id)));
+        if (selectedApplicant && ids.has(selectedApplicant.id)) setSelectedApplicant(null);
+      } else {
+        const res = await deleteMember(deleteTarget.id);
+        if (!res.ok) {
+          setDeleteError(res.data?.error || 'Could not delete member. Please try again.');
+          return;
+        }
+        setApplicants(list => list.filter(a => a.id !== deleteTarget.id));
+        if (selectedApplicant?.id === deleteTarget.id) setSelectedApplicant(null);
       }
-      setApplicants(list => list.filter(a => a.id !== deleteTarget.id));
-      if (selectedApplicant?.id === deleteTarget.id) setSelectedApplicant(null);
       setDeleteTarget(null);
       setDeleteConfirmText('');
     } finally {
@@ -4115,6 +4138,15 @@ const handleExportMembers = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {isMasterAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => openBulkDeleteOrg('Chennai Institute of Technology')}
+                        className="text-xs font-bold px-3 py-1.5 rounded-lg border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
+                      >
+                        Temp: Delete CIT Members
+                      </button>
+                    )}
                     {activeNav === 'members-ngo' && (
                       <button type="button" onClick={() => openNav('collab-approved')} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-green-tint text-brand-green-dark hover:bg-brand-green-tint">
                         Back to partners
@@ -4280,27 +4312,40 @@ const handleExportMembers = () => {
                                   {isApproved ? 'Open' : 'Review'}
                                 </button>
                                 {isMasterAdmin && (
-                                  <>
+                                  <div className="relative">
                                     <button
                                       type="button"
-                                      onClick={() => handleToggleBlock(app)}
-                                      disabled={blockingId === app.id}
-                                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors disabled:opacity-50 ${
-                                        app.blocked
-                                          ? 'text-brand-green-dark border-brand-green-tint bg-white hover:bg-brand-green-tint'
-                                          : 'text-rose-700 border-rose-200 bg-white hover:bg-rose-50'
-                                      }`}
+                                      onClick={() => setOpenActionMenuId(prev => (prev === app.id ? null : app.id))}
+                                      aria-label={`More actions for ${app.full_name || app.username}`}
+                                      aria-expanded={openActionMenuId === app.id}
+                                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900 transition-colors"
                                     >
-                                      {blockingId === app.id ? '…' : app.blocked ? 'Unblock' : 'Block'}
+                                      <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                        <path d="M10 6a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3z" />
+                                      </svg>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openDeleteDialog(app)}
-                                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 transition-colors"
-                                    >
-                                      Delete
-                                    </button>
-                                  </>
+                                    {openActionMenuId === app.id && (
+                                      <div className="absolute right-0 z-30 mt-1 w-36 rounded-xl border border-neutral-200 bg-white py-1 shadow-lg">
+                                        <button
+                                          type="button"
+                                          onClick={() => { setOpenActionMenuId(null); handleToggleBlock(app); }}
+                                          disabled={blockingId === app.id}
+                                          className={`flex w-full items-center px-3 py-2 text-left text-xs font-bold hover:bg-neutral-50 disabled:opacity-50 ${
+                                            app.blocked ? 'text-brand-green-dark' : 'text-neutral-800'
+                                          }`}
+                                        >
+                                          {blockingId === app.id ? '…' : app.blocked ? 'Unblock Member' : 'Block Member'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => { setOpenActionMenuId(null); openDeleteDialog(app); }}
+                                          className="flex w-full items-center px-3 py-2 text-left text-xs font-bold text-rose-700 hover:bg-rose-50"
+                                        >
+                                          Delete Member
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </div>

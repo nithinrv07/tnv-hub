@@ -6329,43 +6329,25 @@ async function handleRequest(req, res) {
     return;
   }
 
-  // --- DELETE /api/admin/members/:id (Master Admin: wipe member & all their data) ---
-  if (req.method === 'DELETE' && pathname.startsWith('/api/admin/members/')) {
-    const user = await getAuthUser(req);
-    if (!user || user.role !== 'master_admin') {
-      return sendJson(res, 403, { error: 'Only the Master Admin can permanently delete a member.' });
-    }
-    const profileId = decodeURIComponent(pathname.slice('/api/admin/members/'.length)).trim();
-    if (!profileId) return sendJson(res, 400, { error: 'Member ID is required.' });
-    if (profileId === user.id) return sendJson(res, 400, { error: "You can't delete your own account." });
-
+  async function wipeMemberRecord(profileId, actingUserId) {
+    if (!profileId || profileId === actingUserId) return { error: "You can't delete your own account.", status: 400 };
     let deletedInDb = false;
     if (supabaseBridge.isConfigured()) {
-      try {
-        const result = await supabaseBridge.deleteMemberAccount(profileId);
-        if (result.forbidden) return sendJson(res, 400, { error: "The Master Admin account can't be deleted." });
-        if (result.deleted) deletedInDb = true;
-        else if (result.notFound && !inMemoryProfiles.some(p => p.id === profileId)) {
-          return sendJson(res, 404, { error: 'Member not found.' });
-        }
-      } catch (err) {
-        console.warn('Supabase delete member error:', err.message);
-        if (refuseHostedFallback(res, err, 'delete member')) return;
+      const result = await supabaseBridge.deleteMemberAccount(profileId);
+      if (result.forbidden) return { error: "The Master Admin account can't be deleted.", status: 400 };
+      if (result.deleted) deletedInDb = true;
+      else if (result.notFound && !inMemoryProfiles.some(p => p.id === profileId)) {
+        return { error: 'Member not found.', status: 404 };
       }
     }
-
     const memIdx = inMemoryProfiles.findIndex(p => p.id === profileId);
     if (memIdx !== -1) {
-      if (inMemoryProfiles[memIdx].role === 'master_admin') {
-        return sendJson(res, 400, { error: "The Master Admin account can't be deleted." });
-      }
+      if (inMemoryProfiles[memIdx].role === 'master_admin') return { error: "The Master Admin account can't be deleted.", status: 400 };
       inMemoryProfiles.splice(memIdx, 1);
       deletedInDb = true;
     } else if (!deletedInDb) {
-      return sendJson(res, 404, { error: 'Member not found.' });
+      return { error: 'Member not found.', status: 404 };
     }
-
-    // Wipe in-memory payments, logs, scores, registrations, sessions & extras
     for (let i = inMemoryPayments.length - 1; i >= 0; i--) {
       if (inMemoryPayments[i].profile_id === profileId) inMemoryPayments.splice(i, 1);
     }
@@ -6381,9 +6363,70 @@ async function handleRequest(req, res) {
     Object.keys(inMemorySessions).forEach(t => { if (inMemorySessions[t] === profileId) delete inMemorySessions[t]; });
     Object.keys(inMemoryRefreshTokens).forEach(t => { if (inMemoryRefreshTokens[t] === profileId) delete inMemoryRefreshTokens[t]; });
     await phase1.deleteMemberExtras(profileId);
-    if (typeof syncEventsToStorage === 'function') await syncEventsToStorage();
+    return { ok: true };
+  }
 
-    return sendJson(res, 200, { ok: true, deleted: profileId });
+  // --- POST /api/admin/members/bulk-delete-org (Master Admin temp bulk cleanup) ---
+  if (req.method === 'POST' && pathname === '/api/admin/members/bulk-delete-org') {
+    const user = await getAuthUser(req);
+    if (!user || user.role !== 'master_admin') {
+      return sendJson(res, 403, { error: 'Only the Master Admin can permanently delete members.' });
+    }
+    let bodyStr = '';
+    req.on('data', chunk => { bodyStr += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = JSON.parse(bodyStr || '{}');
+        const query = String(body.query || '').trim().toLowerCase();
+        if (!query || String(body.confirm || '').trim().toLowerCase() !== 'delete') {
+          return sendJson(res, 400, { error: 'Organization query and confirm="delete" are required.' });
+        }
+        let pool = inMemoryProfiles.slice();
+        if (supabaseBridge.isConfigured()) {
+          try {
+            const live = await supabaseBridge.getAdminQueue(null);
+            if (Array.isArray(live)) pool = live;
+          } catch (err) {
+            if (refuseHostedFallback(res, err, 'bulk delete members')) return;
+          }
+        }
+        const decorated = await phase1.decorateQueue(pool, user);
+        const matches = decorated.filter(p =>
+          p && p.id !== user.id && p.role !== 'master_admin' &&
+          [p.organization_name, p.employer_name, p.ngo_name].some(v => v && String(v).toLowerCase().includes(query))
+        );
+        const deletedIds = [];
+        for (const m of matches) {
+          const r = await wipeMemberRecord(m.id, user.id);
+          if (r.ok) deletedIds.push(m.id);
+        }
+        if (deletedIds.length && typeof syncEventsToStorage === 'function') await syncEventsToStorage();
+        return sendJson(res, 200, { ok: true, deleted_count: deletedIds.length, deleted_ids: deletedIds });
+      } catch (err) {
+        return sendJson(res, 500, { error: 'Bulk delete failed: ' + err.message });
+      }
+    });
+    return;
+  }
+
+  // --- DELETE /api/admin/members/:id (Master Admin: wipe member & all their data) ---
+  if (req.method === 'DELETE' && pathname.startsWith('/api/admin/members/')) {
+    const user = await getAuthUser(req);
+    if (!user || user.role !== 'master_admin') {
+      return sendJson(res, 403, { error: 'Only the Master Admin can permanently delete a member.' });
+    }
+    const profileId = decodeURIComponent(pathname.slice('/api/admin/members/'.length)).trim();
+    if (!profileId) return sendJson(res, 400, { error: 'Member ID is required.' });
+    try {
+      const r = await wipeMemberRecord(profileId, user.id);
+      if (!r.ok) return sendJson(res, r.status || 400, { error: r.error });
+      if (typeof syncEventsToStorage === 'function') await syncEventsToStorage();
+      return sendJson(res, 200, { ok: true, deleted: profileId });
+    } catch (err) {
+      console.warn('Delete member error:', err.message);
+      if (refuseHostedFallback(res, err, 'delete member')) return;
+      return sendJson(res, 500, { error: 'Delete failed: ' + err.message });
+    }
   }
 
   // --- GET /api/admin/followups (Task T6 / Follow-ups) ---

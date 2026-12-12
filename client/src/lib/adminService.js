@@ -135,6 +135,15 @@ export async function deleteMember(profile_id) {
   });
 }
 
+export async function bulkDeleteMembersByOrg(query) {
+  const token = getToken();
+  return await api('/api/admin/members/bulk-delete-org', {
+    method: 'POST',
+    token,
+    body: { query, confirm: 'delete' }
+  });
+}
+
 // Collaboration & partnership applications (separate workflow from volunteers)
 export async function getCollabApplications() {
   const token = getToken();
