@@ -4833,6 +4833,21 @@ const handleExportMembers = () => {
                             DOB: {selectedApplicant.dob}
                           </span>
                         )}
+                        {(() => {
+                          if (!selectedApplicant.dob) return null;
+                          const bd = new Date(selectedApplicant.dob);
+                          if (isNaN(bd.getTime())) return null;
+                          const now = new Date();
+                          let age = now.getFullYear() - bd.getFullYear();
+                          const m = now.getMonth() - bd.getMonth();
+                          if (m < 0 || (m === 0 && now.getDate() < bd.getDate())) age -= 1;
+                          if (age < 0) return null;
+                          return (
+                            <span className="text-sm sm:text-base font-extrabold text-brand-green-dark bg-brand-green-tint px-3 py-1 rounded-lg border border-brand-green/30">
+                              Age: {age} years
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <p className="text-[0.6875rem] text-neutral-600">
