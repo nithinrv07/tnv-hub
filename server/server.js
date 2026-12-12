@@ -42,6 +42,7 @@ const {
   WINGS,
   DEPARTMENTS_BY_WING,
   MODES_OF_WORK,
+  VOLUNTEER_MODES_OF_WORK,
   PAST_FIELD_WORK_DEPARTMENTS
 } = require('./data/constituencies');
 
@@ -162,14 +163,17 @@ const OPTIONS = {
   wings: WINGS,
   departments_by_wing: DEPARTMENTS_BY_WING,
   modes_of_work: MODES_OF_WORK,
+  volunteer_modes_of_work: VOLUNTEER_MODES_OF_WORK,
   past_field_work_departments: PAST_FIELD_WORK_DEPARTMENTS,
   constituencies_by_district: DISTRICT_CONSTITUENCIES,
   occupations: [
-    'Student', 'Government Employee', 'Private Employee', 'Business Owner / Entrepreneur',
-    'Farmer', 'Homemaker', 'Daily Wage Worker', 'Self-Employed', 'Unemployed', 'Retired',
-    'Teacher / Professor', 'Doctor / Healthcare Worker', 'Engineer / IT Professional',
+    'School Student', 'College Student', 'Government Employee', 'Private Employee',
+    'Software / IT Professional', 'Engineer / IT Professional', 'Doctor / Healthcare Worker',
+    'Teacher / Professor', 'Business Owner / Entrepreneur', 'Self-Employed',
+    'Farmer / Agriculturist', 'Lawyer / Legal Professional', 'Accountant / Finance Professional',
     'Social Worker / NGO Worker', 'Police / Armed Forces', 'Artist / Creative Professional',
-    'Driver / Transport Worker', 'Labourer', 'Other'
+    'Driver / Transport Worker', 'Daily Wage Worker', 'Labourer',
+    'Homemaker', 'Retired', 'Unemployed', 'Other'
   ],
   designations: [
     'Active Member', 'General Member', 'Event Coordinator', 'Social Worker',
@@ -5307,9 +5311,21 @@ async function handleRequest(req, res) {
           return res.end(JSON.stringify({ error: 'Previous experience must not exceed 150 words', field: 'previous_experience' }));
         }
 
+        // Derive work_study_status from occupation when the volunteer form omits Work / Study Status
+        const occText = (body.occupation || '').trim();
+        const occLow = occText.toLowerCase();
+        const derivedWorkStudyStatus = (body.work_study_status || '').trim() || (
+          !occText ? null
+            : (occLow.includes('student') || occLow.includes('school') || occLow.includes('college')) ? 'Student'
+            : occLow.includes('homemaker') ? 'Homemaker'
+            : occLow.includes('retired') ? 'Retired'
+            : occLow.includes('unemployed') ? 'Unemployed'
+            : 'Working'
+        );
+
         // Company / Institution Location Area (module parity)
         const compArea = (body.company_area || '').trim();
-        if (body.work_study_status && !compArea) {
+        if ((derivedWorkStudyStatus || occText) && !compArea) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Company / Work / Residence Location Area is required', field: 'company_area' }));
         }
@@ -5340,7 +5356,7 @@ async function handleRequest(req, res) {
               category: body.category || body.affiliation || null,
               affiliation: body.affiliation || body.category || null,
               organization_name: body.organization_name ? body.organization_name.trim() : null,
-              work_study_status: body.work_study_status || null,
+              work_study_status: derivedWorkStudyStatus || null,
               employer_name: body.employer_name ? body.employer_name.trim() : null,
               company_area: compArea || null,
               blood_group: body.blood_group ? body.blood_group.trim() : null,
@@ -5439,11 +5455,19 @@ async function handleRequest(req, res) {
           category: body.category || body.affiliation || null,
           affiliation: body.affiliation || body.category || null,
           organization_name: body.organization_name ? body.organization_name.trim() : null,
-          work_study_status: body.work_study_status || null,
+          work_study_status: derivedWorkStudyStatus || null,
           employer_name: body.employer_name ? body.employer_name.trim() : null,
           company_area: compArea || null,
           blood_group: body.blood_group ? body.blood_group.trim() : null,
           occupation: body.occupation ? body.occupation.trim() : null,
+          study_standard: body.study_standard ? String(body.study_standard).trim() : null,
+          degree: body.degree ? String(body.degree).trim() : null,
+          year_of_study: body.year_of_study ? String(body.year_of_study).trim() : null,
+          subject: body.subject ? String(body.subject).trim() : null,
+          qualification: body.qualification ? String(body.qualification).trim() : null,
+          participation_type: body.participation_type === 'volunteer' ? 'volunteer' : 'membership',
+          mode_of_work_list: Array.isArray(body.mode_of_work_list) ? body.mode_of_work_list : null,
+          skills: Array.isArray(body.skills) ? body.skills : [],
           assembly_constituency: body.assembly_constituency || null,
           panchayat: body.panchayat ? body.panchayat.trim() : null,
           previous_experience: prevExp || null,
@@ -5672,6 +5696,11 @@ async function handleRequest(req, res) {
       publicProfile.membership_paid = true;
       publicProfile.receipt_no = userPayment.receipt_no;
       publicProfile.membership_paid_at = userPayment.paid_at || null;
+    }
+    const extraFields = await phase1.memberExtras(user.id);
+    if (extraFields && typeof extraFields === 'object') {
+      const { status: _s, id: _id, updated_at: _u, ...safeExtras } = extraFields;
+      Object.assign(publicProfile, safeExtras);
     }
     Object.assign(publicProfile, await phase1.memberActivity(publicProfile));
 

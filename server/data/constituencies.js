@@ -216,6 +216,13 @@ const MODES_OF_WORK = [
   "Both"
 ];
 
+const VOLUNTEER_MODES_OF_WORK = [
+  "Online Volunteering",
+  "Field Volunteering",
+  "Supporting Sponsor",
+  "All Three"
+];
+
 // Item 5: Past Field Work (select all that apply)
 const PAST_FIELD_WORK_DEPARTMENTS = [
   {
@@ -298,5 +305,6 @@ module.exports = {
   WINGS,
   DEPARTMENTS_BY_WING,
   MODES_OF_WORK,
+  VOLUNTEER_MODES_OF_WORK,
   PAST_FIELD_WORK_DEPARTMENTS
 };

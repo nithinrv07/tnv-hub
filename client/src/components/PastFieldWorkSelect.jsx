@@ -89,7 +89,7 @@ export default function PastFieldWorkSelect({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left text-sm transition-all shadow-2xs ${
+        className={`min-h-tap w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl border text-left text-base transition-all shadow-2xs ${
           error
             ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:ring-2 focus:ring-rose-400'
             : open
@@ -97,13 +97,13 @@ export default function PastFieldWorkSelect({
             : 'border-neutral-300 bg-white hover:border-brand-green/60'
         } ${disabled ? 'bg-neutral-100 text-neutral-400 cursor-not-allowed' : 'cursor-pointer'}`}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <svg className="w-4 h-4 text-brand-green shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <svg className="w-5 h-5 text-brand-green shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
           </svg>
           <span className={`truncate ${value.length ? 'font-bold text-brand-green-dark' : 'text-neutral-500'}`}>
             {value.length === 0
-              ? '— Select past field work (select all that apply) —'
+              ? 'Select past field work (select all that apply)'
               : value.includes('Fresher')
               ? 'Fresher (No prior field experience)'
               : `${value.length} field work focus area${value.length > 1 ? 's' : ''} selected`}
@@ -142,7 +142,7 @@ export default function PastFieldWorkSelect({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search field work"
               aria-label="Search past field work"
-              className="w-full bg-transparent text-xs text-neutral-800 placeholder-neutral-400 border-none focus:outline-none focus:ring-0"
+              className="w-full bg-transparent text-sm text-neutral-800 placeholder-neutral-400 border-none focus:outline-none focus:ring-0 py-1"
             />
             {search && (
               <button
@@ -159,31 +159,31 @@ export default function PastFieldWorkSelect({
           <div
             role="listbox"
             aria-multiselectable="true"
-            className="max-h-72 overflow-y-auto p-3 space-y-4 divide-y divide-neutral-100"
+            className="max-h-96 overflow-y-auto p-4 space-y-4 divide-y divide-neutral-100"
           >
             {filteredGroups.map((group, gIdx) => (
-              <div key={group.department || gIdx} className={gIdx > 0 ? 'pt-3' : ''}>
-                <div className="px-1 pb-1.5 text-[0.6875rem] font-extrabold uppercase tracking-wider text-brand-green font-display flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-brand-green" />
+              <div key={group.department || gIdx} className={gIdx > 0 ? 'pt-3.5' : ''}>
+                <div className="px-1 pb-2 text-sm font-extrabold uppercase tracking-wider text-brand-green font-display flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-brand-green" />
                   <span>{group.department}</span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 mt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
                   {group.items.map((item) => {
                     const checked = value.includes(item);
                     return (
                       <label
                         key={item}
-                        className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2 text-xs cursor-pointer transition-colors ${
+                        className={`flex items-start gap-3 rounded-xl px-3.5 py-3 text-base cursor-pointer transition-colors ${
                           checked
                             ? 'bg-brand-green-tint text-brand-green-dark font-bold border border-brand-green/30 shadow-2xs'
-                            : 'text-neutral-700 hover:bg-neutral-50 hover:text-neutral-900 border border-transparent'
+                            : 'text-neutral-800 hover:bg-neutral-50 hover:text-neutral-900 border border-transparent'
                         }`}
                       >
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => handleToggle(item)}
-                          className="mt-0.5 rounded text-brand-green focus:ring-brand-green"
+                          className="mt-1 h-4 w-4 rounded text-brand-green focus:ring-brand-green"
                         />
                         <span className="leading-snug">{item}</span>
                       </label>

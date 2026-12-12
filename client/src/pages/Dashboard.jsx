@@ -3024,6 +3024,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const location = useLocation();
   const [paymentNotice, setPaymentNotice] = useState(() => location.state?.message || '');
+  const [volunteerRegNotice, setVolunteerRegNotice] = useState(() => Boolean(location.state?.volunteerRegistered));
   const [profile, setProfile] = useState(null);
   const [links, setLinks] = useState(null);
   const [documents, setDocuments] = useState(null);
@@ -3829,6 +3830,32 @@ export default function Dashboard() {
 
         {/* Main Scrollable Content */}
         <main className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-8 space-y-6">
+
+          {/* Volunteer Registration Success Notice */}
+          {volunteerRegNotice && (
+            <div className="rounded-2xl border border-emerald-300 bg-emerald-50/90 p-4 shadow-sm flex items-start justify-between gap-3 animate-in fade-in">
+              <div className="flex items-start gap-3">
+                <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
+                  </svg>
+                </div>
+                <div>
+                  <h4 className="font-bold text-xs sm:text-sm text-emerald-950">Registration Successful</h4>
+                  <p className="text-xs text-emerald-800 mt-0.5 leading-relaxed">
+                    Welcome to Tamil Nadu Volunteers! Your volunteer registration is complete and active in your volunteer portal.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVolunteerRegNotice(false)}
+                className="text-xs font-bold text-emerald-700 hover:text-emerald-900 px-2 py-1 rounded-lg hover:bg-emerald-100"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {/* Payment Proof Submitted Banner Notice */}
           {paymentNotice && (
