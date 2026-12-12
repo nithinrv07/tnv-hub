@@ -41,7 +41,39 @@ export default function OrganisationSearch({ id, name, ngoId, onChange, invalid,
   }, []);
 
   const pick = org => {
-    onChange({ name: org.organisation_name, ngo_id: org.id });
+    const rawParts = [
+      org.address,
+      org.panchayat,
+      org.assembly_constituency,
+      org.zone_name,
+      org.ward ? `Ward ${org.ward}` : '',
+      org.city,
+      org.home_district,
+      org.district_name,
+      org.state,
+      org.country,
+      org.pincode ? `PIN ${org.pincode}` : ''
+    ]
+      .map(v => String(v || '').trim())
+      .filter(Boolean);
+
+    const seen = new Set();
+    const uniqueParts = rawParts.filter(part => {
+      const key = part.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const area = uniqueParts.join(', ');
+
+    onChange({
+      name: org.organisation_name,
+      ngo_id: org.id,
+      area,
+      address: org.address || '',
+      district_name: org.district_name || '',
+      location: org
+    });
     setOpen(false);
   };
 

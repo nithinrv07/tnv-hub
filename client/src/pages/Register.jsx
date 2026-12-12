@@ -14,15 +14,30 @@ import PasswordInput from '../components/form/PasswordInput.jsx';
 import AboutTip, { FieldAboutContext } from '../components/form/AboutTip.jsx';
 import DistrictSelect from '../components/form/DistrictSelect.jsx';
 import OrganisationSearch from '../components/form/OrganisationSearch.jsx';
+import DobSelect from '../components/form/DobSelect.jsx';
+import SearchableCombobox from '../components/form/SearchableCombobox.jsx';
+import DepartmentSelect from '../components/form/DepartmentSelect.jsx';
+import ModeOfWorkSelect from '../components/form/ModeOfWorkSelect.jsx';
 import PastFieldWorkSelect from '../components/PastFieldWorkSelect.jsx';
 import Spinner from '../components/Spinner.jsx';
 import REGISTRATION from '../data/registrationOptions.json';
 import { INDIAN_STATES, COUNTRIES, NATIONALITIES } from '../data/places.js';
 
-const FIELD_ORDER = [
+const VOLUNTEER_FIELD_ORDER = [
   'photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status',
   'blood_group', 'aadhaarNumber', 'passport_number', 'id_consent',
-  'affiliation', 'organization_name', 'work_study_status', 'employer_name', 'student_dept', 'student_year',
+  'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat',
+  'city', 'address', 'pincode',
+  'affiliation', 'occupation', 'organization_name', 'study_standard', 'degree', 'year_of_study', 'subject', 'employer_name', 'qualification',
+  'company_area',
+  'past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead', 'participation_type',
+  'password', 'confirm_password'
+];
+
+const CLUB_FIELD_ORDER = [
+  'photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status',
+  'blood_group', 'aadhaarNumber', 'passport_number', 'id_consent',
+  'affiliation', 'organization_name', 'work_study_status', 'employer_name',
   'company_area', 'occupation',
   'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat',
   'city', 'address', 'pincode',
@@ -46,30 +61,29 @@ const SKILL_SUGGESTIONS = [
 
 // The volunteer form is filled in one box at a time. Each step lists the fields
 // it holds, so "Next" only checks those and an error can open the right step.
-const STEPS = [
-  {
-    title: 'Personal',
-    fields: ['photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status', 'blood_group', 'aadhaarNumber', 'aadhaar', 'passport_number', 'id_consent']
-  },
-  {
-    title: 'Affiliation',
-    fields: ['affiliation', 'organization_name', 'ngo_id', 'work_study_status', 'employer_name', 'student_dept', 'student_year', 'company_area', 'occupation']
-  },
-  {
-    title: 'Where you live',
-    fields: ['country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat', 'city', 'address', 'pincode']
-  },
-  {
-    title: 'Volunteering',
-    fields: ['past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead']
-  },
-  {
-    title: 'Account security',
-    fields: ['password', 'confirm_password']
-  }
-];
-const LAST_STEP = STEPS.length - 1;
-const stepOfField = field => STEPS.findIndex(s => s.fields.includes(field));
+const WHERE_YOU_LIVE_STEP = {
+  title: 'Where you live',
+  fields: ['country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat', 'city', 'address', 'pincode']
+};
+const PERSONAL_STEP = {
+  title: 'Personal',
+  fields: ['photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status', 'blood_group', 'aadhaarNumber', 'aadhaar', 'passport_number', 'id_consent']
+};
+const AFFILIATION_STEP = {
+  title: 'Affiliation',
+  fields: ['affiliation', 'organization_name', 'ngo_id', 'work_study_status', 'occupation', 'study_standard', 'degree', 'year_of_study', 'subject', 'employer_name', 'qualification', 'company_area']
+};
+const VOLUNTEERING_STEP = {
+  title: 'Volunteering',
+  fields: ['past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead', 'participation_type']
+};
+const SECURITY_STEP = {
+  title: 'Account security',
+  fields: ['password', 'confirm_password']
+};
+
+const VOLUNTEER_STEPS = [PERSONAL_STEP, WHERE_YOU_LIVE_STEP, AFFILIATION_STEP, VOLUNTEERING_STEP, SECURITY_STEP];
+const LAST_STEP = VOLUNTEER_STEPS.length - 1;
 
 // "About this question" text behind the (i) icon on each question
 const FIELD_ABOUT = {
@@ -87,7 +101,13 @@ const FIELD_ABOUT = {
   work_study_status: 'Helps us suggest activities that fit around your studies or work.',
   employer_name: 'Your college or workplace. Used to group volunteers from the same place.',
   company_area: 'The area you study or work in, so we can suggest activities nearby.',
-  occupation: 'Your field or skills help us match you to the right department.',
+  occupation: 'Your occupation or field helps us match you to the right opportunities and departments.',
+  study_standard: 'Your current school standard / class.',
+  degree: 'Your current college degree programme.',
+  year_of_study: 'Which year of college you are currently in.',
+  subject: 'Your major, branch, or specialisation.',
+  qualification: 'Your highest educational or professional qualification.',
+  participation_type: 'Choose Volunteer for free event participation, or Membership for official member benefits including a birthday tree planted in your name.',
   address: 'Your home address for our records and for sending official letters.',
   state: 'The state you live in.',
   country: 'The country you live in.',
@@ -114,11 +134,11 @@ const FIELD_ABOUT = {
 };
 
 // 1 — 2 — 3 — 4 — 5 progress bar. Finished steps can be clicked to go back.
-function StepProgress({ current, onSelect }) {
+function StepProgress({ current, steps, onSelect }) {
   return (
     <nav aria-label="Registration progress">
       <ol className="flex items-start">
-        {STEPS.map((s, i) => {
+        {steps.map((s, i) => {
           const done = i < current;
           const active = i === current;
           return (
@@ -165,14 +185,25 @@ function StepProgress({ current, onSelect }) {
         })}
       </ol>
       <p className="mt-3 text-center text-sm font-semibold text-brand-green-dark sm:hidden">
-        Step {current + 1} of {STEPS.length}: {STEPS[current].title}
+        Step {current + 1} of {steps.length}: {steps[current].title}
       </p>
     </nav>
   );
 }
 
 const AVAILABILITY_DAYS = ['Weekdays', 'Weekends', 'Weekdays and weekends', 'Evenings only', 'Flexible / when called'];
+const VOLUNTEER_AVAILABILITY_DAYS = ['Weekdays', 'Weekends', 'Daily', 'Monthly activities only', 'Evenings only', 'Flexible / when called'];
 const AVAILABILITY_HOURS = ['Less than 3 hours', '3 to 6 hours', '6 to 10 hours', 'More than 10 hours'];
+const SCHOOL_STANDARDS = [
+  '1st Standard', '2nd Standard', '3rd Standard', '4th Standard', '5th Standard', '6th Standard',
+  '7th Standard', '8th Standard', '9th Standard', '10th Standard', '11th Standard', '12th Standard'
+];
+const DEGREE_OPTIONS = [
+  'B.E. / B.Tech', 'B.Sc.', 'B.Com.', 'B.A.', 'BBA', 'BCA', 'B.Arch', 'B.Pharm', 'B.Ed.',
+  'LL.B.', 'MBBS', 'BDS', 'BPT', 'B.Des', 'M.E. / M.Tech', 'M.Sc.', 'M.Com.', 'M.A.',
+  'MBA', 'MCA', 'M.Ed.', 'LL.M.', 'Ph.D.', 'Diploma', 'ITI', 'Other'
+];
+const YEAR_OF_STUDY_OPTIONS = ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'];
 
 const AVAILABILITY = {
   email: {
@@ -215,7 +246,7 @@ function Section({ title, subtitle, children, active = true }) {
     <fieldset className={`${active ? 'grid' : 'hidden'} min-w-0 gap-5 border-t border-brand-green-tint pt-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 [&>*]:min-w-0 [&>.sm\:col-span-2]:lg:col-span-3 [&>.sm\:col-span-2]:xl:col-span-4`}>
       <legend className="float-left mb-1 w-full sm:col-span-full">
         <span className="block text-lg font-bold text-brand-green-dark">{title}</span>
-        {subtitle && <span className="block text-xs font-normal text-neutral-500 mt-0.5">{subtitle}</span>}
+        {subtitle && <span className="block text-sm font-medium text-neutral-700 mt-0.5">{subtitle}</span>}
       </legend>
       {children}
     </fieldset>
@@ -232,27 +263,83 @@ const COLLAB_INTERESTS = [
   'Disaster Relief Emergency Logistics Network',
   'Free Tuition Centres & Student Mentoring',
   'Anti-Drug & Civic Awareness Campaigns',
-  'Medical Camps & Emergency Blood Donation'
+  'Medical Camps & Emergency Blood Donation',
+  'Women Empowerment, Safety & Self-Help Groups',
+  'Rural Development, Lake Restoration & Clean Village Drives',
+  'Skill Development, Career Guidance & Youth Employment',
+  'Farmers Welfare & Sustainable Agriculture Support',
+  'Waste Management, Plastic-Free Drives & Climate Action',
+  'Differently Abled Support, Senior Citizen & Orphan Care',
+  'Digital Literacy, Tech Support & Research Partnerships',
+  'Animal Welfare & Ecological Conservation',
+  'Organ Donation & Mental Health Awareness'
 ];
 
-const ORG_TYPES = ['NGO / Trust', 'College / University', 'School', 'Company / CSR', 'Government body', 'Community group', 'Association / Club', 'Other'];
+const ORG_TYPES = ['NGO / Trust', 'College', 'University', 'School', 'Company / CSR', 'Government body', 'Community group', 'Association / Club', 'Other'];
+const VOLUNTEER_STRENGTH_OPTIONS = [
+  'Under 50',
+  '50 - 100',
+  '100 - 500',
+  '500 - 1,000',
+  '1,000 - 1,500',
+  '1,500 - 2,000',
+  '2,000 - 2,500',
+  '2,500 - 3,000',
+  '3,000 - 3,500',
+  '3,500 - 4,000',
+  '4,000 - 4,500',
+  '4,500 - 5,000',
+  '5,000 - 5,500',
+  '5,500 - 6,000',
+  '6,000 - 6,500',
+  '6,500 - 7,000',
+  '7,000 - 7,500',
+  '7,500 - 8,000',
+  '8,000 - 8,500',
+  '8,500 - 9,000',
+  '9,000 - 9,500',
+  '9,500 - 10,000',
+  'Over 10,000'
+];
+
+const EMPTY_CONTACT = () => ({ name: '', designation: '', phone: '', email: '' });
 
 const COLLAB_BLANK = {
   organisation_name: '',
   category: '',
+  is_registered: '',
   reg_number: '',
+  starting_year: '',
   website: '',
   org_email: '',
   org_phone: '',
+  chairperson_name: '',
+  chairperson_phone: '',
+  chairperson_email: '',
   poc_name: '',
   poc_designation: '',
   poc_phone: '',
   poc_email: '',
+  nodal_name: '',
+  nodal_designation: '',
+  nodal_phone: '',
+  nodal_email: '',
+  country: 'India',
+  custom_country: '',
+  nationality: '',
+  state: 'Tamil Nadu',
+  home_district: '',
+  district_id: '',
   district_name: '',
   zone: '',
   ward: '',
+  assembly_constituency: '',
+  panchayat: '',
+  city: '',
+  pincode: '',
   address: '',
   volunteer_strength: '',
+  participation_type: '',
   interests: [],
   proposal: '',
   email: '',
@@ -266,28 +353,70 @@ const COLLAB_FIELDS = Object.keys(COLLAB_BLANK).concat('logo');
 function InstitutionForm({ districts }) {
   const navigate = useNavigate();
   const [form, setForm] = useState(COLLAB_BLANK);
+  const [extraPoc, setExtraPoc] = useState(null);
+  const [extraNodal, setExtraNodal] = useState(null);
   const [logo, setLogo] = useState('');
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
   const logoInputRef = useRef(null);
 
-  const allDistrictNames = useMemo(() => {
-    if (districts && districts.length) return districts.map(d => d.name || d).sort();
-    return ZONES.flatMap(z => z.districts).sort();
-  }, [districts]);
+  const currentYear = new Date().getFullYear();
+  const startingYears = useMemo(() => {
+    const arr = [];
+    for (let y = currentYear; y >= 1900; y--) arr.push(String(y));
+    return arr;
+  }, [currentYear]);
 
-  const inChennai = isChennai(form.district_name);
+  const yearsRunning = useMemo(() => {
+    if (!form.starting_year) return null;
+    const yr = Number(form.starting_year);
+    if (!Number.isFinite(yr) || yr > currentYear || yr < 1800) return null;
+    return Math.max(0, currentYear - yr);
+  }, [form.starting_year, currentYear]);
+
+  const residency = form.country !== 'India'
+    ? 'abroad'
+    : (form.state === 'Tamil Nadu' || !form.state ? 'tamil_nadu' : 'india');
+  const inTN = residency === 'tamil_nadu';
+  const abroad = residency === 'abroad';
+  const inChennai = inTN && isChennai(form.district_id);
   const wards = useMemo(() => wardsForZone(form.zone), [form.zone]);
+  const availableConstituencies = useMemo(() => {
+    const byDistrict = REGISTRATION.options?.constituencies_by_district || {};
+    return form.district_id ? (byDistrict[form.district_id] || []) : [];
+  }, [form.district_id]);
 
   const set = (field, value) => {
-    setForm(prev => ({
-      ...prev,
-      [field]: value,
-      // A new district or zone clears the choices that depended on it
-      ...(field === 'district_name' ? { zone: '', ward: '' } : {}),
-      ...(field === 'zone' ? { ward: '' } : {})
-    }));
+    setForm(prev => {
+      const next = { ...prev, [field]: value };
+      if (field === 'is_registered' && value !== 'yes') next.reg_number = '';
+      if (field === 'country') {
+        if (value === 'India') {
+          next.state = 'Tamil Nadu';
+          next.custom_country = '';
+          next.nationality = '';
+        } else {
+          next.state = '';
+          next.home_district = '';
+          next.zone = '';
+          next.ward = '';
+        }
+      }
+      if (field === 'state' && value !== 'Tamil Nadu') {
+        next.zone = '';
+        next.ward = '';
+      }
+      if (field === 'district_id') {
+        const matched = (districts || []).find(d => String(d.id) === String(value));
+        next.district_name = matched ? matched.name : '';
+        next.zone = '';
+        next.ward = '';
+        next.assembly_constituency = '';
+      }
+      if (field === 'zone') next.ward = '';
+      return next;
+    });
     if (errors[field]) setErrors(prev => ({ ...prev, [field]: undefined }));
   };
 
@@ -317,22 +446,68 @@ function InstitutionForm({ districts }) {
 
   const validate = () => {
     const e = {};
-    const phoneOk = v => /^[6-9]\d{9}$/.test(v.replace(/[\s-]/g, ''));
+    const phoneOk = v => /^[6-9]\d{9}$/.test((v || '').replace(/[\s-()]/g, ''));
+    const intlPhoneOk = v => /^\+[1-9]\d{6,14}$/.test((v || '').replace(/[\s-()]/g, ''));
+
     if (!form.organisation_name.trim()) e.organisation_name = 'Enter the organisation name.';
     if (!logo) e.logo = 'Upload your organisation logo.';
+    if (!form.is_registered) e.is_registered = 'Select whether your organisation is registered.';
+    if (form.is_registered === 'yes' && !form.reg_number.trim()) e.reg_number = 'Enter the registration number.';
+    if (!form.starting_year) e.starting_year = 'Select the starting year.';
     if (!EMAIL_RE.test(form.org_email.trim())) e.org_email = 'Enter the organisation email address.';
     if (!phoneOk(form.org_phone)) e.org_phone = 'Enter a 10-digit phone number.';
+    if (!form.chairperson_name.trim()) e.chairperson_name = 'Enter the chairperson name.';
+    if (!phoneOk(form.chairperson_phone)) e.chairperson_phone = 'Enter a 10-digit mobile number.';
+    if (!EMAIL_RE.test(form.chairperson_email.trim())) e.chairperson_email = 'Enter a valid email address.';
+
     if (!form.poc_name.trim()) e.poc_name = 'Enter the name of the person we should contact.';
     if (!form.poc_designation.trim()) e.poc_designation = 'Enter their designation, e.g. President or Secretary.';
     if (!phoneOk(form.poc_phone)) e.poc_phone = 'Enter a 10-digit mobile number.';
     if (form.poc_email.trim() && !EMAIL_RE.test(form.poc_email.trim())) e.poc_email = 'Enter a valid email address.';
-    if (!form.district_name) e.district_name = 'Choose a district.';
+
+    if (extraPoc) {
+      if (!extraPoc.name.trim()) e.extra_poc_name = 'Enter the additional contact name.';
+      if (!extraPoc.designation.trim()) e.extra_poc_designation = 'Enter their designation.';
+      if (!phoneOk(extraPoc.phone)) e.extra_poc_phone = 'Enter a 10-digit mobile number.';
+      if (extraPoc.email.trim() && !EMAIL_RE.test(extraPoc.email.trim())) e.extra_poc_email = 'Enter a valid email address.';
+    }
+
+    if (!form.nodal_name.trim()) e.nodal_name = 'Enter the nodal person name.';
+    if (!form.nodal_designation.trim()) e.nodal_designation = 'Enter the nodal person designation.';
+    if (!phoneOk(form.nodal_phone)) e.nodal_phone = 'Enter a 10-digit mobile number.';
+    if (form.nodal_email.trim() && !EMAIL_RE.test(form.nodal_email.trim())) e.nodal_email = 'Enter a valid email address.';
+
+    if (extraNodal) {
+      if (!extraNodal.name.trim()) e.extra_nodal_name = 'Enter the additional nodal person name.';
+      if (!extraNodal.designation.trim()) e.extra_nodal_designation = 'Enter their designation.';
+      if (!phoneOk(extraNodal.phone)) e.extra_nodal_phone = 'Enter a 10-digit mobile number.';
+      if (extraNodal.email.trim() && !EMAIL_RE.test(extraNodal.email.trim())) e.extra_nodal_email = 'Enter a valid email address.';
+    }
+
+    if (!form.country) e.country = 'Select your country.';
+    if (form.country === 'Other' && !form.custom_country.trim()) e.custom_country = 'Enter the country.';
+    if (abroad && !form.nationality) e.nationality = 'Select nationality.';
+    if (form.country === 'India' && !form.state) e.state = 'Select your state.';
+    if (residency === 'india' && !form.home_district.trim()) e.home_district = 'Enter your district.';
+    if (!form.district_id) e.district_id = 'Choose a district.';
     if (inChennai && !form.zone) e.zone = 'Choose the Chennai Corporation zone.';
     if (inChennai && !form.ward) e.ward = 'Choose the ward.';
+    if (form.city.trim().length < 2) e.city = 'Enter your town or city.';
+    if (abroad) {
+      if (!/^[A-Za-z0-9 -]{3,10}$/.test(form.pincode.trim())) e.pincode = 'Enter your postal code.';
+    } else if (!/^\d{6}$/.test(form.pincode.trim())) {
+      e.pincode = 'PIN code must contain exactly 6 digits.';
+    }
+    if (form.address.trim().length < 5) e.address = 'Enter your street address.';
+
     if (form.interests.length === 0) e.interests = 'Choose at least one area of collaboration.';
     if (form.proposal.trim().length < 20) e.proposal = 'Describe your proposed initiative in a few sentences.';
+    if (!['volunteer', 'membership'].includes(form.participation_type)) e.participation_type = 'Choose Volunteer or Membership.';
     if (form.password.length < 6) e.password = 'Password must be at least 6 characters.';
     if (form.confirm_password !== form.password) e.confirm_password = 'Passwords do not match.';
+
+    // Keep unused helper reference silence-free if needed
+    void intlPhoneOk;
     return e;
   };
 
@@ -347,24 +522,47 @@ function InstitutionForm({ districts }) {
     setFormError('');
     const found = validate();
     setErrors(found);
-    const first = COLLAB_FIELDS.find(f => found[f]);
+    const orderedKeys = COLLAB_FIELDS.concat([
+      'extra_poc_name', 'extra_poc_designation', 'extra_poc_phone', 'extra_poc_email',
+      'extra_nodal_name', 'extra_nodal_designation', 'extra_nodal_phone', 'extra_nodal_email'
+    ]);
+    const first = orderedKeys.find(f => found[f]);
     if (first) {
       focusField(first);
       return;
     }
 
     setLoading(true);
-    const { confirm_password: _, ...body } = form;
+    const { confirm_password: _, custom_country: __, ...body } = form;
+    const resolvedCountry = form.country === 'Other' ? form.custom_country.trim() : form.country;
     const res = await api('/api/collab/register', {
       method: 'POST',
       timeoutMs: 30000,
       body: {
         ...body,
+        residency,
+        country: resolvedCountry,
+        district_id: form.district_id ? Number(form.district_id) : null,
+        zone: inChennai && form.zone ? Number(form.zone) : null,
+        ward: inChennai && form.ward ? Number(form.ward) : null,
+        assembly_constituency: inTN ? form.assembly_constituency : '',
+        panchayat: inTN ? form.panchayat : '',
+        years_running: yearsRunning,
+        additional_pocs: extraPoc ? [extraPoc] : [],
+        nodal_person: {
+          name: form.nodal_name.trim(),
+          designation: form.nodal_designation.trim(),
+          phone: form.nodal_phone.trim(),
+          email: form.nodal_email.trim().toLowerCase()
+        },
+        additional_nodal_persons: extraNodal ? [extraNodal] : [],
         logo,
         // The organisation email is the sign-in email
         email: body.org_email.trim().toLowerCase(),
         org_email: body.org_email.trim().toLowerCase(),
-        poc_email: body.poc_email.trim().toLowerCase()
+        chairperson_email: body.chairperson_email.trim().toLowerCase(),
+        poc_email: body.poc_email.trim().toLowerCase(),
+        nodal_email: body.nodal_email.trim().toLowerCase()
       }
     });
     setLoading(false);
@@ -372,7 +570,11 @@ function InstitutionForm({ districts }) {
     if (res.ok && res.data?.session?.access_token) {
       saveToken(res.data.session.access_token, res.data.session.refresh_token);
       saveUser({ username: res.data.profile.email, full_name: res.data.profile.full_name, role: 'ngo', profile: res.data.profile });
-      // Organisations pay the ₹365 registration fee before reaching their portal
+      if (form.participation_type === 'volunteer') {
+        navigate('/ngo', { replace: true, state: { ngoRegistered: true } });
+        return;
+      }
+      // Organisations choosing Membership pay the ₹365 registration fee before reaching their portal
       navigate('/register/payment', { replace: true, state: { profile: res.data.profile, account: 'organisation' } });
       return;
     }
@@ -415,7 +617,7 @@ function InstitutionForm({ districts }) {
         maxLength={props.maxLength}
         placeholder={props.placeholder}
       />
-      {props.hint && !errors[name] && <p className="mt-1 text-xs text-neutral-muted">{props.hint}</p>}
+      {props.hint && !errors[name] && <p className="mt-1 text-sm font-medium text-neutral-700">{props.hint}</p>}
       {errorText(name)}
     </div>
   );
@@ -436,7 +638,72 @@ function InstitutionForm({ districts }) {
           ? <option key={c.value} value={c.value}>{c.label}</option>
           : <option key={c} value={c}>{c}</option>))}
       </select>
+      {props.hint && !errors[name] && <p className="mt-1 text-sm font-medium text-neutral-700">{props.hint}</p>}
       {errorText(name)}
+    </div>
+  );
+
+  const renderContactFields = (prefix, contact, onUpdate, requiredEmail = false) => (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div>
+        {label(`${prefix}_name`, 'Full name', true)}
+        <input
+          id={`collab-${prefix}_name`}
+          type="text"
+          value={contact.name}
+          onChange={e => {
+            onUpdate('name', e.target.value);
+            if (errors[`${prefix}_name`]) setErrors(p => ({ ...p, [`${prefix}_name`]: undefined }));
+          }}
+          className={inputClass(errors[`${prefix}_name`])}
+        />
+        {errorText(`${prefix}_name`)}
+      </div>
+      <div>
+        {label(`${prefix}_designation`, 'Designation', true)}
+        <input
+          id={`collab-${prefix}_designation`}
+          type="text"
+          placeholder="e.g. President, Secretary, Coordinator"
+          value={contact.designation}
+          onChange={e => {
+            onUpdate('designation', e.target.value);
+            if (errors[`${prefix}_designation`]) setErrors(p => ({ ...p, [`${prefix}_designation`]: undefined }));
+          }}
+          className={inputClass(errors[`${prefix}_designation`])}
+        />
+        {errorText(`${prefix}_designation`)}
+      </div>
+      <div>
+        {label(`${prefix}_phone`, 'Mobile number', true)}
+        <input
+          id={`collab-${prefix}_phone`}
+          type="tel"
+          inputMode="numeric"
+          maxLength={10}
+          value={contact.phone}
+          onChange={e => {
+            onUpdate('phone', e.target.value);
+            if (errors[`${prefix}_phone`]) setErrors(p => ({ ...p, [`${prefix}_phone`]: undefined }));
+          }}
+          className={inputClass(errors[`${prefix}_phone`])}
+        />
+        {errorText(`${prefix}_phone`)}
+      </div>
+      <div>
+        {label(`${prefix}_email`, 'Email', requiredEmail)}
+        <input
+          id={`collab-${prefix}_email`}
+          type="email"
+          value={contact.email}
+          onChange={e => {
+            onUpdate('email', e.target.value);
+            if (errors[`${prefix}_email`]) setErrors(p => ({ ...p, [`${prefix}_email`]: undefined }));
+          }}
+          className={inputClass(errors[`${prefix}_email`])}
+        />
+        {errorText(`${prefix}_email`)}
+      </div>
     </div>
   );
 
@@ -448,7 +715,7 @@ function InstitutionForm({ districts }) {
       <section className={section}>
         <div>
           <h2 className={heading}>Organisation details</h2>
-          <p className="text-xs text-neutral-muted mt-0.5">For institutions, NGOs, trusts, companies and community organisations.</p>
+          <p className="text-sm font-medium text-neutral-700 mt-0.5">For institutions, NGOs, trusts, companies and community organisations.</p>
         </div>
 
         {/* Logo */}
@@ -462,7 +729,7 @@ function InstitutionForm({ districts }) {
           </div>
           <div className="min-w-0 space-y-1.5">
             <p className="text-sm font-bold text-brand-green-dark">Organisation logo<span className="text-status-no-answer"> *</span></p>
-            <p className="text-xs text-neutral-600">A clear square image works best. PNG, JPG or WEBP, under 5 MB.</p>
+            <p className="text-sm font-medium text-neutral-700">A clear square image works best. PNG, JPG or WEBP, under 5 MB.</p>
             <div className="flex items-center gap-3 pt-1">
               <input ref={logoInputRef} id="collab-logo" type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogo} className="hidden" />
               <button
@@ -493,34 +760,209 @@ function InstitutionForm({ districts }) {
         <div className="grid gap-4 sm:grid-cols-2">
           {field('organisation_name', 'Organisation name', { wide: true }, true)}
           {select('category', 'Type of organisation', ORG_TYPES)}
-          {field('reg_number', 'Registration number')}
+          {select('starting_year', 'Starting year', startingYears, true, { placeholder: 'Select starting year…' })}
+          {yearsRunning !== null && (
+            <div className="sm:col-span-2 rounded-xl border border-neutral-300 bg-neutral-50 px-4 py-2.5">
+              <p className="text-sm font-bold text-neutral-950">
+                Years Organisation Running: {yearsRunning === 0 ? 'Less than 1 year (Started this year)' : `${yearsRunning} ${yearsRunning === 1 ? 'year' : 'years'}`}
+              </p>
+            </div>
+          )}
+
+          <div className="sm:col-span-2">
+            <span className="mb-1.5 block text-sm font-semibold text-neutral-ink">
+              Is your organisation registered? <span className="text-status-no-answer">*</span>
+            </span>
+            <div id="collab-is_registered" className="grid gap-3 sm:grid-cols-2">
+              {[['yes', 'Registered'], ['no', 'Not Registered']].map(([val, text]) => (
+                <label key={val} className="flex min-h-tap cursor-pointer items-center gap-2.5 rounded-lg border border-neutral-muted/40 px-3.5 py-2 has-[:checked]:border-brand-green has-[:checked]:bg-brand-green-tint/40">
+                  <input
+                    type="radio"
+                    name="collab-is_registered"
+                    value={val}
+                    checked={form.is_registered === val}
+                    onChange={() => set('is_registered', val)}
+                    className="h-4 w-4 accent-brand-green"
+                  />
+                  <span className="text-sm font-semibold text-neutral-ink">{text}</span>
+                </label>
+              ))}
+            </div>
+            {errorText('is_registered')}
+          </div>
+
+          {form.is_registered === 'yes' && field('reg_number', 'Registration number', { wide: true }, true)}
+
           {field('org_email', 'Organisation email', { type: 'email', autoComplete: 'off', placeholder: 'office@organisation.org', hint: 'This is also your sign-in email. It cannot be changed later.' }, true)}
           {field('org_phone', 'Organisation phone', { type: 'tel', inputMode: 'numeric', maxLength: 10 }, true)}
           {field('website', 'Website', { type: 'url', placeholder: 'https://', wide: true })}
-          {select('volunteer_strength', 'People who could take part', ['Under 50', '50 - 100', '100 - 500', '500 - 1,000', 'Over 1,000'], false, { wide: true })}
+          {select('volunteer_strength', 'People who could take part', VOLUNTEER_STRENGTH_OPTIONS, false, { wide: true })}
+
+          <div className="sm:col-span-2 border-t border-brand-green-tint pt-4 mt-1">
+            <h3 className="text-sm font-bold text-brand-green-dark">Chairperson details</h3>
+          </div>
+          {field('chairperson_name', 'Chairperson name', { wide: true }, true)}
+          {field('chairperson_phone', 'Chairperson phone number', { type: 'tel', inputMode: 'numeric', maxLength: 10 }, true)}
+          {field('chairperson_email', 'Chairperson email', { type: 'email' }, true)}
         </div>
       </section>
 
       <section className={section}>
         <div>
-          <h2 className={heading}>Point of contact</h2>
-          <p className="text-xs text-neutral-muted mt-0.5">A person with authority in the organisation, such as the President, Secretary, Principal or CSR Head.</p>
+          <h2 className={heading}>Point of Contact &amp; Nodal Person</h2>
+          <p className="text-sm font-medium text-neutral-700 mt-0.5">A person with authority in the organisation, such as the President, Secretary, Principal or CSR Head, along with your nodal coordinator.</p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {field('poc_name', 'Full name', { autoComplete: 'name' }, true)}
-          {field('poc_designation', 'Designation', { placeholder: 'e.g. President, Secretary' }, true)}
-          {field('poc_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', maxLength: 10, autoComplete: 'tel' }, true)}
-          {field('poc_email', 'Email', { type: 'email', autoComplete: 'email' })}
+
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-brand-green-dark">Point of Contact</h3>
+            {!extraPoc ? (
+              <button
+                type="button"
+                onClick={() => setExtraPoc(EMPTY_CONTACT())}
+                className="inline-flex min-h-tap items-center rounded-lg border border-brand-green/40 bg-white px-3 py-1.5 text-xs font-bold text-brand-green hover:bg-brand-green-tint"
+              >
+                + Add another Point of Contact
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setExtraPoc(null)}
+                className="text-xs font-semibold text-rose-600 hover:text-rose-800"
+              >
+                Remove extra Point of Contact
+              </button>
+            )}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {field('poc_name', 'Full name', { autoComplete: 'name' }, true)}
+            {field('poc_designation', 'Designation', { placeholder: 'e.g. President, Secretary' }, true)}
+            {field('poc_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', maxLength: 10, autoComplete: 'tel' }, true)}
+            {field('poc_email', 'Email', { type: 'email', autoComplete: 'email' })}
+          </div>
+
+          {extraPoc && (
+            <div className="rounded-xl border border-brand-green-tint bg-neutral-bg/50 p-4 space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-brand-green-dark">Additional Point of Contact</p>
+              {renderContactFields(
+                'extra_poc',
+                extraPoc,
+                (k, v) => setExtraPoc(prev => ({ ...prev, [k]: v }))
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-4 border-t border-brand-green-tint pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-brand-green-dark">Nodal Person</h3>
+            {!extraNodal ? (
+              <button
+                type="button"
+                onClick={() => setExtraNodal(EMPTY_CONTACT())}
+                className="inline-flex min-h-tap items-center rounded-lg border border-brand-green/40 bg-white px-3 py-1.5 text-xs font-bold text-brand-green hover:bg-brand-green-tint"
+              >
+                + Add another Nodal Person
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setExtraNodal(null)}
+                className="text-xs font-semibold text-rose-600 hover:text-rose-800"
+              >
+                Remove extra Nodal Person
+              </button>
+            )}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {field('nodal_name', 'Full name', {}, true)}
+            {field('nodal_designation', 'Designation', { placeholder: 'e.g. Coordinator, Faculty Advisor' }, true)}
+            {field('nodal_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', maxLength: 10 }, true)}
+            {field('nodal_email', 'Email', { type: 'email' })}
+          </div>
+
+          {extraNodal && (
+            <div className="rounded-xl border border-brand-green-tint bg-neutral-bg/50 p-4 space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-brand-green-dark">Additional Nodal Person</p>
+              {renderContactFields(
+                'extra_nodal',
+                extraNodal,
+                (k, v) => setExtraNodal(prev => ({ ...prev, [k]: v }))
+              )}
+            </div>
+          )}
         </div>
       </section>
 
       <section className={section}>
-        <h2 className={heading}>Location</h2>
+        <div>
+          <h2 className={heading}>Location</h2>
+          <p className="text-sm font-medium text-neutral-700 mt-0.5">
+            {inTN ? 'Location mapping for taluk and district coordination' : 'Your address, and the Tamil Nadu district you would like to collaborate with'}
+          </p>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          {select('district_name', 'District', allDistrictNames, true, { placeholder: 'Choose a district…' })}
+          {select('country', 'Country', COUNTRIES, true, { placeholder: 'Select country' })}
+          {form.country === 'Other' && field('custom_country', 'Specify Country', { placeholder: 'Type your country' }, true)}
+
+          {form.country === 'India' ? (
+            <>
+              {select('state', 'State / Union Territory', INDIAN_STATES, true, { placeholder: 'Select your state' })}
+              {!inTN && field('home_district', 'District', { autoComplete: 'address-level2' }, true)}
+            </>
+          ) : (
+            <>
+              {select('nationality', 'Nationality', NATIONALITIES, true, { placeholder: 'Select nationality' })}
+              {field('state', 'State / Province / Region', { placeholder: 'Type your state or province' })}
+              {field('home_district', 'District / County', { placeholder: 'Type your district or county' })}
+            </>
+          )}
+
+          <div>
+            {label('district_id', inTN ? 'Native District' : 'Tamil Nadu district to collaborate with', true)}
+            <DistrictSelect
+              id="collab-district_id"
+              invalid={Boolean(errors.district_id)}
+              value={form.district_id}
+              onChange={e => set('district_id', e.target.value)}
+            />
+            {errorText('district_id')}
+          </div>
+
           {inChennai && select('zone', 'Chennai Corporation zone', CHENNAI_ZONES.map(z => ({ value: String(z.no), label: zoneLabel(z) })), true)}
           {inChennai && select('ward', 'Ward', wards.map(w => ({ value: String(w), label: `Ward ${w}` })), true, { disabled: !form.zone, placeholder: form.zone ? 'Choose a ward…' : 'Choose a zone first' })}
-          {field('address', 'Address', { wide: true, autoComplete: 'street-address' })}
+
+          {inTN && (
+            <>
+              {select('assembly_constituency', 'Assembly Constituency', availableConstituencies, false, {
+                disabled: !form.district_id || availableConstituencies.length === 0,
+                placeholder: form.district_id ? 'Select Constituency' : 'Select a district first'
+              })}
+              {field('panchayat', 'Panchayat / Ward')}
+            </>
+          )}
+
+          {field('city', 'Town / City', { placeholder: 'Enter your town or city', autoComplete: 'address-level2' }, true)}
+          {field('pincode', abroad ? 'Postal Code' : 'PIN Code', {
+            inputMode: abroad ? 'text' : 'numeric',
+            maxLength: abroad ? 10 : 6,
+            autoComplete: 'postal-code',
+            hint: abroad ? 'As used in your country.' : 'Exactly 6 digits (numbers only).'
+          }, true)}
+          <div className="sm:col-span-2">
+            {label('address', 'Street Address', true)}
+            <textarea
+              id="collab-address"
+              rows={2}
+              value={form.address}
+              onChange={e => set('address', e.target.value)}
+              aria-invalid={Boolean(errors.address)}
+              autoComplete="street-address"
+              placeholder="Door No, Street Name, Locality"
+              className={inputClass(errors.address)}
+            />
+            {errorText('address')}
+          </div>
         </div>
       </section>
 
@@ -553,6 +995,65 @@ function InstitutionForm({ districts }) {
             className={inputClass(errors.proposal)}
           />
           {errorText('proposal')}
+        </div>
+
+        {/* Volunteer vs Membership Choice for NGO / Organisation */}
+        <div className="space-y-4 pt-2">
+          <fieldset className="min-w-0" aria-describedby={errors.participation_type ? 'collab-participation_type-error' : undefined}>
+            <legend className="mb-2 block text-sm font-semibold text-neutral-ink">
+              Choose How You Want to Join <span className="text-status-no-answer">*</span>
+            </legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex min-h-tap cursor-pointer items-center gap-3 rounded-xl border-2 border-neutral-200 bg-white p-4 transition-all hover:border-brand-green/60 has-[:checked]:border-brand-green has-[:checked]:bg-brand-green-tint/40">
+                <input
+                  type="radio"
+                  id="collab-participation_type"
+                  name="collab-participation_type"
+                  value="volunteer"
+                  checked={form.participation_type === 'volunteer'}
+                  onChange={() => set('participation_type', 'volunteer')}
+                  className="h-4 w-4 shrink-0 accent-brand-green"
+                />
+                <span className="block text-base font-bold text-brand-green-dark">Volunteer (Free)</span>
+              </label>
+
+              <label className="flex min-h-tap cursor-pointer items-center gap-3 rounded-xl border-2 border-neutral-200 bg-white p-4 transition-all hover:border-brand-green/60 has-[:checked]:border-brand-green has-[:checked]:bg-brand-green-tint/40">
+                <input
+                  type="radio"
+                  name="collab-participation_type"
+                  value="membership"
+                  checked={form.participation_type === 'membership'}
+                  onChange={() => set('participation_type', 'membership')}
+                  className="h-4 w-4 shrink-0 accent-brand-green"
+                />
+                <span className="block text-base font-bold text-brand-green-dark">Membership (₹365 / year)</span>
+              </label>
+            </div>
+            {errorText('participation_type')}
+          </fieldset>
+
+          <div className="bg-brand-yellow-tint/40 border border-brand-yellow rounded-xl p-4 text-sm text-neutral-800 shadow-sm">
+            <h4 className="font-bold mb-3 flex items-center gap-2 text-brand-green-dark font-display text-base">
+              <svg className="w-5 h-5 text-brand-green" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              About your selection
+            </h4>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className={`bg-white/75 p-3.5 rounded-lg border transition-all ${form.participation_type === 'volunteer' ? 'border-brand-green ring-1 ring-brand-green/30' : 'border-brand-green/10'}`}>
+                <p className="font-bold text-brand-green-dark mb-1">Volunteer — Free Event Participation</p>
+                <p className="text-neutral-700 leading-relaxed text-xs sm:text-sm">
+                  Collaborate on local TNV events, awareness drives, medical camps, and community service initiatives at no registration cost. You go straight to your organisation portal after registering.
+                </p>
+              </div>
+              <div className={`bg-white/75 p-3.5 rounded-lg border transition-all ${form.participation_type === 'membership' ? 'border-brand-green ring-1 ring-brand-green/30' : 'border-brand-green/10'}`}>
+                <p className="font-bold text-brand-green-dark mb-1">Membership — Birthday Tree Plantation &amp; Official Partner Benefits</p>
+                <p className="text-neutral-700 leading-relaxed text-xs sm:text-sm">
+                  As an official TNV Member Organisation (₹365/year), a sapling is planted in honour of your birthday/anniversary, and you receive full partner recognition, verified certificates, and priority collaborative programmes.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -620,9 +1121,14 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
 
   const handleSwitchType = type => {
     setRegType(type);
+    setStep(0);
     setSearchParams({ type });
   };
   const isClub = regType === 'club';
+  const isVolunteer = true;
+  const activeSteps = VOLUNTEER_STEPS;
+  const activeFieldOrder = VOLUNTEER_FIELD_ORDER;
+  const stepOfField = field => activeSteps.findIndex(s => s.fields.includes(field));
 
   const [formError, setFormError] = useState('');
   const [available, setAvailable] = useState({ email: null });
@@ -701,8 +1207,10 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
       full_name: '', phone: '', email: '', dob: '', gender: '', marital_status: '',
       blood_group: '', affiliation: '', organization_name: '',
       work_study_status: '', employer_name: '', company_area: '', occupation: '',
+      study_standard: '', degree: '', year_of_study: '', subject: '', qualification: '',
       address: '', district_id: '', zone: '', ward: '', assembly_constituency: '', panchayat: '', pincode: '',
-      wing_to_join: '', department: '', mode_of_work: '', availability_days: '', availability_hours: '', preferred_designation: '',
+      wing_to_join: '', department: '', mode_of_work: '', mode_of_work_list: [], availability_days: '', availability_hours: '', preferred_designation: '',
+      participation_type: '',
       past_field_work: [], skills: [], previous_works: '', aadhaarNumber: '', aadhaar: '', id_consent: false, ngo_id: '', password: '', confirm_password: ''
     }
   });
@@ -718,6 +1226,8 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
   const watchedDepartment = watch('department');
   const watchedAffiliation = watch('affiliation');
   const watchedWorkStatus = watch('work_study_status');
+  const watchedOccupation = watch('occupation') || '';
+  const watchedParticipationType = watch('participation_type') || '';
   const watchedDob = watch('dob');
   const watchedPassword = watch('password');
   const watchedConfirmPassword = watch('confirm_password');
@@ -741,9 +1251,9 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
   };
 
   const goNext = async () => {
-    const ok = await trigger(STEPS[step].fields, { shouldFocus: true });
+    const ok = await trigger(activeSteps[step].fields, { shouldFocus: true });
     if (!ok) return;
-    if (step === 0 && available.email === 'taken') {
+    if (activeSteps[step].fields.includes('email') && available.email === 'taken') {
       setFocus('email');
       return;
     }
@@ -759,6 +1269,18 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
   const chennaiWards = useMemo(() => wardsForZone(watchedZone), [watchedZone]);
   const [skillInput, setSkillInput] = useState('');
   const [showSkillDropdown, setShowSkillDropdown] = useState(false);
+  const skillsBoxRef = useRef(null);
+
+  useEffect(() => {
+    if (!showSkillDropdown) return;
+    const handleOutside = e => {
+      if (skillsBoxRef.current && !skillsBoxRef.current.contains(e.target)) {
+        setShowSkillDropdown(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
+  }, [showSkillDropdown]);
 
   // Derive residency progressively from Country -> State
   useEffect(() => {
@@ -786,20 +1308,47 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     }
   }, [watchedCountry, setValue]);
 
-  // Hide & clear duplicate College / University Name when Student already picked a non-Individual affiliation
-  const hideStudentEmployerField = watchedWorkStatus === 'Student' && Boolean(watchedAffiliation) && watchedAffiliation !== 'Individual';
+  // Sync registration_type when switching between Volunteer and TNV Club
+  useEffect(() => {
+    setValue('registration_type', isClub ? 'club' : 'volunteer');
+  }, [isClub, setValue]);
+
+  // Clear department when wing changes so stale choices are not retained
+  const prevWingRef = useRef(watchedWing);
+  useEffect(() => {
+    if (prevWingRef.current !== watchedWing) {
+      setValue('department', '');
+      prevWingRef.current = watchedWing;
+    }
+  }, [watchedWing, setValue]);
+
+  // Occupation categories for Volunteer registration
+  const occupationLower = watchedOccupation.trim().toLowerCase();
+  const isSchoolStudent = isVolunteer && occupationLower === 'school student';
+  const isCollegeStudent = isVolunteer && occupationLower === 'college student';
+  const isWorkingOrOther = isVolunteer && Boolean(occupationLower) && !isSchoolStudent && !isCollegeStudent;
+
+  // Clear unrelated sub-fields when switching occupation category
+  useEffect(() => {
+    if (!isVolunteer) return;
+    if (!isSchoolStudent) setValue('study_standard', '');
+    if (!isCollegeStudent) {
+      setValue('degree', '');
+      setValue('year_of_study', '');
+      setValue('subject', '');
+    }
+    if (!isWorkingOrOther) {
+      setValue('qualification', '');
+    }
+  }, [isVolunteer, isSchoolStudent, isCollegeStudent, isWorkingOrOther, setValue]);
+
+  // Hide & clear duplicate College / University Name when Student already picked a non-Individual affiliation (TNV Club)
+  const hideStudentEmployerField = isClub && watchedWorkStatus === 'Student' && Boolean(watchedAffiliation) && watchedAffiliation !== 'Individual';
   useEffect(() => {
     if (hideStudentEmployerField) {
       setValue('employer_name', '');
     }
   }, [hideStudentEmployerField, setValue]);
-
-  useEffect(() => {
-    if (watchedWorkStatus !== 'Student') {
-      setValue('student_dept', '');
-      setValue('student_year', '');
-    }
-  }, [watchedWorkStatus, setValue]);
 
   // Zone and ward only apply to Chennai; a new zone needs a new ward
   useEffect(() => {
@@ -921,14 +1470,26 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
       : (pastArr.length ? (pastArr.includes('Fresher') ? 'Fresher' : pastArr.join(', ')) : 'Fresher');
 
     const resolvedCountry = payload.country === 'Other' ? (values.custom_country || '').trim() : payload.country;
+    const occLower = (payload.occupation || '').trim().toLowerCase();
+    const derivedWorkStatus = (occLower.includes('student') || occLower.includes('school') || occLower.includes('college'))
+      ? 'Student'
+      : occLower.includes('homemaker')
+        ? 'Homemaker'
+        : occLower.includes('retired')
+          ? 'Retired'
+          : occLower.includes('unemployed')
+            ? 'Unemployed'
+            : 'Working';
 
     const res = await api('/api/register', {
       method: 'POST',
       body: {
         ...payload,
+        work_study_status: derivedWorkStatus,
         country: resolvedCountry,
         skills: skillsArr,
         registration_type: isClub ? 'club' : 'volunteer',
+        participation_type: payload.participation_type || 'volunteer',
         aadhaarNumber: abroad ? undefined : (payload.aadhaarNumber || payload.aadhaar),
         aadhaar: abroad ? undefined : (payload.aadhaarNumber || payload.aadhaar),
         passport_number: abroad ? (payload.passport_number || '').replace(/\s/g, '').toUpperCase() : undefined,
@@ -962,12 +1523,22 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
 
     if (res.ok && res.data.session?.access_token) {
       saveToken(res.data.session.access_token, res.data.session.refresh_token);
+      if (isVolunteer && values.participation_type === 'volunteer') {
+        saveUser({
+          username: res.data.profile?.email || values.email,
+          full_name: res.data.profile?.full_name || values.full_name,
+          role: res.data.profile?.role || 'volunteer',
+          profile: res.data.profile
+        });
+        navigate('/dashboard', { replace: true, state: { volunteerRegistered: true } });
+        return;
+      }
       navigate('/register/payment', { replace: true, state: { profile: res.data.profile } });
       return;
     }
 
     const field = res.data?.field === 'previous_experience' ? 'previous_works' : res.data?.field;
-    if (field && FIELD_ORDER.includes(field) && res.data?.error) {
+    if (field && activeFieldOrder.includes(field) && res.data?.error) {
       setError(field, { type: 'server', message: res.data.error });
       showField(field);
       return;
@@ -984,7 +1555,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
   };
 
   const onInvalid = errs => {
-    const first = FIELD_ORDER.find(f => errs[f]);
+    const first = activeFieldOrder.find(f => errs[f]);
     if (first) showField(first);
   };
 
@@ -1075,10 +1646,14 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
             className="mt-6 scroll-mt-28 space-y-8 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-brand-green-tint/80 sm:p-8"
             onChange={() => formError && setFormError('')}
           >
-            <StepProgress current={step} onSelect={goToStep} />
+            <StepProgress current={step} steps={activeSteps} onSelect={goToStep} />
 
             {/* 1. PERSONAL INFORMATION */}
-            <Section active={step === 0} title="1. Personal Information" subtitle="Basic details for volunteer verification and identity records">
+            <Section
+              active={step === 0}
+              title="1. Personal Information"
+              subtitle="Basic details for volunteer verification and identity records"
+            >
               {/* Volunteer ID Portrait Photo Upload */}
               <div className="sm:col-span-2 flex flex-col sm:flex-row items-start sm:items-center gap-5 p-4 rounded-xl border border-brand-green-tint/80 bg-neutral-bg/60">
                 <div className="relative shrink-0 w-24 h-28 rounded-xl border-2 border-dashed border-emerald-300 bg-white flex items-center justify-center overflow-hidden shadow-sm">
@@ -1099,7 +1674,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                     <span className="text-[0.6875rem] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">For Official ID Card</span>
                     <AboutTip text={FIELD_ABOUT.photo_path} label="the portrait photo" />
                   </div>
-                  <p className="text-xs text-neutral-600">
+                  <p className="text-sm font-medium text-neutral-700">
                     Upload a front-facing passport style portrait. This will be printed on your official Tamil Nadu Volunteers ID Card.
                   </p>
                   <div className="flex items-center gap-3 pt-1">
@@ -1188,13 +1763,27 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 id="dob"
                 label="Date of Birth"
                 hint={
-                  calculatedAge !== null
-                    ? `Calculated Age: ${calculatedAge} years ${calculatedAge >= 18 ? '(Eligible)' : '(Must be at least 18 years)'}`
-                    : 'Volunteers must be 18 years or older.'
+                  isVolunteer
+                    ? (calculatedAge === null ? 'Volunteers must be 18 years or older.' : undefined)
+                    : (calculatedAge !== null
+                        ? `Calculated Age: ${calculatedAge} years ${calculatedAge >= 18 ? '(Eligible)' : '(Must be at least 18 years)'}`
+                        : 'Volunteers must be 18 years or older.')
                 }
                 error={errors.dob?.message}
+                className={isVolunteer ? 'sm:col-span-2' : undefined}
               >
-                {a => (
+                {a => isVolunteer ? (
+                  <>
+                    <input type="hidden" {...register('dob')} />
+                    <DobSelect
+                      id={a.id}
+                      describedBy={a['aria-describedby']}
+                      value={watchedDob}
+                      invalid={!!errors.dob}
+                      onChange={val => setValue('dob', val, { shouldValidate: true, shouldDirty: true })}
+                    />
+                  </>
+                ) : (
                   <input
                     {...a}
                     type="date"
@@ -1292,8 +1881,21 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
 
               {/* Consent for the ID number (Aadhaar Act s.8, DPDP Act 2023) */}
               <div className="sm:col-span-2">
-                <label className="flex items-start gap-2.5 text-sm text-neutral-800">
-                  <input type="checkbox" id="id_consent" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-green" aria-invalid={!!errors.id_consent} aria-describedby={errors.id_consent ? 'id_consent-error' : undefined} {...register('id_consent')} />
+                <label
+                  className={isVolunteer
+                    ? 'flex items-start gap-3.5 rounded-xl border border-neutral-300 bg-neutral-50/90 p-4 text-base font-bold text-neutral-950 leading-relaxed cursor-pointer'
+                    : 'flex items-start gap-2.5 text-sm text-neutral-800'}
+                >
+                  <input
+                    type="checkbox"
+                    id="id_consent"
+                    className={isVolunteer
+                      ? 'mt-1 h-5 w-5 sm:h-6 sm:w-6 shrink-0 accent-brand-green cursor-pointer'
+                      : 'mt-0.5 h-4 w-4 shrink-0 accent-brand-green'}
+                    aria-invalid={!!errors.id_consent}
+                    aria-describedby={errors.id_consent ? 'id_consent-error' : undefined}
+                    {...register('id_consent')}
+                  />
                   <span>I agree that Tamil Nadu Volunteers may store my ID number, encrypted, only to verify my identity as a volunteer. It is not shared with anyone, only the last 4 characters are shown to admins, and I can ask for it to be deleted.</span>
                 </label>
                 {errors.id_consent && <p id="id_consent-error" role="alert" className="mt-1.5 text-sm font-medium text-status-no-answer">{errors.id_consent.message}</p>}
@@ -1301,153 +1903,283 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
 
             </Section>
 
-            {/* 2. AFFILIATION & OCCUPATION */}
-            <Section active={step === 1} title="2. Affiliation & Occupation" subtitle="Your institutional background and professional status">
-              {/* Affiliation Dropdown */}
+            {/* 3. AFFILIATION & OCCUPATION */}
+            <Section
+              active={step === 2}
+              title="3. Affiliation & Occupation"
+              subtitle="Your institutional background and professional status"
+            >
+              {/* Affiliation Dropdown (Trust excluded for Volunteer registration) */}
               <FormField id="affiliation" label="Affiliation / Category *" error={errors.affiliation?.message}>
                 {a => (
                   <select {...a} className={inputClass(errors.affiliation)} {...register('affiliation')}>
                     <option value="">Select affiliation</option>
-                    {options.affiliations.map(aff => (
+                    {(isVolunteer ? options.affiliations.filter(aff => aff !== 'Trust') : options.affiliations).map(aff => (
                       <option key={aff} value={aff}>{aff}</option>
                     ))}
                   </select>
                 )}
               </FormField>
 
-              {/* Work / Study Status */}
-              <FormField id="work_study_status" label="Work / Study Status *" error={errors.work_study_status?.message}>
-                {a => (
-                  <select {...a} className={inputClass(errors.work_study_status)} {...register('work_study_status')}>
-                    <option value="">Select work / study status</option>
-                    {options.work_study_statuses.map(wss => (
-                      <option key={wss} value={wss}>{wss}</option>
-                    ))}
-                  </select>
-                )}
-              </FormField>
+              {isVolunteer ? (
+                <>
+                  {/* Occupation / Field in place of Work / Study Status (searchable + custom typing) */}
+                  <FormField id="occupation" label="Occupation / Field *" error={errors.occupation?.message}>
+                    {a => (
+                      <>
+                        <input type="hidden" {...register('occupation')} />
+                        <SearchableCombobox
+                          id={a.id}
+                          describedBy={a['aria-describedby']}
+                          options={options.occupations.filter(occ => occ !== 'Student')}
+                          value={watchedOccupation}
+                          placeholder="Select or type occupation / field"
+                          invalid={Boolean(errors.occupation)}
+                          onChange={val => setValue('occupation', val, { shouldValidate: Boolean(errors.occupation), shouldDirty: true })}
+                        />
+                      </>
+                    )}
+                  </FormField>
 
-              {/* Conditional Organization / Institution Name */}
-              {watchedAffiliation && watchedAffiliation !== 'Individual' && (
-                <FormField
-                  id="organization_name"
-                  label="Organization / Trust / College Name *"
-                  hint={watchedNgoId
-                    ? 'Linked: your profile will show under this organisation.'
-                    : 'Pick your organisation from the list if it is registered with TNV, or type its name.'}
-                  error={errors.organization_name?.message}
-                >
-                  {a => (
+                  {/* Conditional Organization / Institution Name */}
+                  {watchedAffiliation && watchedAffiliation !== 'Individual' && (
+                    <FormField
+                      id="organization_name"
+                      label="Organization / College Name *"
+                      hint={watchedNgoId
+                        ? 'Linked: your profile will show under this organisation and locality area was filled automatically.'
+                        : 'Pick your organisation from the list if it is registered with TNV, or type its name.'}
+                      error={errors.organization_name?.message}
+                    >
+                      {a => (
+                        <>
+                          <input type="hidden" {...register('organization_name')} />
+                          <input type="hidden" {...register('ngo_id')} />
+                          <OrganisationSearch
+                            id={a.id}
+                            describedBy={a['aria-describedby']}
+                            name={watchedOrgName}
+                            ngoId={watchedNgoId}
+                            invalid={Boolean(errors.organization_name)}
+                            onChange={({ name, ngo_id, area }) => {
+                              setValue('organization_name', name, { shouldValidate: Boolean(errors.organization_name), shouldDirty: true });
+                              setValue('ngo_id', ngo_id || '');
+                              if (ngo_id && area) {
+                                setValue('company_area', area, { shouldValidate: Boolean(errors.company_area), shouldDirty: true });
+                              }
+                            }}
+                          />
+                        </>
+                      )}
+                    </FormField>
+                  )}
+
+                  {/* Category 1: School Student */}
+                  {isSchoolStudent && (
+                    <FormField id="study_standard" label="Standard Studying *" error={errors.study_standard?.message}>
+                      {a => (
+                        <>
+                          <input type="hidden" {...register('study_standard')} />
+                          <SearchableCombobox
+                            id={a.id}
+                            describedBy={a['aria-describedby']}
+                            options={SCHOOL_STANDARDS}
+                            value={watch('study_standard') || ''}
+                            placeholder="Select or type standard (e.g. 10th Standard)"
+                            invalid={Boolean(errors.study_standard)}
+                            onChange={val => setValue('study_standard', val, { shouldValidate: Boolean(errors.study_standard), shouldDirty: true })}
+                          />
+                        </>
+                      )}
+                    </FormField>
+                  )}
+
+                  {/* Category 2: College Student */}
+                  {isCollegeStudent && (
                     <>
-                      <input type="hidden" {...register('organization_name')} />
-                      <input type="hidden" {...register('ngo_id')} />
-                      <OrganisationSearch
-                        id={a.id}
-                        describedBy={a['aria-describedby']}
-                        name={watchedOrgName}
-                        ngoId={watchedNgoId}
-                        invalid={Boolean(errors.organization_name)}
-                        onChange={({ name, ngo_id }) => {
-                          setValue('organization_name', name, { shouldValidate: Boolean(errors.organization_name), shouldDirty: true });
-                          setValue('ngo_id', ngo_id || '');
-                        }}
-                      />
+                      <FormField id="degree" label="Degree *" error={errors.degree?.message}>
+                        {a => (
+                          <>
+                            <input type="hidden" {...register('degree')} />
+                            <SearchableCombobox
+                              id={a.id}
+                              describedBy={a['aria-describedby']}
+                              options={DEGREE_OPTIONS}
+                              value={watch('degree') || ''}
+                              placeholder="Select or type degree (e.g. B.E., B.Sc.)"
+                              invalid={Boolean(errors.degree)}
+                              onChange={val => setValue('degree', val, { shouldValidate: Boolean(errors.degree), shouldDirty: true })}
+                            />
+                          </>
+                        )}
+                      </FormField>
+
+                      <FormField id="year_of_study" label="Year of Study *" error={errors.year_of_study?.message}>
+                        {a => (
+                          <select {...a} className={inputClass(errors.year_of_study)} {...register('year_of_study')}>
+                            <option value="">Select year of study</option>
+                            {YEAR_OF_STUDY_OPTIONS.map(yr => (
+                              <option key={yr} value={yr}>{yr}</option>
+                            ))}
+                          </select>
+                        )}
+                      </FormField>
+
+                      <FormField id="subject" label="Subject *" error={errors.subject?.message}>
+                        {a => (
+                          <input
+                            {...a}
+                            type="text"
+                            placeholder="Type your subject / major"
+                            className={inputClass(errors.subject)}
+                            {...register('subject')}
+                          />
+                        )}
+                      </FormField>
                     </>
                   )}
-                </FormField>
-              )}
 
-              {/* Employer / College Name (hidden when Student already selected a non-Individual affiliation) */}
-              {!hideStudentEmployerField && (
-                <FormField
-                  id="employer_name"
-                  label={watchedWorkStatus === 'Student' ? 'College / University Name' : 'Company / Workplace Name'}
-                  error={errors.employer_name?.message}
-                >
-                  {a => (
-                    <input
-                      {...a}
-                      type="text"
-                      className={inputClass(errors.employer_name)}
-                      {...register('employer_name')}
-                    />
+                  {/* Category 3: Working / Other options */}
+                  {isWorkingOrOther && (
+                    <>
+                      <FormField id="employer_name" label="Company / Workplace Name" error={errors.employer_name?.message}>
+                        {a => (
+                          <input
+                            {...a}
+                            type="text"
+                            placeholder="Enter company or workplace name"
+                            className={inputClass(errors.employer_name)}
+                            {...register('employer_name')}
+                          />
+                        )}
+                      </FormField>
+
+                      <FormField id="qualification" label="Qualification *" error={errors.qualification?.message}>
+                        {a => (
+                          <input
+                            {...a}
+                            type="text"
+                            placeholder="e.g. B.E., MBA, Diploma, 12th"
+                            className={inputClass(errors.qualification)}
+                            {...register('qualification')}
+                          />
+                        )}
+                      </FormField>
+                    </>
                   )}
-                </FormField>
-              )}
 
-              {/* Student Department & Year */}
-              {watchedWorkStatus === 'Student' && (
-                <>
+                  {/* Work / College / Locality Area */}
                   <FormField
-                    id="student_dept"
-                    label="Department / Course *"
-                    hint="e.g. B.E. CSE, B.Com, B.A. English"
-                    error={errors.student_dept?.message}
+                    id="company_area"
+                    label="Work / College / Locality Area *"
+                    hint="Neighbourhood or area of your workplace, college or home (auto-filled with full organisation location when you pick a registered organisation)."
+                    error={errors.company_area?.message}
+                    className="sm:col-span-2"
+                  >
+                    {a => (
+                      <textarea
+                        {...a}
+                        rows={2}
+                        className={inputClass(errors.company_area)}
+                        {...register('company_area')}
+                      />
+                    )}
+                  </FormField>
+                </>
+              ) : (
+                <>
+                  {/* TNV Club: original Work / Study Status flow */}
+                  <FormField id="work_study_status" label="Work / Study Status *" error={errors.work_study_status?.message}>
+                    {a => (
+                      <select {...a} className={inputClass(errors.work_study_status)} {...register('work_study_status')}>
+                        <option value="">Select work / study status</option>
+                        {options.work_study_statuses.map(wss => (
+                          <option key={wss} value={wss}>{wss}</option>
+                        ))}
+                      </select>
+                    )}
+                  </FormField>
+
+                  {watchedAffiliation && watchedAffiliation !== 'Individual' && (
+                    <FormField
+                      id="organization_name"
+                      label="Organization / Trust / College Name *"
+                      hint={watchedNgoId
+                        ? 'Linked: your profile will show under this organisation.'
+                        : 'Pick your organisation from the list if it is registered with TNV, or type its name.'}
+                      error={errors.organization_name?.message}
+                    >
+                      {a => (
+                        <>
+                          <input type="hidden" {...register('organization_name')} />
+                          <input type="hidden" {...register('ngo_id')} />
+                          <OrganisationSearch
+                            id={a.id}
+                            describedBy={a['aria-describedby']}
+                            name={watchedOrgName}
+                            ngoId={watchedNgoId}
+                            invalid={Boolean(errors.organization_name)}
+                            onChange={({ name, ngo_id }) => {
+                              setValue('organization_name', name, { shouldValidate: Boolean(errors.organization_name), shouldDirty: true });
+                              setValue('ngo_id', ngo_id || '');
+                            }}
+                          />
+                        </>
+                      )}
+                    </FormField>
+                  )}
+
+                  {!hideStudentEmployerField && (
+                    <FormField
+                      id="employer_name"
+                      label={watchedWorkStatus === 'Student' ? 'College / University Name' : 'Company / Workplace Name'}
+                      error={errors.employer_name?.message}
+                    >
+                      {a => (
+                        <input
+                          {...a}
+                          type="text"
+                          className={inputClass(errors.employer_name)}
+                          {...register('employer_name')}
+                        />
+                      )}
+                    </FormField>
+                  )}
+
+                  <FormField
+                    id="company_area"
+                    label="Work / College / Locality Area *"
+                    hint="Neighbourhood or area of your workplace, college or home."
+                    error={errors.company_area?.message}
                   >
                     {a => (
                       <input
                         {...a}
                         type="text"
-                        className={inputClass(errors.student_dept)}
-                        {...register('student_dept')}
+                        className={inputClass(errors.company_area)}
+                        {...register('company_area')}
                       />
                     )}
                   </FormField>
-                  <FormField
-                    id="student_year"
-                    label="Year of Study *"
-                    error={errors.student_year?.message}
-                  >
+
+                  <FormField id="occupation" label="Occupation / Field" error={errors.occupation?.message}>
                     {a => (
-                      <select {...a} className={inputClass(errors.student_year)} {...register('student_year')}>
-                        <option value="">Select Year</option>
-                        <option value="1st Year">1st Year</option>
-                        <option value="2nd Year">2nd Year</option>
-                        <option value="3rd Year">3rd Year</option>
-                        <option value="4th Year">4th Year</option>
-                        <option value="5th Year">5th Year</option>
-                        <option value="Postgraduate / Research">Postgraduate / Research</option>
-                        <option value="Other">Other</option>
+                      <select {...a} className={inputClass(errors.occupation)} {...register('occupation')}>
+                        <option value="">Select occupation</option>
+                        {options.occupations.map(occ => (
+                          <option key={occ} value={occ}>{occ}</option>
+                        ))}
                       </select>
                     )}
                   </FormField>
                 </>
               )}
-
-              {/* Company / Work Location Area */}
-              <FormField
-                id="company_area"
-                label="Work / College / Locality Area *"
-                hint="Neighbourhood or area of your workplace, college or home."
-                error={errors.company_area?.message}
-              >
-                {a => (
-                  <input
-                    {...a}
-                    type="text"
-                    className={inputClass(errors.company_area)}
-                    {...register('company_area')}
-                  />
-                )}
-              </FormField>
-
-              {/* Occupation Dropdown */}
-              <FormField id="occupation" label="Occupation / Field" error={errors.occupation?.message}>
-                {a => (
-                  <select {...a} className={inputClass(errors.occupation)} {...register('occupation')}>
-                    <option value="">Select occupation</option>
-                    {options.occupations.map(occ => (
-                      <option key={occ} value={occ}>{occ}</option>
-                    ))}
-                  </select>
-                )}
-              </FormField>
             </Section>
 
-            {/* 3. WHERE YOU LIVE */}
+            {/* 2. WHERE YOU LIVE */}
             <Section
-              active={step === 2}
-              title="3. Where You Live"
+              active={step === 1}
+              title="2. Where You Live"
               subtitle={inTN ? 'Location mapping for taluk and district coordination' : 'Your address, and the Tamil Nadu district you would like to volunteer with'}
             >
               {/* Progressive: Country first */}
@@ -1649,10 +2381,10 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
               subtitle="Share your past experience, skills, and preferred organizational wing and department"
             >
               {/* 1. Past Field Work Experience FIRST */}
-              <div className="sm:col-span-2">
-                <label htmlFor="past_field_work" className="block text-xs font-bold text-neutral-800 uppercase tracking-wider mb-1.5 font-display flex items-center justify-between">
-                  <span>Past Field Work Experience * <span className="font-normal text-neutral-400 capitalize">(select all that apply)</span></span>
-                  <span className="text-[0.6875rem] font-semibold text-brand-green">TNV Central Registry Options</span>
+              <div className="col-span-full">
+                <label htmlFor="past_field_work" className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-neutral-ink">
+                  <span>Past Field Work Experience * <span className="font-normal text-neutral-600">(select all that apply)</span></span>
+                  <span className="text-xs font-semibold text-brand-green">TNV Central Registry Options</span>
                 </label>
                 <PastFieldWorkSelect
                   departments={options.past_field_work_departments}
@@ -1660,23 +2392,24 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                   onChange={(next) => setValue('past_field_work', next, { shouldValidate: true, shouldDirty: true })}
                   error={errors.past_field_work?.message}
                 />
-                <p className="mt-1.5 text-xs text-neutral-500">
+                <p className="mt-1.5 text-sm font-medium text-neutral-700">
                   Choose &ldquo;Fresher&rdquo; if you are new to volunteering, or select the specific initiatives and focus areas you have worked on.
                 </p>
               </div>
 
-              {/* Additional Volunteering Notes (Optional) */}
+              {/* Previous Experience (Optional) */}
               <FormField
                 id="previous_works"
-                label="Additional Field Work Details (Optional)"
-                hint={previousWorksWordCount > 0 ? `Word count: ${previousWorksWordCount} words (max 150 words)` : "Optional: mention past organizations, NSS units, or specific campaigns."}
+                label={isVolunteer ? 'Previous Experience' : 'Additional Field Work Details (Optional)'}
+                hint={previousWorksWordCount > 0 ? `Word count: ${previousWorksWordCount} words (max 150 words)` : (isVolunteer ? 'e.g., any volunteer work done by you' : 'Optional: mention past organizations, NSS units, or specific campaigns.')}
                 error={errors.previous_works?.message}
-                className="sm:col-span-2"
+                className="col-span-full"
               >
                 {a => (
                   <textarea
                     {...a}
                     rows={2}
+                    placeholder={isVolunteer ? 'e.g., any volunteer work done by you' : undefined}
                     className={inputClass(errors.previous_works)}
                     {...register('previous_works')}
                   />
@@ -1684,9 +2417,9 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
               </FormField>
 
               {/* Skills Tag Input (Technical, Non-Technical & Volunteer-Based) */}
-              <div className="sm:col-span-2">
+              <div className="col-span-full">
                 <label htmlFor="skills-input" className="mb-1.5 block text-sm font-semibold text-neutral-ink">
-                  Skills <span className="font-normal text-xs text-neutral-500">(Type a skill and press Enter, or pick from suggestions)</span>
+                  Skills <span className="font-medium text-sm text-neutral-700">(Type a skill and press Enter, or pick from suggestions)</span>
                 </label>
                 {watchedSkills.length > 0 && (
                   <div className="mb-2 flex flex-wrap gap-1.5">
@@ -1708,13 +2441,12 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                     ))}
                   </div>
                 )}
-                <div className="relative flex gap-2">
+                <div ref={skillsBoxRef} className="relative flex gap-2">
                   <input
                     id="skills-input"
                     type="text"
                     value={skillInput}
                     onFocus={() => setShowSkillDropdown(true)}
-                    onBlur={() => setTimeout(() => setShowSkillDropdown(false), 150)}
                     onChange={e => {
                       setSkillInput(e.target.value);
                       setShowSkillDropdown(true);
@@ -1727,6 +2459,8 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                           setValue('skills', [...watchedSkills, val], { shouldDirty: true });
                         }
                         setSkillInput('');
+                      } else if (e.key === 'Escape') {
+                        setShowSkillDropdown(false);
                       }
                     }}
                     placeholder="e.g. Web Development, First Aid, Public Speaking, Video Editing..."
@@ -1746,34 +2480,60 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                     Add
                   </button>
                   {showSkillDropdown && (
-                    <div className="absolute left-0 right-16 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-1.5 shadow-lg">
+                    <div className="absolute left-0 right-16 top-full z-20 mt-1.5 max-h-80 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-xl space-y-1">
                       {SKILL_SUGGESTIONS.filter(s =>
-                        !watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase()) &&
-                        (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase()))
-                      ).map(s => (
-                        <button
-                          key={s}
-                          type="button"
-                          onMouseDown={e => {
-                            e.preventDefault();
-                            setValue('skills', [...watchedSkills, s], { shouldDirty: true });
-                            setSkillInput('');
-                          }}
-                          className="block w-full rounded-lg px-3 py-1.5 text-left text-xs font-medium text-neutral-800 hover:bg-brand-green-tint/60 hover:text-brand-green-dark"
-                        >
-                          + {s}
-                        </button>
-                      ))}
+                        isVolunteer
+                          ? (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase()))
+                          : (!watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase()) &&
+                             (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase())))
+                      ).map(s => {
+                        const selected = watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase());
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => {
+                              if (isVolunteer) {
+                                const next = selected
+                                  ? watchedSkills.filter(existing => existing.toLowerCase() !== s.toLowerCase())
+                                  : [...watchedSkills, s];
+                                setValue('skills', next, { shouldDirty: true });
+                              } else {
+                                setValue('skills', [...watchedSkills, s], { shouldDirty: true });
+                                setSkillInput('');
+                              }
+                            }}
+                            className={`flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left text-base transition-colors ${
+                              selected
+                                ? 'bg-brand-green-tint font-bold text-brand-green-dark'
+                                : 'font-medium text-neutral-800 hover:bg-brand-green-tint/50 hover:text-brand-green-dark'
+                            }`}
+                          >
+                            {isVolunteer ? (
+                              <span
+                                className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${
+                                  selected ? 'border-brand-green' : 'border-neutral-400'
+                                }`}
+                              >
+                                {selected && <span className="h-2.5 w-2.5 rounded-full bg-brand-green" />}
+                              </span>
+                            ) : null}
+                            <span>{isVolunteer ? s : `+ ${s}`}</span>
+                          </button>
+                        );
+                      })}
                       {SKILL_SUGGESTIONS.filter(s =>
-                        !watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase()) &&
-                        (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase()))
+                        isVolunteer
+                          ? (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase()))
+                          : (!watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase()) &&
+                             (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase())))
                       ).length === 0 && (
-                        <p className="px-3 py-2 text-xs text-neutral-500">Press Enter or click Add to add &ldquo;{skillInput.trim()}&rdquo;</p>
+                        <p className="px-4 py-3 text-sm text-neutral-600">Press Enter or click Add to add &ldquo;{skillInput.trim()}&rdquo;</p>
                       )}
                     </div>
                   )}
                 </div>
-                <p className="mt-1 text-xs text-neutral-500">
+                <p className="mt-1.5 text-sm font-medium text-neutral-700">
                   Includes technical, creative/non-technical, and field volunteering skills.
                 </p>
               </div>
@@ -1784,7 +2544,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 label="Wing to Join *"
                 hint="Select either Management or Operations wing"
                 error={errors.wing_to_join?.message}
-                className="sm:col-span-2"
+                className="col-span-full"
               >
                 {a => (
                   <select {...a} className={inputClass(errors.wing_to_join)} {...register('wing_to_join')}>
@@ -1796,15 +2556,28 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 )}
               </FormField>
 
-              {/* 3. Department Selection (unnumbered headers, unclickable sub-departments listed underneath) */}
+              {/* 3. Department Selection */}
               <FormField
                 id="department"
                 label="Department *"
                 hint="Select a department. Sub-departments are listed below each department for reference."
                 error={errors.department?.message}
-                className="sm:col-span-2"
+                className="col-span-full"
               >
-                {a => (
+                {a => isVolunteer ? (
+                  <>
+                    <input type="hidden" {...register('department')} />
+                    <DepartmentSelect
+                      id={a.id}
+                      describedBy={a['aria-describedby']}
+                      departments={availableDepartments}
+                      value={watchedDepartment}
+                      disabled={!watchedWing || availableDepartments.length === 0}
+                      invalid={Boolean(errors.department)}
+                      onChange={val => setValue('department', val, { shouldValidate: true, shouldDirty: true })}
+                    />
+                  </>
+                ) : (
                   <select
                     {...a}
                     className={inputClass(errors.department)}
@@ -1818,7 +2591,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                           {dept.name.replace(/^\d+\.\s*/, '')}
                         </option>
                         {(dept.items || []).map(sub => (
-                          <option key={`${dept.name}-${sub}`} value="" disabled className="text-neutral-400">
+                          <option key={`${dept.name}-${sub}`} value="" disabled className="text-neutral-500">
                             &nbsp;&nbsp;&nbsp;↳ {sub}
                           </option>
                         ))}
@@ -1830,7 +2603,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
 
               {/* Wing and Department Descriptions */}
               {(watchedWing || watchedDepartment) && (
-                <div className="sm:col-span-2 bg-brand-yellow-tint/40 border border-brand-yellow rounded-xl p-4 text-sm text-neutral-800 shadow-sm mb-2">
+                <div className="col-span-full bg-brand-yellow-tint/40 border border-brand-yellow rounded-xl p-4 text-sm text-neutral-800 shadow-sm mb-2">
                   <h4 className="font-bold mb-3 flex items-center gap-2 text-brand-green-dark font-display text-base">
                     <svg className="w-5 h-5 text-brand-green" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -1862,7 +2635,21 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
 
               {/* Mode of Work */}
               <FormField id="mode_of_work" label="Preferred Mode of Work *" error={errors.mode_of_work?.message}>
-                {a => (
+                {a => isVolunteer ? (
+                  <>
+                    <input type="hidden" {...register('mode_of_work')} />
+                    <ModeOfWorkSelect
+                      id={a.id}
+                      describedBy={a['aria-describedby']}
+                      value={watch('mode_of_work') || ''}
+                      invalid={Boolean(errors.mode_of_work)}
+                      onChange={(displayStr, list) => {
+                        setValue('mode_of_work', displayStr, { shouldValidate: true, shouldDirty: true });
+                        setValue('mode_of_work_list', list, { shouldDirty: true });
+                      }}
+                    />
+                  </>
+                ) : (
                   <select {...a} className={inputClass(errors.mode_of_work)} {...register('mode_of_work')}>
                     <option value="">Select mode of work</option>
                     {options.modes_of_work.map(m => (
@@ -1877,7 +2664,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 {a => (
                   <select {...a} className={inputClass(errors.availability_days)} {...register('availability_days')}>
                     <option value="">Select your availability</option>
-                    {AVAILABILITY_DAYS.map(o => <option key={o} value={o}>{o}</option>)}
+                    {(isVolunteer ? VOLUNTEER_AVAILABILITY_DAYS : AVAILABILITY_DAYS).map(o => <option key={o} value={o}>{o}</option>)}
                   </select>
                 )}
               </FormField>
@@ -1903,18 +2690,82 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 </div>
                 {errors.willing_to_lead
                   ? <p id="willing_to_lead-error" role="alert" className="mt-1.5 text-sm font-medium text-status-no-answer">{errors.willing_to_lead.message}</p>
-                  : <p id="willing_to_lead-hint" className="mt-1.5 text-sm text-neutral-muted">Would you take charge of a team or an activity in your area?</p>}
+                  : <p id="willing_to_lead-hint" className="mt-1.5 text-sm font-medium text-neutral-700">Would you take charge of a team or an activity in your area?</p>}
               </fieldset>
+
+              {/* Volunteer vs Membership Choice (Volunteer Registration only) */}
+              {isVolunteer && (
+                <div className="col-span-full space-y-4">
+                  <fieldset className="min-w-0" aria-describedby={errors.participation_type ? 'participation_type-error' : undefined}>
+                    <legend className="mb-2 block text-sm font-semibold text-neutral-ink">
+                      Choose How You Want to Join *
+                    </legend>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="flex min-h-tap cursor-pointer items-center gap-3 rounded-xl border-2 border-neutral-200 bg-white p-4 transition-all hover:border-brand-green/60 has-[:checked]:border-brand-green has-[:checked]:bg-brand-green-tint/40">
+                        <input
+                          type="radio"
+                          id="participation_type"
+                          value="volunteer"
+                          className="h-4 w-4 shrink-0 accent-brand-green"
+                          {...register('participation_type')}
+                        />
+                        <span className="block text-base font-bold text-brand-green-dark">Volunteer (Free)</span>
+                      </label>
+
+                      <label className="flex min-h-tap cursor-pointer items-center gap-3 rounded-xl border-2 border-neutral-200 bg-white p-4 transition-all hover:border-brand-green/60 has-[:checked]:border-brand-green has-[:checked]:bg-brand-green-tint/40">
+                        <input
+                          type="radio"
+                          value="membership"
+                          className="h-4 w-4 shrink-0 accent-brand-green"
+                          {...register('participation_type')}
+                        />
+                        <span className="block text-base font-bold text-brand-green-dark">Membership (₹365 / year)</span>
+                      </label>
+                    </div>
+                    {errors.participation_type && (
+                      <p id="participation_type-error" role="alert" className="mt-1.5 text-sm font-medium text-status-no-answer">
+                        {errors.participation_type.message}
+                      </p>
+                    )}
+                  </fieldset>
+
+                  {/* Yellow Info Box modeled on Screenshot 2 */}
+                  <div className="bg-brand-yellow-tint/40 border border-brand-yellow rounded-xl p-4 text-sm text-neutral-800 shadow-sm">
+                    <h4 className="font-bold mb-3 flex items-center gap-2 text-brand-green-dark font-display text-base">
+                      <svg className="w-5 h-5 text-brand-green" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      About your selection
+                    </h4>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className={`bg-white/75 p-3.5 rounded-lg border transition-all ${watchedParticipationType === 'volunteer' ? 'border-brand-green ring-1 ring-brand-green/30' : 'border-brand-green/10'}`}>
+                        <p className="font-bold text-brand-green-dark mb-1">Volunteer — Free Event Participation</p>
+                        <p className="text-neutral-700 leading-relaxed text-xs sm:text-sm">
+                          Take part in local TNV events, awareness drives, blood donation camps, and community service projects across your district. No membership payment needed — you go straight to your volunteer portal after registering.
+                        </p>
+                      </div>
+
+                      <div className={`bg-white/75 p-3.5 rounded-lg border transition-all ${watchedParticipationType === 'membership' ? 'border-brand-green ring-1 ring-brand-green/30' : 'border-brand-green/10'}`}>
+                        <p className="font-bold text-brand-green-dark mb-1">Membership — Birthday Tree Plantation &amp; Official ID</p>
+                        <p className="text-neutral-700 leading-relaxed text-xs sm:text-sm">
+                          As an official TNV Member (₹365/year), a sapling is planted in your name to celebrate your birthday, and you receive your verified Volunteer ID Card, official Appointment Letter, priority leadership opportunities, and full member portal benefits.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </Section>
 
             {/* 5. ACCOUNT SECURITY */}
             <Section active={step === 4} title="5. Account Security" subtitle="Set your login password for the TNV Volunteer Portal">
 
-              {/* User ID shown above the password: it is the email from step 1 */}
+              {/* User ID shown above the password: it is the email from Personal Information */}
               <div className="sm:col-span-2">
                 <div className="mb-1.5 flex flex-wrap items-center gap-x-1.5">
                   <p id="user-id-label" className="font-semibold text-neutral-ink">Your User ID</p>
-                  <AboutTip text="Your User ID is the email address you gave in step 1. Use it with your password to sign in. To change it, go back to step 1." label="your User ID" />
+                  <AboutTip text="Your User ID is the email address you gave in Personal Information. Use it with your password to sign in." label="your User ID" />
                 </div>
                 <div
                   aria-labelledby="user-id-label"
@@ -1923,9 +2774,9 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                   <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
-                  <span className="truncate font-medium">{watchedEmail || 'Your email address from step 1'}</span>
+                  <span className="truncate font-medium">{watchedEmail || 'Your email address from Personal Information'}</span>
                 </div>
-                <p className="mt-1.5 text-sm text-neutral-muted">
+                <p className="mt-1.5 text-sm font-medium text-neutral-700">
                   You'll sign in with this User ID and the password below.{' '}
                   <button type="button" onClick={() => showField('email')} className="font-semibold text-brand-green hover:underline">
                     Change email
@@ -2010,7 +2861,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                     onClick={goNext}
                     className="btn-register flex-1 gap-2 px-8 py-3 text-base font-bold shadow-md sm:flex-none"
                   >
-                    Next: {STEPS[step + 1].title}
+                    Next: {activeSteps[step + 1].title}
                   </button>
                 ) : (
                   <button

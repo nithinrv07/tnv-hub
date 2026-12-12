@@ -352,6 +352,12 @@
       "Field Volunteering",
       "Both"
     ],
+    "volunteer_modes_of_work": [
+      "Online Volunteering",
+      "Field Volunteering",
+      "Supporting Sponsor",
+      "All Three"
+    ],
     "past_field_work_departments": [
       {
         "department": "General",
@@ -730,24 +736,28 @@
       ]
     },
     "occupations": [
-      "Student",
+      "School Student",
+      "College Student",
       "Government Employee",
       "Private Employee",
-      "Business Owner / Entrepreneur",
-      "Farmer",
-      "Homemaker",
-      "Daily Wage Worker",
-      "Self-Employed",
-      "Unemployed",
-      "Retired",
-      "Teacher / Professor",
-      "Doctor / Healthcare Worker",
+      "Software / IT Professional",
       "Engineer / IT Professional",
+      "Doctor / Healthcare Worker",
+      "Teacher / Professor",
+      "Business Owner / Entrepreneur",
+      "Self-Employed",
+      "Farmer / Agriculturist",
+      "Lawyer / Legal Professional",
+      "Accountant / Finance Professional",
       "Social Worker / NGO Worker",
       "Police / Armed Forces",
       "Artist / Creative Professional",
       "Driver / Transport Worker",
+      "Daily Wage Worker",
       "Labourer",
+      "Homemaker",
+      "Retired",
+      "Unemployed",
       "Other"
     ],
     "designations": [

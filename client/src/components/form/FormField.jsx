@@ -29,7 +29,7 @@ export default function FormField({ id, label, hint, error, status, children, cl
       </div>
       {children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': describedBy })}
       {hint && !error && (
-        <p id={hintId} className="mt-1.5 text-sm text-neutral-muted">
+        <p id={hintId} className="mt-1.5 text-sm font-medium text-neutral-700">
           {hint}
         </p>
       )}

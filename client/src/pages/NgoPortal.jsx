@@ -82,15 +82,22 @@ export default function NgoPortal() {
 
         {org && (
           <>
-            {location.state?.justRegistered && (
+            {location.state?.ngoRegistered && (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50/90 p-4 text-sm font-semibold text-emerald-950">
+                Registered successfully! Welcome to Tamil Nadu Volunteers. Your organisation portal is ready.
+              </div>
+            )}
+
+            {location.state?.justRegistered && !location.state?.ngoRegistered && (
               <div className="rounded-xl border border-brand-green/30 bg-brand-green-tint p-4 text-sm font-semibold text-brand-green-dark">
                 Thank you. Your application has been received.
                 {location.state?.paymentSubmitted && ' Your payment proof is being verified.'}
               </div>
             )}
 
-            {/* The ₹365 registration fee is mandatory for organisations and clubs */}
-            {!location.state?.paymentSubmitted &&
+            {/* The ₹365 registration fee applies only to Membership applications */}
+            {org.participation_type !== 'volunteer' &&
+              !location.state?.paymentSubmitted &&
               !(org.membership_paid || ['paid', 'pending_verification'].includes(org.payment_status)) && (
               <div role="status" className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>

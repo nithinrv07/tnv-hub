@@ -146,6 +146,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       organisation_name: item.organisation_name,
       status: item.status || 'pending',
       district_name: item.district_name,
+      participation_type: item.participation_type || 'membership',
       logo: item.logo || null,
       created_at: item.created_at
     };
@@ -218,24 +219,39 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     const residency = ['tamil_nadu', 'india', 'abroad'].includes(body.residency) ? body.residency : 'tamil_nadu';
     record.residency = residency;
     record.id_type = residency === 'abroad' ? 'passport' : 'aadhaar';
-    if (body.id_consent === true) record.id_consent_at = new Date().toISOString();
-    if (residency === 'abroad') {
-      record.country = clean(body.country);
-      record.nationality = clean(body.nationality) || record.country;
-      record.city = clean(body.city);
+    if (body.id_consent === true) {
+      record.id_consent = true;
+      record.id_consent_at = new Date().toISOString();
     }
-    if (residency === 'india') {
-      record.state = clean(body.state);
-      record.home_district = clean(body.home_district);
-      record.city = clean(body.city);
+    if (body.country) record.country = clean(body.country);
+    if (body.state) record.state = clean(body.state);
+    if (body.home_district) record.home_district = clean(body.home_district);
+    if (body.nationality) record.nationality = clean(body.nationality);
+    if (body.city) record.city = clean(body.city);
+    if (body.address) record.address = clean(body.address, 300);
+    if (body.pincode) record.pincode = clean(body.pincode, 20);
+    if (body.dob) record.dob = clean(body.dob, 20);
+    if (body.gender) record.gender = clean(body.gender, 30);
+    if (body.marital_status) record.marital_status = clean(body.marital_status, 30);
+    if (residency === 'abroad' && !record.nationality && record.country) {
+      record.nationality = record.country;
     }
     // Volunteer or TNV Club member, and whether they would lead a team
     record.registration_type = body.registration_type === 'club' ? 'club' : 'volunteer';
+    if (body.participation_type === 'volunteer' || body.participation_type === 'membership') {
+      record.participation_type = body.participation_type;
+    }
     if (body.willing_to_lead === 'yes' || body.willing_to_lead === 'no') record.willing_to_lead = body.willing_to_lead === 'yes';
     if (body.availability_days) record.availability_days = clean(body.availability_days, 60);
     if (body.availability_hours) record.availability_hours = clean(body.availability_hours, 60);
-    if (body.student_dept) record.student_dept = clean(body.student_dept, 80);
-    if (body.student_year) record.student_year = clean(body.student_year, 40);
+    if (body.study_standard) record.study_standard = clean(body.study_standard, 40);
+    if (body.degree) record.degree = clean(body.degree, 100);
+    if (body.year_of_study) record.year_of_study = clean(body.year_of_study, 40);
+    if (body.subject) record.subject = clean(body.subject, 100);
+    if (body.qualification) record.qualification = clean(body.qualification, 120);
+    if (Array.isArray(body.mode_of_work_list) && body.mode_of_work_list.length) {
+      record.mode_of_work_list = body.mode_of_work_list.map(m => String(m || '').trim()).filter(Boolean).slice(0, 4);
+    }
     if (Array.isArray(body.skills) && body.skills.length) {
       record.skills = body.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 30);
     }
@@ -317,7 +333,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     } catch (_e) {}
     let list = queue.map(row => (row && extras[row.id] ? { ...row, ...extras[row.id], updated_at: row.updated_at } : row));
     try {
-      await events.sync();
+      await Promise.all([events.sync(), tasks && tasks.sync ? tasks.sync() : Promise.resolve()]);
       const attendance = await loadList(KEYS.attendance);
       list = list.map(row => (row ? { ...row, ...activityStatus(row, attendance) } : row));
     } catch (_e) {}
@@ -372,10 +388,55 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     const days = e.end_date && e.start_date ? Math.max(1, Math.round((Date.parse(e.end_date) - Date.parse(e.start_date)) / 86400000) + 1) : 1;
     return perDay * Math.min(days, 30);
   }
+  function userMatchesEntry(p, entry) {
+    if (!p || !entry) return false;
+    const pid = String(p.id || '');
+    const puser = String(p.username || '').toLowerCase();
+    const pmail = String(p.email || '').toLowerCase();
+    const eid = String(entry.id || '');
+    const euser = String(entry.username || '').toLowerCase();
+    const email = String(entry.email || '').toLowerCase();
+    return Boolean(
+      (pid && eid && pid === eid) ||
+      (puser && euser && puser === euser) ||
+      (pmail && email && pmail === email)
+    );
+  }
+  function dedupeParticipants(list) {
+    const seen = new Set();
+    const out = [];
+    for (const item of list) {
+      if (!item) continue;
+      const key = String(item.id || item.username || item.email || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }
+  function taskParticipants(t) {
+    if (Array.isArray(t.assignees) && t.assignees.length > 0) {
+      return dedupeParticipants(t.assignees);
+    }
+    if (Array.isArray(t.leads) && t.leads.length > 0) {
+      return dedupeParticipants(t.leads);
+    }
+    if (t.assignee_id) {
+      return [{ id: t.assignee_id, email: t.assignee_email || '' }];
+    }
+    if (Array.isArray(t.departments) && t.departments.length > 0 && Array.isArray(inMemoryProfiles)) {
+      const deptSet = new Set(t.departments.map(d => String(d || '').toLowerCase().trim()).filter(Boolean));
+      const deptMembers = inMemoryProfiles.filter(
+        prof => prof && prof.status === 'approved' && !prof.blocked && prof.department && deptSet.has(String(prof.department).toLowerCase().trim())
+      );
+      return dedupeParticipants(deptMembers);
+    }
+    return [];
+  }
   function activityStatus(p, attendance) {
     const since = Date.now() - ACTIVE_WINDOW_DAYS * 86400000;
     const present = new Set(attendance.filter(a => a.user_id === p.id && a.status === 'present').map(a => a.event_id));
-    let hours = 0;
+    let eventHoursTotal = 0;
     for (const r of events.registrations()) {
       if (!registrationMatches(p, r)) continue;
       const e = events.list().find(x => x.id === r.event_id);
@@ -383,18 +444,74 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       const scans = [r, ...(Array.isArray(r.attendees) ? r.attendees : [])].filter(a => a && a.checked_in_at && a.checked_out_at);
       const scanned = scans.length ? Math.max(...scans.map(a => (Date.parse(a.checked_out_at) - Date.parse(a.checked_in_at)) / 3600000)) : 0;
       const attended = r.checked_in || r.status === 'ATTENDED' || present.has(e.id);
-      hours += scanned > 0 ? Math.min(scanned, eventHours(e) || 12) : (attended ? eventHours(e) : 0);
+      eventHoursTotal += scanned > 0 ? Math.min(scanned, eventHours(e) || 12) : (attended ? eventHours(e) : 0);
     }
-    hours = Math.round(hours * 10) / 10;
+
+    let taskHoursTotal = 0;
+    const allTasks = tasks && typeof tasks.list === 'function' ? tasks.list() : [];
+    for (const t of allTasks) {
+      if (!t || t.approval_status === 'draft') continue;
+      const totalTaskHours = Math.max(0, Number(t.hours) || 0);
+      if (totalTaskHours <= 0) continue;
+
+      const subtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
+      if (subtasks.length > 0) {
+        const perSubtaskHours = totalTaskHours / subtasks.length;
+        for (const sub of subtasks) {
+          if (!sub || sub.approval_status === 'draft') continue;
+          const subAssignees = Array.isArray(sub.assignees) ? sub.assignees : [];
+          if (subAssignees.length > 0) {
+            const match = subAssignees.find(a => userMatchesEntry(p, a));
+            if (match && match.status === 'COMPLETED') {
+              const completedTs = Date.parse(match.completed_at || sub.completed_at || t.completed_at || t.updated_at);
+              if (!Number.isNaN(completedTs) && completedTs >= since) {
+                taskHoursTotal += perSubtaskHours / subAssignees.length;
+              }
+            }
+          } else if (sub.completed || sub.status === 'COMPLETED') {
+            const completedTs = Date.parse(sub.completed_at || t.completed_at || t.updated_at);
+            if (!Number.isNaN(completedTs) && completedTs >= since) {
+              const participants = taskParticipants(t);
+              if (participants.length > 0 && participants.some(part => userMatchesEntry(p, part))) {
+                taskHoursTotal += perSubtaskHours / participants.length;
+              }
+            }
+          }
+        }
+      } else if (t.status === 'COMPLETED') {
+        const completedTs = Date.parse(t.completed_at || t.updated_at);
+        if (!Number.isNaN(completedTs) && completedTs >= since) {
+          const participants = taskParticipants(t);
+          if (participants.length > 0 && participants.some(part => userMatchesEntry(p, part))) {
+            taskHoursTotal += totalTaskHours / participants.length;
+          }
+        }
+      }
+    }
+
+    const event_hours_90d = Math.round(eventHoursTotal * 10) / 10;
+    const task_hours_90d = Math.round(taskHoursTotal * 10) / 10;
+    const hours = Math.round((eventHoursTotal + taskHoursTotal) * 10) / 10;
     // Only judged once they have been a member for a full window
     const memberSince = Date.parse(p.approved_at || p.created_at);
-    const inactive = p.status === 'approved' && !p.blocked && memberSince < since && hours < ACTIVE_MIN_HOURS;
-    return { hours_90d: hours, inactive };
+    const isAdminRole = p.role === 'master_admin' || p.role === 'admin';
+    const inactive = p.status === 'approved' && !p.blocked && !isAdminRole && memberSince < since && hours < ACTIVE_MIN_HOURS;
+    return { hours_90d: hours, event_hours_90d, task_hours_90d, inactive };
   }
+  async function memberExtras(profileId) {
+    if (!profileId) return {};
+    try {
+      const map = await loadMap(KEYS.extras);
+      return (map && map[profileId]) || {};
+    } catch (_e) {
+      return {};
+    }
+  }
+
   async function memberActivity(p) {
     if (!p || !p.id) return {};
     try {
-      await events.sync();
+      await Promise.all([events.sync(), tasks && tasks.sync ? tasks.sync() : Promise.resolve()]);
       return activityStatus(p, await loadList(KEYS.attendance));
     } catch (_e) {
       return {};
@@ -600,21 +717,81 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       // ---- Public: Institution / NGO / Organisation registration ----
       if (method === 'POST' && pathname === '/api/collab/register') {
         const body = await readJson(req);
+        const cleanContact = (c = {}) => ({
+          name: str(c.name),
+          designation: str(c.designation),
+          phone: str(c.phone).replace(/[\s-()]/g, ''),
+          email: str(c.email).toLowerCase()
+        });
+        const cleanContactList = arr => (Array.isArray(arr) ? arr : [])
+          .map(cleanContact)
+          .filter(c => c.name || c.designation || c.phone || c.email)
+          .slice(0, 5);
+
+        const isRegistered = str(body.is_registered).toLowerCase();
+        const startYearNum = body.starting_year ? parseInt(body.starting_year, 10) : null;
+        const currentYear = new Date().getFullYear();
+        const validStartYear = Number.isInteger(startYearNum) && startYearNum >= 1800 && startYearNum <= currentYear ? startYearNum : null;
+        const yearsRunning = validStartYear !== null
+          ? (body.years_running !== undefined && body.years_running !== '' ? Number(body.years_running) : Math.max(0, currentYear - validStartYear))
+          : null;
+
+        const residency = ['tamil_nadu', 'india', 'abroad'].includes(body.residency) ? body.residency : 'tamil_nadu';
+        const districtIdNum = body.district_id ? parseInt(body.district_id, 10) : null;
+        const matchedDistrict = districtIdNum ? districts.find(d => d.id === districtIdNum) : null;
+        const resolvedDistrictName = str(body.district_name) || (matchedDistrict ? matchedDistrict.name : '');
+
+        const nodalSource = (body.nodal_person && typeof body.nodal_person === 'object')
+          ? body.nodal_person
+          : {
+              name: body.nodal_name,
+              designation: body.nodal_designation,
+              phone: body.nodal_phone,
+              email: body.nodal_email
+            };
+        const nodalPerson = cleanContact(nodalSource);
+        const additionalPocs = cleanContactList(body.additional_pocs);
+        const additionalNodalPersons = cleanContactList(body.additional_nodal_persons);
+
         const org = {
           organisation_name: str(body.organisation_name),
           category: str(body.category),
-          reg_number: str(body.reg_number),
+          is_registered: isRegistered || '',
+          reg_number: isRegistered === 'no' ? '' : str(body.reg_number),
+          starting_year: validStartYear,
+          years_running: yearsRunning,
           website: str(body.website),
           org_email: str(body.org_email).toLowerCase(),
-          org_phone: str(body.org_phone).replace(/[\s-]/g, ''),
+          org_phone: str(body.org_phone).replace(/[\s-()]/g, ''),
+          chairperson_name: str(body.chairperson_name),
+          chairperson_phone: str(body.chairperson_phone).replace(/[\s-()]/g, ''),
+          chairperson_email: str(body.chairperson_email).toLowerCase(),
           poc_name: str(body.poc_name),
           poc_designation: str(body.poc_designation),
-          poc_phone: str(body.poc_phone).replace(/[\s-]/g, ''),
+          poc_phone: str(body.poc_phone).replace(/[\s-()]/g, ''),
           poc_email: str(body.poc_email).toLowerCase(),
-          district_name: str(body.district_name),
+          additional_pocs: additionalPocs,
+          nodal_person: (nodalPerson.name || nodalPerson.designation || nodalPerson.phone || nodalPerson.email) ? nodalPerson : null,
+          nodal_name: nodalPerson.name,
+          nodal_designation: nodalPerson.designation,
+          nodal_phone: nodalPerson.phone,
+          nodal_email: nodalPerson.email,
+          additional_nodal_persons: additionalNodalPersons,
+          residency,
+          country: str(body.country) || 'India',
+          nationality: str(body.nationality),
+          state: str(body.state),
+          home_district: str(body.home_district),
+          district_id: districtIdNum,
+          district_name: resolvedDistrictName,
+          assembly_constituency: residency === 'tamil_nadu' ? str(body.assembly_constituency) : '',
+          panchayat: residency === 'tamil_nadu' ? str(body.panchayat) : '',
+          city: str(body.city),
+          pincode: str(body.pincode),
           address: str(body.address),
           volunteer_strength: str(body.volunteer_strength),
-          interests: Array.isArray(body.interests) ? body.interests.map(str).filter(Boolean).slice(0, 20) : [],
+          participation_type: body.participation_type === 'volunteer' ? 'volunteer' : 'membership',
+          interests: Array.isArray(body.interests) ? body.interests.map(str).filter(Boolean).slice(0, 30) : [],
           proposal: str(body.proposal),
           // The organisation email is the sign-in email, and it cannot be changed later
           email: str(body.org_email).toLowerCase()
@@ -625,12 +802,17 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
           [!org.organisation_name, 'organisation_name', 'Enter the organisation name.'],
           [!/^data:image\/(png|jpe?g|webp);base64,/.test(logo), 'logo', 'Upload your organisation logo.'],
           [logo.length > 400 * 1024, 'logo', 'The logo is too large. Use an image under 300 KB.'],
+          [isRegistered === 'yes' && !org.reg_number, 'reg_number', 'Enter the registration number.'],
           [!EMAIL_RE.test(org.org_email), 'org_email', 'Enter the organisation email address.'],
           [!PHONE_RE.test(org.org_phone), 'org_phone', 'Enter the organisation phone number (10 digits).'],
+          [org.chairperson_phone && !PHONE_RE.test(org.chairperson_phone), 'chairperson_phone', 'Enter a 10-digit chairperson mobile number.'],
+          [org.chairperson_email && !EMAIL_RE.test(org.chairperson_email), 'chairperson_email', 'Enter a valid chairperson email address.'],
           [!org.poc_name, 'poc_name', 'Enter the point of contact’s name.'],
           [!org.poc_designation, 'poc_designation', 'Enter the point of contact’s designation.'],
           [!PHONE_RE.test(org.poc_phone), 'poc_phone', 'Enter the point of contact’s mobile number (10 digits).'],
           [org.poc_email && !EMAIL_RE.test(org.poc_email), 'poc_email', 'Enter a valid email for the point of contact.'],
+          [nodalPerson.phone && !PHONE_RE.test(nodalPerson.phone), 'nodal_phone', 'Enter a 10-digit mobile number for the nodal person.'],
+          [nodalPerson.email && !EMAIL_RE.test(nodalPerson.email), 'nodal_email', 'Enter a valid email for the nodal person.'],
           [!org.district_name, 'district_name', 'Choose a district.'],
           [org.interests.length === 0, 'interests', 'Choose at least one area of collaboration.'],
           [org.proposal.length < 20, 'proposal', 'Describe your proposed initiative in a few sentences.'],
@@ -640,7 +822,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
         const bad = checks.find(([cond]) => cond);
         if (bad) return fail(400, bad[2], { field: bad[1] });
 
-        if (org.district_name.toLowerCase() === 'chennai') {
+        if (org.district_name.toLowerCase() === 'chennai' && (!body.residency || residency === 'tamil_nadu')) {
           const problem = validateZoneWard(body.zone, body.ward);
           if (problem) return fail(400, problem.error, { field: problem.field });
           const zone = CHENNAI_ZONES.find(z => z.no === Number(body.zone));
@@ -684,7 +866,24 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
           .filter(x => !q || (x.organisation_name || '').toLowerCase().includes(q))
           .sort((a, b) => (a.organisation_name || '').localeCompare(b.organisation_name || ''))
           .slice(0, 15)
-          .map(x => ({ id: x.id, organisation_name: x.organisation_name, district_name: x.district_name, category: x.category || '' }));
+          .map(x => ({
+            id: x.id,
+            organisation_name: x.organisation_name,
+            district_id: x.district_id || null,
+            district_name: x.district_name || '',
+            home_district: x.home_district || '',
+            category: x.category || '',
+            address: x.address || '',
+            city: x.city || '',
+            panchayat: x.panchayat || '',
+            assembly_constituency: x.assembly_constituency || '',
+            zone: x.zone || null,
+            zone_name: x.zone_name || '',
+            ward: x.ward || null,
+            state: x.state || '',
+            country: x.country || '',
+            pincode: x.pincode || ''
+          }));
         return sendJson(res, 200, { ok: true, results }), true;
       }
 
@@ -1009,6 +1208,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     paymentDecisions,
     recordPaymentDecision,
     decorateQueue,
+    memberExtras,
     memberActivity,
     ADMIN_MODULES
   };

@@ -42,6 +42,7 @@ const {
   WINGS,
   DEPARTMENTS_BY_WING,
   MODES_OF_WORK,
+  VOLUNTEER_MODES_OF_WORK,
   PAST_FIELD_WORK_DEPARTMENTS
 } = require('./data/constituencies');
 
@@ -162,14 +163,17 @@ const OPTIONS = {
   wings: WINGS,
   departments_by_wing: DEPARTMENTS_BY_WING,
   modes_of_work: MODES_OF_WORK,
+  volunteer_modes_of_work: VOLUNTEER_MODES_OF_WORK,
   past_field_work_departments: PAST_FIELD_WORK_DEPARTMENTS,
   constituencies_by_district: DISTRICT_CONSTITUENCIES,
   occupations: [
-    'Student', 'Government Employee', 'Private Employee', 'Business Owner / Entrepreneur',
-    'Farmer', 'Homemaker', 'Daily Wage Worker', 'Self-Employed', 'Unemployed', 'Retired',
-    'Teacher / Professor', 'Doctor / Healthcare Worker', 'Engineer / IT Professional',
+    'School Student', 'College Student', 'Government Employee', 'Private Employee',
+    'Software / IT Professional', 'Engineer / IT Professional', 'Doctor / Healthcare Worker',
+    'Teacher / Professor', 'Business Owner / Entrepreneur', 'Self-Employed',
+    'Farmer / Agriculturist', 'Lawyer / Legal Professional', 'Accountant / Finance Professional',
     'Social Worker / NGO Worker', 'Police / Armed Forces', 'Artist / Creative Professional',
-    'Driver / Transport Worker', 'Labourer', 'Other'
+    'Driver / Transport Worker', 'Daily Wage Worker', 'Labourer',
+    'Homemaker', 'Retired', 'Unemployed', 'Other'
   ],
   designations: [
     'Active Member', 'General Member', 'Event Coordinator', 'Social Worker',
@@ -3864,6 +3868,7 @@ async function handleRequest(req, res) {
         ...task,
         subtasks,
         points: Number(task.points) || 0,
+        hours: Number(task.hours) || 0,
         total_subtasks: subtasks.length,
         completed_subtasks: subtasks.filter(s => s.completed || s.status === 'COMPLETED').length,
         warning_level: computeTaskWarning(task)
@@ -4047,6 +4052,7 @@ async function handleRequest(req, res) {
         assigned_date: body.assigned_date || new Date().toISOString(),
         approval_status: body.approval_status === 'draft' ? 'draft' : 'assigned',
         points: Math.max(0, Number(body.points) || 0),
+        hours: Math.round(Math.max(0, Number(body.hours ?? body.duration_hours ?? 0) || 0) * 100) / 100,
         subtasks: [],
         status: body.status && TASK_STATUSES.includes(body.status) ? body.status : (body.status === 'TODO' ? 'TODO' : 'NOT_STARTED'),
         seen_status: 'not_seen',
@@ -5319,9 +5325,21 @@ async function handleRequest(req, res) {
           return res.end(JSON.stringify({ error: 'Previous experience must not exceed 150 words', field: 'previous_experience' }));
         }
 
+        // Derive work_study_status from occupation when the volunteer form omits Work / Study Status
+        const occText = (body.occupation || '').trim();
+        const occLow = occText.toLowerCase();
+        const derivedWorkStudyStatus = (body.work_study_status || '').trim() || (
+          !occText ? null
+            : (occLow.includes('student') || occLow.includes('school') || occLow.includes('college')) ? 'Student'
+            : occLow.includes('homemaker') ? 'Homemaker'
+            : occLow.includes('retired') ? 'Retired'
+            : occLow.includes('unemployed') ? 'Unemployed'
+            : 'Working'
+        );
+
         // Company / Institution Location Area (module parity)
         const compArea = (body.company_area || '').trim();
-        if (body.work_study_status && !compArea) {
+        if ((derivedWorkStudyStatus || occText) && !compArea) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Company / Work / Residence Location Area is required', field: 'company_area' }));
         }
@@ -5345,14 +5363,23 @@ async function handleRequest(req, res) {
               aadhaar: aadhaar,
               district_id: districtId,
               address: body.address || '',
-              dob: body.dob || null,
+              residency: residency,
+          country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
+          nationality: body.nationality ? body.nationality.trim() : null,
+          state: body.state ? body.state.trim() : (residency === 'tamil_nadu' ? 'Tamil Nadu' : null),
+          home_district: body.home_district ? body.home_district.trim() : null,
+          city: body.city ? body.city.trim() : null,
+          zone: body.zone ? Number(body.zone) : null,
+          ward: body.ward ? Number(body.ward) : null,
+          id_consent: body.id_consent === true,
+          dob: body.dob || null,
               gender: body.gender || null,
               marital_status: body.marital_status || null,
               father_or_husband_name: body.father_or_husband_name || null,
               category: body.category || body.affiliation || null,
               affiliation: body.affiliation || body.category || null,
               organization_name: body.organization_name ? body.organization_name.trim() : null,
-              work_study_status: body.work_study_status || null,
+              work_study_status: derivedWorkStudyStatus || null,
               employer_name: body.employer_name ? body.employer_name.trim() : null,
               company_area: compArea || null,
               blood_group: body.blood_group ? body.blood_group.trim() : null,
@@ -5444,6 +5471,15 @@ async function handleRequest(req, res) {
           role: null, // Null until verified
           membership_paid: Boolean(isPayNow),
           receipt_no: regReceiptNo,
+          residency: residency,
+          country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
+          nationality: body.nationality ? body.nationality.trim() : null,
+          state: body.state ? body.state.trim() : (residency === 'tamil_nadu' ? 'Tamil Nadu' : null),
+          home_district: body.home_district ? body.home_district.trim() : null,
+          city: body.city ? body.city.trim() : null,
+          zone: body.zone ? Number(body.zone) : null,
+          ward: body.ward ? Number(body.ward) : null,
+          id_consent: body.id_consent === true,
           dob: body.dob || null,
           gender: body.gender || null,
           marital_status: body.marital_status || null,
@@ -5451,11 +5487,19 @@ async function handleRequest(req, res) {
           category: body.category || body.affiliation || null,
           affiliation: body.affiliation || body.category || null,
           organization_name: body.organization_name ? body.organization_name.trim() : null,
-          work_study_status: body.work_study_status || null,
+          work_study_status: derivedWorkStudyStatus || null,
           employer_name: body.employer_name ? body.employer_name.trim() : null,
           company_area: compArea || null,
           blood_group: body.blood_group ? body.blood_group.trim() : null,
           occupation: body.occupation ? body.occupation.trim() : null,
+          study_standard: body.study_standard ? String(body.study_standard).trim() : null,
+          degree: body.degree ? String(body.degree).trim() : null,
+          year_of_study: body.year_of_study ? String(body.year_of_study).trim() : null,
+          subject: body.subject ? String(body.subject).trim() : null,
+          qualification: body.qualification ? String(body.qualification).trim() : null,
+          participation_type: body.participation_type === 'volunteer' ? 'volunteer' : 'membership',
+          mode_of_work_list: Array.isArray(body.mode_of_work_list) ? body.mode_of_work_list : null,
+          skills: Array.isArray(body.skills) ? body.skills : [],
           assembly_constituency: body.assembly_constituency || null,
           panchayat: body.panchayat ? body.panchayat.trim() : null,
           previous_experience: prevExp || null,
@@ -5804,6 +5848,11 @@ async function handleRequest(req, res) {
       publicProfile.membership_paid = true;
       publicProfile.receipt_no = userPayment.receipt_no;
       publicProfile.membership_paid_at = userPayment.paid_at || null;
+    }
+    const extraFields = await phase1.memberExtras(user.id);
+    if (extraFields && typeof extraFields === 'object') {
+      const { status: _s, id: _id, updated_at: _u, ...safeExtras } = extraFields;
+      Object.assign(publicProfile, safeExtras);
     }
     Object.assign(publicProfile, await phase1.memberActivity(publicProfile));
 
@@ -6185,7 +6234,29 @@ async function handleRequest(req, res) {
         receipt_no: p.receipt_no || (inMemoryPayments.find(x => x.profile_id === p.id && x.status === 'paid') || {}).receipt_no || null,
         blocked: Boolean(p.blocked),
         blocked_at: p.blocked_at || null,
-        gender: p.gender || null
+        gender: p.gender || null,
+        marital_status: p.marital_status || null,
+        address: p.address || null,
+        residency: p.residency || 'tamil_nadu',
+        country: p.country || null,
+        nationality: p.nationality || null,
+        state: p.state || null,
+        home_district: p.home_district || null,
+        city: p.city || null,
+        zone: p.zone || null,
+        ward: p.ward || null,
+        id_consent: Boolean(p.id_consent),
+        study_standard: p.study_standard || null,
+        degree: p.degree || null,
+        year_of_study: p.year_of_study || null,
+        subject: p.subject || null,
+        qualification: p.qualification || null,
+        participation_type: p.participation_type || null,
+        skills: Array.isArray(p.skills) ? p.skills : [],
+        availability_days: p.availability_days || null,
+        availability_hours: p.availability_hours || null,
+        willing_to_lead: p.willing_to_lead !== undefined ? p.willing_to_lead : null,
+        registration_type: p.registration_type || null
       };
     });
 
@@ -6308,10 +6379,29 @@ async function handleRequest(req, res) {
     req.on('data', chunk => { bodyStr += chunk; });
     req.on('end', async () => {
       try {
-        const { profile_id } = JSON.parse(bodyStr || '{}');
+        const { profile_id, admin_password, master_key, require_password } = JSON.parse(bodyStr || '{}');
         if (!profile_id) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'profile_id is required' }));
+        }
+
+        if (require_password) {
+          const provided = String(admin_password || master_key || '').trim();
+          if (!provided) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Admin password is required.' }));
+          }
+          let verified = provided === ADMIN_PASSWORD || (user.password && provided === user.password);
+          if (!verified && supabaseBridge.isConfigured() && (user.email || user.username)) {
+            try {
+              const check = await supabaseBridge.loginUser(user.email || user.username, provided);
+              verified = Boolean(check && !check.error);
+            } catch (_e) {}
+          }
+          if (!verified) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Incorrect admin password.' }));
+          }
         }
 
         const token = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();

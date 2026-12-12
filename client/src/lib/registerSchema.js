@@ -42,12 +42,15 @@ export const registerSchema = z
       .min(1, 'Please select your blood group.'),
     affiliation: z.string().min(1, 'Select your affiliation / category.'),
     organization_name: z.string().optional().nullable(),
-    work_study_status: z.string().min(1, 'Select your work / study status.'),
+    work_study_status: z.string().optional().nullable(),
     employer_name: z.string().optional().nullable(),
-    student_dept: z.string().optional().nullable(),
-    student_year: z.string().optional().nullable(),
     company_area: z.string().optional().nullable(),
     occupation: z.string().optional().nullable(),
+    study_standard: z.string().optional().nullable(),
+    degree: z.string().optional().nullable(),
+    year_of_study: z.string().optional().nullable(),
+    subject: z.string().optional().nullable(),
+    qualification: z.string().optional().nullable(),
     address: z
       .string()
       .trim()
@@ -62,9 +65,11 @@ export const registerSchema = z
     wing_to_join: z.string().min(1, 'Select the wing you want to join.'),
     department: z.string().min(1, 'Select a department.'),
     mode_of_work: z.string().min(1, 'Select your preferred mode of work.'),
+    mode_of_work_list: z.array(z.string()).optional().default([]),
     availability_days: z.string().min(1, 'Select when you are available.'),
     availability_hours: z.string().min(1, 'Select how many hours a week you can give.'),
     preferred_designation: z.string().optional().nullable(),
+    participation_type: z.string().optional().nullable(),
     past_field_work: z
       .array(z.string())
       .min(1, 'Select the field work you have done, or choose Fresher.'),
@@ -122,6 +127,28 @@ export const registerSchema = z
     if (d.residency === 'india' && !(d.home_district || '').trim()) add('home_district', 'Enter your district.');
     if (!d.willing_to_lead) add('willing_to_lead', 'Choose Yes or No.');
     if (d.id_consent !== true) add('id_consent', 'Tick the box to agree to how we use your ID number.');
+
+    const occ = (d.occupation || '').trim();
+    if (!occ) {
+      add('occupation', 'Select or type your occupation / field.');
+    } else {
+      const occLow = occ.toLowerCase();
+      if (occLow === 'school student') {
+        if (!(d.study_standard || '').trim()) add('study_standard', 'Enter or select your standard studying.');
+      } else if (occLow === 'college student') {
+        if (!(d.degree || '').trim()) add('degree', 'Select or type your degree.');
+        if (!(d.year_of_study || '').trim()) add('year_of_study', 'Select your year of study.');
+        if (!(d.subject || '').trim()) add('subject', 'Enter your subject / major.');
+      } else {
+        if (!(d.qualification || '').trim()) add('qualification', 'Enter your qualification.');
+      }
+    }
+    if (!(d.company_area || '').trim()) {
+      add('company_area', 'Enter the area of your workplace, college or home.');
+    }
+    if (!['volunteer', 'membership'].includes(d.participation_type || '')) {
+      add('participation_type', 'Choose Volunteer or Membership.');
+    }
   })
   .refine(d => d.password === d.confirm_password, {
     path: ['confirm_password'],
@@ -131,18 +158,6 @@ export const registerSchema = z
   .refine(d => !d.affiliation || d.affiliation === 'Individual' || (d.organization_name || '').trim(), {
     path: ['organization_name'],
     message: 'Enter the name of your organization, trust or college.'
-  })
-  .refine(d => d.work_study_status !== 'Student' || Boolean((d.student_dept || '').trim()), {
-    path: ['student_dept'],
-    message: 'Enter your department or course.'
-  })
-  .refine(d => d.work_study_status !== 'Student' || Boolean((d.student_year || '').trim()), {
-    path: ['student_year'],
-    message: 'Select your year of study.'
-  })
-  .refine(d => !d.work_study_status || (d.company_area || '').trim(), {
-    path: ['company_area'],
-    message: 'Enter the area of your workplace, college or home.'
   })
   .refine(d => String(d.district_id) !== String(CHENNAI_DISTRICT_ID) || Boolean(d.zone), {
     path: ['zone'],
