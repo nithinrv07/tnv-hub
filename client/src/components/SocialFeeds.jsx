@@ -74,6 +74,8 @@ export default function SocialFeeds() {
                   <img
                     src={`https://i.ytimg.com/vi/${current.id}/hqdefault.jpg`}
                     alt={current.title}
+                    loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />

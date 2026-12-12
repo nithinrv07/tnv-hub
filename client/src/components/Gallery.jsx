@@ -90,8 +90,8 @@ export default function Gallery() {
                   srcSet={g.full ? `${g.src} 800w, ${g.full} 1600w` : undefined}
                   sizes="100vw"
                   alt={g.alt}
+                  loading="lazy"
                   decoding="async"
-                  fetchPriority={i === index ? 'high' : 'low'}
                   className="h-full w-full object-cover"
                 />
               )}
