@@ -503,6 +503,29 @@ async function setProfileBlocked(profileId, blocked, reason) {
   return rows && rows[0] ? rows[0] : null;
 }
 
+async function deleteMemberAccount(profileId) {
+  const id = encodeURIComponent(profileId);
+  const check = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${id}&select=id,role&limit=1`, { headers: getServiceHeaders() });
+  if (!check.ok) throw new Error(`Supabase lookup failed: ${check.status}`);
+  const rows = await check.json();
+  const target = rows && rows[0];
+  if (!target) return { notFound: true };
+  if (target.role === 'master_admin') return { forbidden: true };
+
+  // Delete dependent rows first, then profile and Supabase Auth user
+  await Promise.all([
+    fetch(`${SUPABASE_URL}/rest/v1/payments?profile_id=eq.${id}`, { method: 'DELETE', headers: getServiceHeaders() }),
+    fetch(`${SUPABASE_URL}/rest/v1/call_logs?profile_id=eq.${id}`, { method: 'DELETE', headers: getServiceHeaders() }),
+    fetch(`${SUPABASE_URL}/rest/v1/interview_scores?profile_id=eq.${id}`, { method: 'DELETE', headers: getServiceHeaders() }),
+    fetch(`${SUPABASE_URL}/rest/v1/admin_access?profile_id=eq.${id}`, { method: 'DELETE', headers: getServiceHeaders() })
+  ]);
+  const delProf = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${id}`, { method: 'DELETE', headers: getServiceHeaders() });
+  if (!delProf.ok) throw new Error(`Supabase profile delete failed: ${delProf.status} ${await delProf.text()}`);
+  await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers: getServiceHeaders() });
+  clearAuthProfileCache(profileId);
+  return { deleted: true };
+}
+
 // Public portfolios: the approved member with this TNV ID, and other approved
 // members of a district. Callers pick the fields that may be shown publicly.
 async function getProfileByTnvId(tnvId) {
@@ -1280,6 +1303,7 @@ module.exports = {
   getProfileById,
   isProfileBlocked,
   setProfileBlocked,
+  deleteMemberAccount,
   setProfileRole,
   getProfileByTnvId,
   getLatestPaidAt,

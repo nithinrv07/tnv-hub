@@ -1291,6 +1291,14 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     return false;
   }
 
+  async function deleteMemberExtras(profileId) {
+    const map = await loadMap(KEYS.extras);
+    if (map && map[profileId]) {
+      delete map[profileId];
+      await saveMap(KEYS.extras, map);
+    }
+  }
+
   return {
     handle,
     memberVerifyCode,
@@ -1304,6 +1312,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     recordPaymentDecision,
     decorateQueue,
     memberExtras,
+    deleteMemberExtras,
     memberActivity,
     ADMIN_MODULES
   };

@@ -127,6 +127,14 @@ export async function setMemberBlocked(profile_id, blocked, reason) {
   });
 }
 
+export async function deleteMember(profile_id) {
+  const token = getToken();
+  return await api(`/api/admin/members/${encodeURIComponent(profile_id)}`, {
+    method: 'DELETE',
+    token
+  });
+}
+
 // Collaboration & partnership applications (separate workflow from volunteers)
 export async function getCollabApplications() {
   const token = getToken();

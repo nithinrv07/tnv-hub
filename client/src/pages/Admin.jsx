@@ -16,6 +16,7 @@ import {
   saveScores,
   approveApplicant,
   setMemberBlocked,
+  deleteMember,
   getCollabApplications,
   decideCollabApplication,
   getMyAdminAccess
@@ -1664,6 +1665,37 @@ const callsLastMonth = (allRecentCallLogs || []).filter((log) => {
       setApplicants(list => list.map(a => (a.id === member.id ? { ...a, blocked: blocking, blocked_at: blocking ? now : null } : a)));
     } finally {
       setBlockingId(null);
+    }
+  };
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingMember, setDeletingMember] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const openDeleteDialog = (member) => {
+    setDeleteTarget(member);
+    setDeleteConfirmText('');
+    setDeleteError('');
+  };
+
+  const handleConfirmDeleteMember = async (e) => {
+    e.preventDefault();
+    if (!deleteTarget || deleteConfirmText.trim().toLowerCase() !== 'delete') return;
+    setDeletingMember(true);
+    setDeleteError('');
+    try {
+      const res = await deleteMember(deleteTarget.id);
+      if (!res.ok) {
+        setDeleteError(res.data?.error || 'Could not delete member. Please try again.');
+        return;
+      }
+      setApplicants(list => list.filter(a => a.id !== deleteTarget.id));
+      if (selectedApplicant?.id === deleteTarget.id) setSelectedApplicant(null);
+      setDeleteTarget(null);
+      setDeleteConfirmText('');
+    } finally {
+      setDeletingMember(false);
     }
   };
 
@@ -4248,18 +4280,27 @@ const handleExportMembers = () => {
                                   {isApproved ? 'Open' : 'Review'}
                                 </button>
                                 {isMasterAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleBlock(app)}
-                                    disabled={blockingId === app.id}
-                                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors disabled:opacity-50 ${
-                                      app.blocked
-                                        ? 'text-brand-green-dark border-brand-green-tint bg-white hover:bg-brand-green-tint'
-                                        : 'text-rose-700 border-rose-200 bg-white hover:bg-rose-50'
-                                    }`}
-                                  >
-                                    {blockingId === app.id ? '…' : app.blocked ? 'Unblock' : 'Block'}
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleBlock(app)}
+                                      disabled={blockingId === app.id}
+                                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors disabled:opacity-50 ${
+                                        app.blocked
+                                          ? 'text-brand-green-dark border-brand-green-tint bg-white hover:bg-brand-green-tint'
+                                          : 'text-rose-700 border-rose-200 bg-white hover:bg-rose-50'
+                                      }`}
+                                    >
+                                      {blockingId === app.id ? '…' : app.blocked ? 'Unblock' : 'Block'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openDeleteDialog(app)}
+                                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 transition-colors"
+                                    >
+                                      Delete
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -5393,6 +5434,68 @@ const handleExportMembers = () => {
             setPaymentNotice(text);
           }}
         />
+      )}
+
+      {/* Permanent Delete Member Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Delete member confirmation">
+          <form onSubmit={handleConfirmDeleteMember} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-extrabold text-rose-800">Delete Member Permanently</h3>
+                <p className="mt-1 text-xs text-neutral-600">
+                  This will wipe all details for <strong>{deleteTarget.full_name || deleteTarget.username}</strong>
+                  {deleteTarget.tnv_id ? ` (${deleteTarget.tnv_id})` : ''} from the database (profile, login account, payments, call logs, and registrations). This cannot be undone.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            {deleteError && (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{deleteError}</p>
+            )}
+
+            <div>
+              <label htmlFor="confirm-delete-input" className="block text-xs font-bold text-neutral-700 mb-1.5">
+                Type <code className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-800">delete</code> to confirm
+              </label>
+              <input
+                id="confirm-delete-input"
+                type="text"
+                autoFocus
+                value={deleteConfirmText}
+                onChange={e => setDeleteConfirmText(e.target.value)}
+                placeholder="delete"
+                className="w-full rounded-xl border border-neutral-300 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deletingMember}
+                className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-700 hover:bg-neutral-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deletingMember || deleteConfirmText.trim().toLowerCase() !== 'delete'}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {deletingMember ? 'Deleting…' : 'Permanently Delete'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Confirmation Sign-out Modal */}

@@ -6329,6 +6329,63 @@ async function handleRequest(req, res) {
     return;
   }
 
+  // --- DELETE /api/admin/members/:id (Master Admin: wipe member & all their data) ---
+  if (req.method === 'DELETE' && pathname.startsWith('/api/admin/members/')) {
+    const user = await getAuthUser(req);
+    if (!user || user.role !== 'master_admin') {
+      return sendJson(res, 403, { error: 'Only the Master Admin can permanently delete a member.' });
+    }
+    const profileId = decodeURIComponent(pathname.slice('/api/admin/members/'.length)).trim();
+    if (!profileId) return sendJson(res, 400, { error: 'Member ID is required.' });
+    if (profileId === user.id) return sendJson(res, 400, { error: "You can't delete your own account." });
+
+    let deletedInDb = false;
+    if (supabaseBridge.isConfigured()) {
+      try {
+        const result = await supabaseBridge.deleteMemberAccount(profileId);
+        if (result.forbidden) return sendJson(res, 400, { error: "The Master Admin account can't be deleted." });
+        if (result.deleted) deletedInDb = true;
+        else if (result.notFound && !inMemoryProfiles.some(p => p.id === profileId)) {
+          return sendJson(res, 404, { error: 'Member not found.' });
+        }
+      } catch (err) {
+        console.warn('Supabase delete member error:', err.message);
+        if (refuseHostedFallback(res, err, 'delete member')) return;
+      }
+    }
+
+    const memIdx = inMemoryProfiles.findIndex(p => p.id === profileId);
+    if (memIdx !== -1) {
+      if (inMemoryProfiles[memIdx].role === 'master_admin') {
+        return sendJson(res, 400, { error: "The Master Admin account can't be deleted." });
+      }
+      inMemoryProfiles.splice(memIdx, 1);
+      deletedInDb = true;
+    } else if (!deletedInDb) {
+      return sendJson(res, 404, { error: 'Member not found.' });
+    }
+
+    // Wipe in-memory payments, logs, scores, registrations, sessions & extras
+    for (let i = inMemoryPayments.length - 1; i >= 0; i--) {
+      if (inMemoryPayments[i].profile_id === profileId) inMemoryPayments.splice(i, 1);
+    }
+    for (let i = inMemoryCallLogs.length - 1; i >= 0; i--) {
+      if (inMemoryCallLogs[i].profile_id === profileId) inMemoryCallLogs.splice(i, 1);
+    }
+    for (let i = inMemoryScores.length - 1; i >= 0; i--) {
+      if (inMemoryScores[i].profile_id === profileId) inMemoryScores.splice(i, 1);
+    }
+    for (let i = inMemoryEventRegistrations.length - 1; i >= 0; i--) {
+      if (inMemoryEventRegistrations[i].user_id === profileId) inMemoryEventRegistrations.splice(i, 1);
+    }
+    Object.keys(inMemorySessions).forEach(t => { if (inMemorySessions[t] === profileId) delete inMemorySessions[t]; });
+    Object.keys(inMemoryRefreshTokens).forEach(t => { if (inMemoryRefreshTokens[t] === profileId) delete inMemoryRefreshTokens[t]; });
+    await phase1.deleteMemberExtras(profileId);
+    if (typeof syncEventsToStorage === 'function') await syncEventsToStorage();
+
+    return sendJson(res, 200, { ok: true, deleted: profileId });
+  }
+
   // --- GET /api/admin/followups (Task T6 / Follow-ups) ---
   if (req.method === 'GET' && pathname === '/api/admin/followups') {
     const user = await getAuthUser(req);
