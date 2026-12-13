@@ -477,6 +477,7 @@ export default function Admin() {
 
   // Queue Filters
   const [searchQuery, setSearchQuery] = useState('');
+  const [sidebarSearch, setSidebarSearch] = useState('');
   const [docNotice, setDocNotice] = useState(''); // document a member does not have yet
   useEffect(() => {
     const onKey = (e) => {
@@ -2191,14 +2192,10 @@ export default function Admin() {
             <input
               type="search"
               id="admin-sidebar-search"
-              aria-label="Quick member search"
-              placeholder="Search members... (Ctrl+K)"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                // Results only render in a member list, so jump to one when typing elsewhere
-                if (!activeNav.startsWith('members-')) openNav('members-all');
-              }}
+              aria-label="Search menu options"
+              placeholder="Search menu options..."
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
               className="w-full bg-black/20 text-emerald-100 text-xs rounded-xl pl-8 pr-3 py-2 border border-emerald-950/80 focus:outline-none focus:border-brand-yellow placeholder-emerald-400/40"
             />
             <svg
@@ -2215,31 +2212,55 @@ export default function Admin() {
         {/* Nav Items Categorized */}
         <div className="flex-1 overflow-y-auto px-3 py-4 space-y-4 overscroll-contain no-scrollbar">
           {/* MAIN SECTION */}
-          <div>
-            <div className="px-3 text-[0.625rem] font-bold tracking-wider uppercase text-emerald-400 font-display mb-2">
-              Main Operations
+          {(!sidebarSearch.trim() || 'dashboard overview main operations'.includes(sidebarSearch.trim().toLowerCase())) && (
+            <div>
+              <div className="px-3 text-[0.625rem] font-bold tracking-wider uppercase text-emerald-400 font-display mb-2">
+                Main Operations
+              </div>
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => openNav('dashboard')}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${activeNav === 'dashboard'
+                    ? 'bg-brand-green text-white shadow-md ring-1 ring-brand-yellow/30 font-bold'
+                    : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
+                    }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+                    </svg>
+                    <span>Dashboard Overview</span>
+                  </div>
+                </button>
+              </div>
             </div>
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => openNav('dashboard')}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${activeNav === 'dashboard'
-                  ? 'bg-brand-green text-white shadow-md ring-1 ring-brand-yellow/30 font-bold'
-                  : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
-                  }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-                  </svg>
-                  <span>Dashboard Overview</span>
-                </div>
-              </button>
-            </div>
-          </div>
+          )}
 
           {/* Sections of drop-down menus */}
-          {sidebarSections.map(section => (
+          {(() => {
+            const sq = sidebarSearch.trim().toLowerCase();
+            const filteredSections = sq
+              ? sidebarSections.map(section => {
+                  const secMatch = section.title.toLowerCase().includes(sq);
+                  const menus = section.menus.map(menu => {
+                    if (menu.nav) {
+                      return (secMatch || menu.label.toLowerCase().includes(sq)) ? menu : null;
+                    }
+                    const menuMatch = secMatch || menu.label.toLowerCase().includes(sq);
+                    const items = menuMatch
+                      ? menu.items
+                      : menu.items.filter(i => i.label.toLowerCase().includes(sq));
+                    return items.length > 0 ? { ...menu, items } : null;
+                  }).filter(Boolean);
+                  return menus.length > 0 ? { ...section, menus } : null;
+                }).filter(Boolean)
+              : sidebarSections;
+            if (sq && filteredSections.length === 0 && !'dashboard overview main operations'.includes(sq)) {
+              return <p className="px-3 py-4 text-center text-xs text-emerald-300/70">No menu options match &quot;{sidebarSearch.trim()}&quot;</p>;
+            }
+            return filteredSections;
+          })().map(section => (
             <div key={section.title}>
               <div className="px-3 text-[0.625rem] font-bold tracking-wider uppercase text-emerald-400 font-display mb-2">
                 {section.title}
@@ -2258,7 +2279,7 @@ export default function Admin() {
                       </button>
                     );
                   }
-                  const open = Boolean(openMenus[menu.id]);
+                  const open = Boolean(sidebarSearch.trim()) || Boolean(openMenus[menu.id]);
                   const holdsActive = menu.items.some(i => i.id && i.id === activeNav);
                   return (
                     <div key={menu.id}>
