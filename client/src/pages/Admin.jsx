@@ -22,7 +22,6 @@ import {
   getMyAdminAccess
 } from '../lib/adminService.js';
 import { api } from '../lib/api.js';
-import { createTask, updateTaskStatus } from '../lib/taskService.js';
 import { getToken } from '../lib/session.js';
 import { getCurrentUser, logout } from '../lib/authService.js';
 import REGISTRATION from '../data/registrationOptions.json';
@@ -1672,46 +1671,6 @@ export default function Admin() {
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [openActionMenuId, setOpenActionMenuId] = useState(null);
-  const [gsxAwarding, setGsxAwarding] = useState(false);
-
-  const handleAwardGsxPoints = async () => {
-    if (!filteredApplicants.length || gsxAwarding) return;
-    if (!window.confirm(`Award 10 points to all ${filteredApplicants.length} member(s) of ${ngoView?.name || 'GSX'} for attending Sevai Chemmal Award function (Dec 6)?`)) return;
-    setGsxAwarding(true);
-    try {
-      const res = await createTask({
-        title: 'Attended Sevai Chemmal Award Function (Dec 6)',
-        category: 'Event Attendance',
-        description: 'Attended Sevai Chemmal Award function on Dec 6.',
-        departments: [],
-        leads: [],
-        assignees: filteredApplicants.map(m => ({
-          id: m.id,
-          name: m.full_name || m.username || 'Volunteer',
-          username: m.username || '',
-          district: m.district_name || 'Tamil Nadu',
-          department: m.department || '',
-          email: m.email || ''
-        })),
-        priority: 'MEDIUM',
-        deadline: '2026-12-06T18:00',
-        points: 10,
-        hours: 0
-      });
-      if (!res.ok || !res.data?.task?.id) {
-        alert(res.data?.error || 'Could not create points task.');
-        return;
-      }
-      const done = await updateTaskStatus(res.data.task.id, 'COMPLETED');
-      if (!done.ok) {
-        alert(done.data?.error || 'Task created, but failed to mark COMPLETED.');
-        return;
-      }
-      setPaymentNotice(`Awarded 10 points to ${filteredApplicants.length} GSX member(s) for Sevai Chemmal Award function (Dec 6).`);
-    } finally {
-      setGsxAwarding(false);
-    }
-  };
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingMember, setDeletingMember] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -4162,16 +4121,6 @@ export default function Admin() {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {isMasterAdmin && activeNav === 'members-ngo' && /gsx/i.test(ngoView?.name || '') && filteredApplicants.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={gsxAwarding}
-                        onClick={handleAwardGsxPoints}
-                        className="text-xs font-bold px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
-                      >
-                        {gsxAwarding ? 'Awarding…' : `Temp: Award 10 pts (${filteredApplicants.length})`}
-                      </button>
-                    )}
                     {activeNav === 'members-ngo' && (
                       <button type="button" onClick={() => openNav('collab-approved')} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-green-tint text-brand-green-dark hover:bg-brand-green-tint">
                         Back to partners
