@@ -654,7 +654,11 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       .filter(Boolean)
       .sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
 
-    const myTasks = (tasks ? tasks.list() : []).filter(t => t.assignee_id === p.id);
+    const taskAssignedTo = (t, p) =>
+      t.assignee_id === p.id ||
+      (Array.isArray(t.assignees) && t.assignees.some(a => a && (a.id === p.id || (p.username && a.username === p.username))));
+
+    const myTasks = (tasks ? tasks.list() : []).filter(t => taskAssignedTo(t, p));
     const doneTasks = myTasks.filter(t => t.status === 'COMPLETED');
     const taskPoints = doneTasks.reduce((sum, t) => sum + (Number(t.points) || 0), 0);
     const eventPoints = evts.reduce((sum, e) => sum + (Number(e.points_earned) || 0), 0);
@@ -1062,7 +1066,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
 
         const members = profiles.map(p => {
           const taskPts = allTasks
-            .filter(t => t.assignee_id === p.id && t.status === 'COMPLETED')
+            .filter(t => (t.assignee_id === p.id || (Array.isArray(t.assignees) && t.assignees.some(a => a && (a.id === p.id || (p.username && a.username === p.username))))) && t.status === 'COMPLETED')
             .reduce((sum, t) => sum + (Number(t.points) || 0), 0);
           const pEmail = (p.email || '').toLowerCase();
           const pPhone = String(p.phone || '').replace(/\D/g, '');
