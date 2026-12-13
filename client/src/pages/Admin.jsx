@@ -37,6 +37,7 @@ import Spinner from '../components/Spinner.jsx';
 import FieldWorkList from '../components/FieldWorkList.jsx';
 import EventManager from '../components/admin/EventManager.jsx';
 import TaskManager from '../components/admin/TaskManager.jsx';
+import ProjectManager from '../components/admin/ProjectManager.jsx';
 import CertificateManager from '../components/CertificateManager.jsx';
 import AdminCrowdfunding from '../components/admin/AdminCrowdfunding.jsx';
 import AdminBeneficiaries from '../components/admin/AdminBeneficiaries.jsx';
@@ -170,6 +171,7 @@ const NAV_LABELS = {
   'tasks-todo': 'Tasks: To Do',
   'tasks-inprogress': 'Tasks: In Progress',
   'tasks-completed': 'Tasks: Completed',
+  projects: 'Project Management',
   support: 'Queries & Complaints',
   certificates: 'Certificate Management',
   'certificates-issue': 'Issue Certificate',
@@ -2113,7 +2115,8 @@ export default function Admin() {
         { id: 'events', module: 'events', label: 'Event Management', icon: 'calendar', nav: 'events' },
         { id: 'tasks', module: 'tasks', label: 'Task Coordination', icon: 'clipboard', nav: 'tasks' },
         { id: 'support', module: 'support', label: 'Queries & Complaints', icon: 'chat', nav: 'support' },
-        ...['visitorCertificates', 'news', 'activities', 'videos', 'internships', 'expenses', 'jobs', 'projects'].map(k => soonMenu(k))
+        { id: 'projects', module: 'tasks', label: 'Project Management', icon: 'project', nav: 'projects' },
+        ...['visitorCertificates', 'news', 'activities', 'videos', 'internships', 'expenses', 'jobs'].map(k => soonMenu(k))
       ]
     },
     {
@@ -3598,6 +3601,8 @@ export default function Admin() {
             />
           ) : (activeNav === 'tasks' || activeNav.startsWith('tasks-')) ? (
             <TaskManager />
+          ) : activeNav === 'projects' ? (
+            <ProjectManager />
           ) : activeNav === 'support' ? (
             <AdminSupportDesk />
           ) : (activeNav === 'certificates' || activeNav.startsWith('certificates-') || activeNav.startsWith('soon-certificates-')) ? (

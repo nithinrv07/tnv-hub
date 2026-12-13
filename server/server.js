@@ -34,6 +34,7 @@ const mailTemplates = require('./mail/templates');
 const { createMailRoutes } = require('./routes/mailRoutes');
 const { createDonations } = require('./routes/donations');
 const { createSupportRoutes } = require('./routes/support');
+const { createProjectsRoutes } = require('./routes/projects');
 const ORG = require('./data/org');
 const {
   DISTRICT_CONSTITUENCIES,
@@ -1594,6 +1595,7 @@ const donations = createDonations({
 });
 const mailRoutes = createMailRoutes({ mailer, supabaseBridge, getAuthUser, sendJson, inMemoryProfiles, districts: DISTRICTS, isHosted: IS_HOSTED });
 const supportRoutes = createSupportRoutes({ supabaseBridge, getAuthUser, sendJson, mailer, isHosted: IS_HOSTED });
+const projectsRoutes = createProjectsRoutes({ supabaseBridge, getAuthUser, sendJson, departmentsByWing: DEPARTMENTS_BY_WING });
 
 // Members sign in and register with their email only. The profiles table still needs
 // a unique username, so one is made from the email (e.g. priya.k@x.com -> priyak_4821).
@@ -1642,6 +1644,7 @@ async function handleRequest(req, res) {
   if (await mailRoutes.handle(req, res, pathname, parsedUrl.query)) return;
   if (await donations.handle(req, res, pathname, parsedUrl.query)) return;
   if (await supportRoutes.handle(req, res, pathname, parsedUrl.query)) return;
+  if (await projectsRoutes.handle(req, res, pathname, parsedUrl.query)) return;
 
   // ==========================================
   // EVENT MANAGEMENT & LIFECYCLE API
