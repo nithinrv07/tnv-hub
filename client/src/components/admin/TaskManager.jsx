@@ -3,6 +3,7 @@ import {
   getTasks,
   getVolunteers,
   createTask,
+  updateTask,
   updateTaskStatus,
   deleteTask,
   getSubtasks,
@@ -46,6 +47,7 @@ export default function TaskManager() {
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState(null);
   const [taskTitle, setTaskTitle] = useState('');
   const [taskCategory, setTaskCategory] = useState('General Operations');
   const [taskDesc, setTaskDesc] = useState('');
@@ -273,11 +275,15 @@ export default function TaskManager() {
       links: taskLinks
     };
 
-    const res = await createTask(payload);
+    const res = editingTaskId
+      ? await updateTask(editingTaskId, payload)
+      : await createTask(payload);
     setSubmitting(false);
 
     if (res.ok && res.data?.task) {
+      const wasEdit = Boolean(editingTaskId);
       setIsModalOpen(false);
+      setEditingTaskId(null);
       setTaskTitle('');
       setTaskCategory('General Operations');
       setTaskDesc('');
@@ -291,11 +297,30 @@ export default function TaskManager() {
       setTaskHours('');
       setTaskFiles([]);
       setTaskLinks([]);
-      showToast('Task successfully created and delegated.');
+      showToast(wasEdit ? 'Task updated successfully.' : 'Task successfully created and delegated.');
       loadData();
     } else {
-      setModalError(res.data?.error || 'Failed to create task.');
+      setModalError(res.data?.error || (editingTaskId ? 'Failed to update task.' : 'Failed to create task.'));
     }
+  };
+
+  const openEditTaskModal = (t) => {
+    setEditingTaskId(t.id);
+    setTaskTitle(t.title || '');
+    setTaskCategory(t.category || 'General Operations');
+    setTaskDesc(t.description || '');
+    setTaskDepartments(Array.isArray(t.departments) ? t.departments : (t.department ? [t.department] : []));
+    setTaskLeads(Array.isArray(t.leads) ? t.leads : []);
+    setTaskAssignees(Array.isArray(t.assignees) ? t.assignees : []);
+    setTaskPriority(t.priority || 'MEDIUM');
+    setTaskPreDeadline(t.pre_deadline ? String(t.pre_deadline).slice(0, 16) : '');
+    setTaskDeadline(t.deadline ? String(t.deadline).slice(0, 16) : '');
+    setTaskPoints(t.points ?? 0);
+    setTaskHours(t.hours ?? '');
+    setTaskFiles(Array.isArray(t.files) ? t.files : []);
+    setTaskLinks(Array.isArray(t.links) ? t.links : []);
+    setModalError('');
+    setIsModalOpen(true);
   };
 
   // Quick Status Update
@@ -443,6 +468,20 @@ export default function TaskManager() {
 
         <button
           onClick={() => {
+            setEditingTaskId(null);
+            setTaskTitle('');
+            setTaskCategory('General Operations');
+            setTaskDesc('');
+            setTaskDepartments([]);
+            setTaskLeads([]);
+            setTaskAssignees([]);
+            setTaskPriority('MEDIUM');
+            setTaskPreDeadline('');
+            setTaskDeadline('');
+            setTaskPoints(0);
+            setTaskHours('');
+            setTaskFiles([]);
+            setTaskLinks([]);
             setModalError('');
             setIsModalOpen(true);
           }}
@@ -861,12 +900,21 @@ export default function TaskManager() {
                       {t.task_id || t.id}
                     </span>
 
-                    <button
-                      onClick={() => setDeleteId(t.id || t.task_id)}
-                      className="text-xs font-semibold text-red-600 hover:text-red-800 hover:underline cursor-pointer"
-                    >
-                      Remove Task
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openEditTaskModal(t)}
+                        className="text-xs font-semibold text-brand-green-dark hover:text-brand-green hover:underline cursor-pointer"
+                      >
+                        Edit Task
+                      </button>
+                      <button
+                        onClick={() => setDeleteId(t.id || t.task_id)}
+                        className="text-xs font-semibold text-red-600 hover:text-red-800 hover:underline cursor-pointer"
+                      >
+                        Remove Task
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -883,7 +931,7 @@ export default function TaskManager() {
             <div className="flex items-center justify-between border-b border-neutral-100 px-6 py-4 shrink-0 bg-white">
               <div>
                 <h3 className="text-lg font-bold font-display text-neutral-ink">
-                  Create & Delegate Task
+                  {editingTaskId ? 'Edit Task' : 'Create & Delegate Task'}
                 </h3>
                 <p className="text-xs text-neutral-muted mt-0.5">
                   Assign to multiple departments, appoint task leads, set pre-deadlines, and upload reference files.
@@ -1183,7 +1231,7 @@ export default function TaskManager() {
                   className="btn-primary px-5 py-2 text-xs font-semibold shadow-sm inline-flex items-center gap-1.5"
                 >
                   {submitting && <Spinner className="w-3.5 h-3.5" />}
-                  Assign Task
+                  {editingTaskId ? 'Save Changes' : 'Assign Task'}
                 </button>
               </div>
             </form>

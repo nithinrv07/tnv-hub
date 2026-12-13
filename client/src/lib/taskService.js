@@ -257,6 +257,15 @@ export async function createTask(payload) {
   });
 }
 
+export async function updateTask(id, payload) {
+  const token = getToken();
+  return await api(`/api/tasks/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    token,
+    body: payload
+  });
+}
+
 /**
  * Update task status (Volunteer or Admin)
  */

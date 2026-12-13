@@ -255,7 +255,7 @@ function resolveEventStatus(evt) {
     return 'Published'; // Upcoming
   }
   if ((today > startDate || (today === startDate && nowTime >= startTime)) &&
-      (today < endDate || (today === endDate && nowTime <= endTime))) {
+    (today < endDate || (today === endDate && nowTime <= endTime))) {
     return 'Ongoing'; // Live now
   }
   if (today > endDate || (today === endDate && nowTime > endTime)) {
@@ -306,7 +306,7 @@ function isCheckoutAutoOpen(evt) {
     if (today === endDate) {
       return nowMinutes >= (endMinutes - 60) && nowMinutes <= endMinutes;
     }
-  } catch (_e) {}
+  } catch (_e) { }
   return false;
 }
 
@@ -344,7 +344,7 @@ function normalizeEventImageUrl(url) {
         return `https://drive.google.com/thumbnail?id=${idParam}&sz=w1600`;
       }
     }
-  } catch (_e) {}
+  } catch (_e) { }
 
   return trimmed;
 }
@@ -464,7 +464,7 @@ async function syncTasksFromStorage() {
         }
       }
     }
-  } catch (_e) {}
+  } catch (_e) { }
 }
 
 async function syncTasksToStorage() {
@@ -473,7 +473,7 @@ async function syncTasksToStorage() {
       items: inMemoryTasks,
       deleted: Array.from(deletedTaskIds)
     });
-  } catch (_e) {}
+  } catch (_e) { }
 }
 
 async function syncEventsFromStorage({ bypassCache = false } = {}) {
@@ -488,7 +488,7 @@ async function syncEventsFromStorage({ bypassCache = false } = {}) {
     if (snap && Array.isArray(snap.registrations) && snap.registrations.length > 0) {
       mergeListById(inMemoryEventRegistrations, snap.registrations);
     }
-  } catch (_e) {}
+  } catch (_e) { }
 }
 
 async function syncEventsToStorage() {
@@ -498,7 +498,7 @@ async function syncEventsToStorage() {
       registrations: inMemoryEventRegistrations,
       deletedEvents: Array.from(deletedEventIds)
     });
-  } catch (_e) {}
+  } catch (_e) { }
 }
 
 async function syncCertificateTemplatesFromStorage({ bypassCache = true } = {}) {
@@ -534,7 +534,7 @@ async function syncCertificateTemplatesFromStorage({ bypassCache = true } = {}) 
         }
       }
     }
-  } catch (_e) {}
+  } catch (_e) { }
 }
 
 async function syncCertificateTemplatesToStorage() {
@@ -545,7 +545,7 @@ async function syncCertificateTemplatesToStorage() {
     });
     const localJson = path.join(__dirname, 'data', 'certificate_templates.json');
     fs.writeFileSync(localJson, JSON.stringify(inMemoryCertificateTemplates, null, 2), 'utf8');
-  } catch (_e) {}
+  } catch (_e) { }
 }
 
 // Seed the demo Master Admin for the in-memory fallback (sign in via /api/login)
@@ -660,7 +660,7 @@ function buildSimplePdf(pageWidth, pageHeight, commands, imageBuf = null) {
   const stream = commands.join('\n');
   const streamBuf = Buffer.from(stream, 'utf8');
 
-  const resourceStr = hasImage 
+  const resourceStr = hasImage
     ? '<< /Font << /F1 5 0 R /F2 6 0 R >> /XObject << /Im1 7 0 R >> >>'
     : '<< /Font << /F1 5 0 R /F2 6 0 R >> >>';
 
@@ -996,7 +996,7 @@ function loadAssetBuffer(relPath) {
     if (fs.existsSync(c)) {
       try {
         return fs.readFileSync(c);
-      } catch (_e) {}
+      } catch (_e) { }
     }
   }
   return null;
@@ -1020,15 +1020,15 @@ function generateIdCardPdfBinary(user, opts = {}) {
     const hasImage = Boolean(imageBuf);
     const photoCommands = hasImage
       ? [
-          '0.90 0.94 0.98 rg 25 78 80 95 re f',
-          'q 80 0 0 95 25 78 cm /Im1 Do Q',
-          '0.05 0.55 0.35 RG 1.5 w 25 78 80 95 re S'
-        ]
+        '0.90 0.94 0.98 rg 25 78 80 95 re f',
+        'q 80 0 0 95 25 78 cm /Im1 Do Q',
+        '0.05 0.55 0.35 RG 1.5 w 25 78 80 95 re S'
+      ]
       : [
-          '0.92 0.94 0.96 rg 25 78 80 95 re f',
-          '0.2 0.4 0.6 RG 1.2 w 25 78 80 95 re S',
-          'BT /F2 8 Tf 0.4 0.45 0.55 rg 40 130 Td (MEMBER) Tj 0 -12 Td (PHOTO) Tj ET'
-        ];
+        '0.92 0.94 0.96 rg 25 78 80 95 re f',
+        '0.2 0.4 0.6 RG 1.2 w 25 78 80 95 re S',
+        'BT /F2 8 Tf 0.4 0.45 0.55 rg 40 130 Td (MEMBER) Tj 0 -12 Td (PHOTO) Tj ET'
+      ];
     const barcodeCommands = generateBarcodeCommands(250, 48, 120, 20, tnvId);
     const commands = [
       '0.06 0.16 0.32 rg 0 0 400 250 re f',
@@ -1297,7 +1297,7 @@ function cleanAddressSmart(rawAddr, district) {
 // 3. Official Appointment Letter (100% Selectable Vector Text based on Appointment_Letter_TN_Volunteers.pdf)
 function generateAppointmentPdfBinary(user) {
   const baseJpg = loadAssetBuffer('assets/letterhead/appointment_base_template.jpg') ||
-                  loadAssetBuffer('assets/appointment_base_template.jpg');
+    loadAssetBuffer('assets/appointment_base_template.jpg');
 
   if (baseJpg) {
     const fullName = escapePdf(user.full_name || user.name || 'Volunteer');
@@ -1377,7 +1377,7 @@ function generateAppointmentPdfBinary(user) {
       execFileSync('python', [scriptPath, tempPdf, payload], { timeout: 15000 });
       if (fs.existsSync(tempPdf)) {
         const buf = fs.readFileSync(tempPdf);
-        try { fs.unlinkSync(tempPdf); } catch (e) {}
+        try { fs.unlinkSync(tempPdf); } catch (e) { }
         if (buf && buf.length > 5000) {
           return buf;
         }
@@ -1427,7 +1427,7 @@ async function getAuthUser(req) {
     try {
       const parsedUrl = new URL(req.url, 'http://localhost');
       token = parsedUrl.searchParams.get('t') || parsedUrl.searchParams.get('token') || '';
-    } catch (_e) {}
+    } catch (_e) { }
   }
   if (!token) return null;
 
@@ -1446,7 +1446,7 @@ async function getAuthUser(req) {
         supabaseBridge.setCachedAuthProfile(token, liveProfile, 60000);
         return liveProfile.blocked ? null : liveProfile;
       }
-    } catch (_e) {}
+    } catch (_e) { }
   }
 
   const userId = inMemorySessions[token];
@@ -1463,15 +1463,15 @@ function ensureAdminOnce() {
   if (!adminSeeded) {
     adminSeeded = supabaseBridge.isConfigured()
       ? supabaseBridge
-          .ensureDemoAdmin()
-          .then(admin => {
-            // Not created (e.g. tables not set up yet): try again on the next request
-            if (!admin) adminSeeded = null;
-          })
-          .catch(err => {
-            adminSeeded = null;
-            console.error('Master Admin seeding failed:', err.message);
-          })
+        .ensureDemoAdmin()
+        .then(admin => {
+          // Not created (e.g. tables not set up yet): try again on the next request
+          if (!admin) adminSeeded = null;
+        })
+        .catch(err => {
+          adminSeeded = null;
+          console.error('Master Admin seeding failed:', err.message);
+        })
       : Promise.resolve(ensureInMemoryDemoAdmin());
   }
   return adminSeeded;
@@ -1512,7 +1512,7 @@ async function latestPaidAt(profile) {
     .pop();
   let remote = null;
   if (supabaseBridge.isConfigured() && supabaseBridge.getLatestPaidAt) {
-    try { remote = await supabaseBridge.getLatestPaidAt(profile.id); } catch (_e) {}
+    try { remote = await supabaseBridge.getLatestPaidAt(profile.id); } catch (_e) { }
   }
   const dates = [local, remote, profile.membership_paid_at].filter(d => d && !isNaN(new Date(d).getTime()));
   return dates.sort((a, b) => new Date(a) - new Date(b)).pop() || null;
@@ -1531,7 +1531,7 @@ function publicBaseUrl(req) {
   try {
     const ref = new URL(req.headers.referer || req.headers.origin || '');
     if (/^(localhost|127\.0\.0\.1)$/.test(ref.hostname)) return ref.origin;
-  } catch (_e) {}
+  } catch (_e) { }
   return `http://${req.headers.host || 'localhost:3000'}`;
 }
 
@@ -1606,7 +1606,7 @@ async function generateUsername(email) {
     if (free && supabaseBridge.isConfigured()) {
       try {
         free = Boolean(await supabaseBridge.checkUsernameAvailable(candidate));
-      } catch (_e) {}
+      } catch (_e) { }
     }
     if (free) return candidate;
   }
@@ -1833,7 +1833,7 @@ async function handleRequest(req, res) {
           const fallback = await supabaseBridge.getPublicProfiles();
           if (Array.isArray(fallback)) allProfiles = fallback;
         }
-      } catch (_e) {}
+      } catch (_e) { }
     }
 
     let volunteers = allProfiles
@@ -2913,14 +2913,14 @@ async function handleRequest(req, res) {
       const fullAttendees = Array.isArray(matchedReg.attendees) && matchedReg.attendees.length > 0
         ? matchedReg.attendees
         : [{
-            ticket_id: `tkt-${matchedReg.id}`,
-            name: matchedReg.volunteer_name,
-            phone: matchedReg.volunteer_phone,
-            email: matchedReg.volunteer_email,
-            participant_category: matchedReg.participant_category || '',
-            is_primary: true,
-            checked_in: Boolean(matchedReg.checked_in || matchedReg.status === 'ATTENDED')
-          }];
+          ticket_id: `tkt-${matchedReg.id}`,
+          name: matchedReg.volunteer_name,
+          phone: matchedReg.volunteer_phone,
+          email: matchedReg.volunteer_email,
+          participant_category: matchedReg.participant_category || '',
+          is_primary: true,
+          checked_in: Boolean(matchedReg.checked_in || matchedReg.status === 'ATTENDED')
+        }];
 
       // If a specific companion's ticket_id or distinct companion mobile was looked up, expose ONLY their own pass & details
       let scopedAttendees = fullAttendees;
@@ -2944,11 +2944,11 @@ async function handleRequest(req, res) {
         registration: scopedAttendees.length === fullAttendees.length
           ? matchedReg
           : {
-              id: matchedReg.id,
-              event_id: matchedReg.event_id,
-              volunteer_name: scopedAttendees[0]?.name || matchedReg.volunteer_name,
-              district: matchedReg.district
-            },
+            id: matchedReg.id,
+            event_id: matchedReg.event_id,
+            volunteer_name: scopedAttendees[0]?.name || matchedReg.volunteer_name,
+            district: matchedReg.district
+          },
         attendees: scopedAttendees,
         event: {
           id: currentEvent.id,
@@ -3282,7 +3282,7 @@ async function handleRequest(req, res) {
                 liveProfiles.forEach(p => { if (p && p.id) byId.set(p.id, p); });
                 allProfiles = Array.from(byId.values());
               }
-            } catch (_e) {}
+            } catch (_e) { }
           }
 
           const profileByEmail = new Map();
@@ -3628,14 +3628,14 @@ async function handleRequest(req, res) {
           const normalizedImage = rawImageUrl !== undefined ? normalizeEventImageUrl(rawImageUrl) : undefined;
           const nextOrganisers = Array.isArray(body.organisers)
             ? body.organisers
-                .filter(o => o && String(o.name || '').trim())
-                .map(o => ({
-                  ...o,
-                  name: String(o.name).trim(),
-                  phone: normalizeIndianMobile(o.phone).normalized || String(o.phone || '').trim(),
-                  email: String(o.email || '').trim(),
-                  designation: String(o.designation || '').trim()
-                }))
+              .filter(o => o && String(o.name || '').trim())
+              .map(o => ({
+                ...o,
+                name: String(o.name).trim(),
+                phone: normalizeIndianMobile(o.phone).normalized || String(o.phone || '').trim(),
+                email: String(o.email || '').trim(),
+                designation: String(o.designation || '').trim()
+              }))
             : currentEvent.organisers;
 
           const updatedEvent = {
@@ -3748,7 +3748,7 @@ async function handleRequest(req, res) {
       try {
         const live = await supabaseBridge.getPublicProfiles();
         if (Array.isArray(live)) allProfiles = live;
-      } catch (_e) {}
+      } catch (_e) { }
     }
 
     const searchQ = (parsedUrl.query.search || parsedUrl.query.q || '').toString().trim().toLowerCase();
@@ -3970,7 +3970,7 @@ async function handleRequest(req, res) {
         if (!assignee && supabaseBridge.isConfigured()) {
           try {
             assignee = await supabaseBridge.getProfileById(body.assignee_id);
-          } catch (_e) {}
+          } catch (_e) { }
         }
         assignees = [{
           id: body.assignee_id,
@@ -4757,6 +4757,48 @@ async function handleRequest(req, res) {
       });
     }
 
+    // PUT/PATCH /api/tasks/:id (Admin or Task Lead edits task details)
+    if ((req.method === 'PUT' || req.method === 'PATCH') && !subAction) {
+      const user = await getAuthUser(req);
+      const currentTask = inMemoryTasks[taskIdx];
+      const isAdmin = user && (user.role === 'master_admin' || user.role === 'admin');
+      const isLead = user && Array.isArray(currentTask.leads) && currentTask.leads.some(l => l.id === user.id || l.username === user.username);
+      if (!isAdmin && !isLead) {
+        return sendJson(res, 403, { ok: false, error: 'Access denied: Admin or Task Lead required to edit tasks' });
+      }
+      try {
+        const bodyStr = await getTaskReqRawBody(req);
+        const body = JSON.parse(bodyStr || '{}');
+        if (body.title !== undefined && String(body.title).trim()) currentTask.title = String(body.title).trim();
+        if (body.category !== undefined) currentTask.category = String(body.category).trim() || 'General Operations';
+        if (body.description !== undefined) currentTask.description = String(body.description).trim();
+        if (Array.isArray(body.departments)) {
+          currentTask.departments = body.departments.filter(Boolean);
+          currentTask.department = currentTask.departments[0] || currentTask.department || 'General';
+        }
+        if (Array.isArray(body.leads)) currentTask.leads = body.leads;
+        if (Array.isArray(body.assignees)) {
+          currentTask.assignees = body.assignees;
+          const primary = body.assignees[0] || null;
+          currentTask.assignee_id = primary ? (primary.id || null) : null;
+          currentTask.assignee_name = primary ? (primary.name || primary.full_name || null) : null;
+          currentTask.assignee_username = primary ? (primary.username || null) : null;
+        }
+        if (['LOW', 'MEDIUM', 'HIGH', 'URGENT'].includes(body.priority)) currentTask.priority = body.priority;
+        if (body.pre_deadline !== undefined) currentTask.pre_deadline = body.pre_deadline || null;
+        if (body.deadline !== undefined && body.deadline) currentTask.deadline = body.deadline;
+        if (body.points !== undefined) currentTask.points = Math.max(0, Number(body.points) || 0);
+        if (body.hours !== undefined) currentTask.hours = Math.max(0, Number(body.hours) || 0);
+        if (Array.isArray(body.files)) currentTask.files = body.files;
+        if (Array.isArray(body.links)) currentTask.links = body.links;
+        currentTask.updated_at = new Date().toISOString();
+        await syncTasksToStorage();
+        return sendJson(res, 200, { ok: true, task: currentTask });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
+      }
+    }
+
     // DELETE /api/tasks/:id (Admin removes task)
     if (req.method === 'DELETE' && !subAction) {
       const user = await getAuthUser(req);
@@ -4871,7 +4913,7 @@ async function handleRequest(req, res) {
           try {
             const assetFile = path.join(CERT_ASSETS_DIR, path.basename(spliced.file_name));
             if (fs.existsSync(assetFile)) fs.unlinkSync(assetFile);
-          } catch (_e) {}
+          } catch (_e) { }
         }
       }
     }
@@ -5335,10 +5377,10 @@ async function handleRequest(req, res) {
         const derivedWorkStudyStatus = (body.work_study_status || '').trim() || (
           !occText ? null
             : (occLow.includes('student') || occLow.includes('school') || occLow.includes('college')) ? 'Student'
-            : occLow.includes('homemaker') ? 'Homemaker'
-            : occLow.includes('retired') ? 'Retired'
-            : occLow.includes('unemployed') ? 'Unemployed'
-            : 'Working'
+              : occLow.includes('homemaker') ? 'Homemaker'
+                : occLow.includes('retired') ? 'Retired'
+                  : occLow.includes('unemployed') ? 'Unemployed'
+                    : 'Working'
         );
 
         // Company / Institution Location Area (module parity)
@@ -5368,15 +5410,15 @@ async function handleRequest(req, res) {
               district_id: districtId,
               address: body.address || '',
               residency: residency,
-          country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
-          nationality: body.nationality ? body.nationality.trim() : null,
-          state: body.state ? body.state.trim() : (residency === 'tamil_nadu' ? 'Tamil Nadu' : null),
-          home_district: body.home_district ? body.home_district.trim() : null,
-          city: body.city ? body.city.trim() : null,
-          zone: body.zone ? Number(body.zone) : null,
-          ward: body.ward ? Number(body.ward) : null,
-          id_consent: body.id_consent === true,
-          dob: body.dob || null,
+              country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
+              nationality: body.nationality ? body.nationality.trim() : null,
+              state: body.state ? body.state.trim() : (residency === 'tamil_nadu' ? 'Tamil Nadu' : null),
+              home_district: body.home_district ? body.home_district.trim() : null,
+              city: body.city ? body.city.trim() : null,
+              zone: body.zone ? Number(body.zone) : null,
+              ward: body.ward ? Number(body.ward) : null,
+              id_consent: body.id_consent === true,
+              dob: body.dob || null,
               gender: body.gender || null,
               marital_status: body.marital_status || null,
               father_or_husband_name: body.father_or_husband_name || null,
@@ -6329,25 +6371,43 @@ async function handleRequest(req, res) {
     return;
   }
 
-  async function wipeMemberRecord(profileId, actingUserId) {
-    if (!profileId || profileId === actingUserId) return { error: "You can't delete your own account.", status: 400 };
+  // --- DELETE /api/admin/members/:id (Master Admin: wipe member & all their data) ---
+  if (req.method === 'DELETE' && pathname.startsWith('/api/admin/members/')) {
+    const user = await getAuthUser(req);
+    if (!user || user.role !== 'master_admin') {
+      return sendJson(res, 403, { error: 'Only the Master Admin can permanently delete a member.' });
+    }
+    const profileId = decodeURIComponent(pathname.slice('/api/admin/members/'.length)).trim();
+    if (!profileId) return sendJson(res, 400, { error: 'Member ID is required.' });
+    if (profileId === user.id) return sendJson(res, 400, { error: "You can't delete your own account." });
+
     let deletedInDb = false;
     if (supabaseBridge.isConfigured()) {
-      const result = await supabaseBridge.deleteMemberAccount(profileId);
-      if (result.forbidden) return { error: "The Master Admin account can't be deleted.", status: 400 };
-      if (result.deleted) deletedInDb = true;
-      else if (result.notFound && !inMemoryProfiles.some(p => p.id === profileId)) {
-        return { error: 'Member not found.', status: 404 };
+      try {
+        const result = await supabaseBridge.deleteMemberAccount(profileId);
+        if (result.forbidden) return sendJson(res, 400, { error: "The Master Admin account can't be deleted." });
+        if (result.deleted) deletedInDb = true;
+        else if (result.notFound && !inMemoryProfiles.some(p => p.id === profileId)) {
+          return sendJson(res, 404, { error: 'Member not found.' });
+        }
+      } catch (err) {
+        console.warn('Supabase delete member error:', err.message);
+        if (refuseHostedFallback(res, err, 'delete member')) return;
       }
     }
+
     const memIdx = inMemoryProfiles.findIndex(p => p.id === profileId);
     if (memIdx !== -1) {
-      if (inMemoryProfiles[memIdx].role === 'master_admin') return { error: "The Master Admin account can't be deleted.", status: 400 };
+      if (inMemoryProfiles[memIdx].role === 'master_admin') {
+        return sendJson(res, 400, { error: "The Master Admin account can't be deleted." });
+      }
       inMemoryProfiles.splice(memIdx, 1);
       deletedInDb = true;
     } else if (!deletedInDb) {
-      return { error: 'Member not found.', status: 404 };
+      return sendJson(res, 404, { error: 'Member not found.' });
     }
+
+    // Wipe in-memory payments, logs, scores, registrations, sessions & extras
     for (let i = inMemoryPayments.length - 1; i >= 0; i--) {
       if (inMemoryPayments[i].profile_id === profileId) inMemoryPayments.splice(i, 1);
     }
@@ -6363,70 +6423,9 @@ async function handleRequest(req, res) {
     Object.keys(inMemorySessions).forEach(t => { if (inMemorySessions[t] === profileId) delete inMemorySessions[t]; });
     Object.keys(inMemoryRefreshTokens).forEach(t => { if (inMemoryRefreshTokens[t] === profileId) delete inMemoryRefreshTokens[t]; });
     await phase1.deleteMemberExtras(profileId);
-    return { ok: true };
-  }
+    if (typeof syncEventsToStorage === 'function') await syncEventsToStorage();
 
-  // --- POST /api/admin/members/bulk-delete-org (Master Admin temp bulk cleanup) ---
-  if (req.method === 'POST' && pathname === '/api/admin/members/bulk-delete-org') {
-    const user = await getAuthUser(req);
-    if (!user || user.role !== 'master_admin') {
-      return sendJson(res, 403, { error: 'Only the Master Admin can permanently delete members.' });
-    }
-    let bodyStr = '';
-    req.on('data', chunk => { bodyStr += chunk; });
-    req.on('end', async () => {
-      try {
-        const body = JSON.parse(bodyStr || '{}');
-        const query = String(body.query || '').trim().toLowerCase();
-        if (!query || String(body.confirm || '').trim().toLowerCase() !== 'delete') {
-          return sendJson(res, 400, { error: 'Organization query and confirm="delete" are required.' });
-        }
-        let pool = inMemoryProfiles.slice();
-        if (supabaseBridge.isConfigured()) {
-          try {
-            const live = await supabaseBridge.getAdminQueue(null);
-            if (Array.isArray(live)) pool = live;
-          } catch (err) {
-            if (refuseHostedFallback(res, err, 'bulk delete members')) return;
-          }
-        }
-        const decorated = await phase1.decorateQueue(pool, user);
-        const matches = decorated.filter(p =>
-          p && p.id !== user.id && p.role !== 'master_admin' &&
-          [p.organization_name, p.employer_name, p.ngo_name].some(v => v && String(v).toLowerCase().includes(query))
-        );
-        const deletedIds = [];
-        for (const m of matches) {
-          const r = await wipeMemberRecord(m.id, user.id);
-          if (r.ok) deletedIds.push(m.id);
-        }
-        if (deletedIds.length && typeof syncEventsToStorage === 'function') await syncEventsToStorage();
-        return sendJson(res, 200, { ok: true, deleted_count: deletedIds.length, deleted_ids: deletedIds });
-      } catch (err) {
-        return sendJson(res, 500, { error: 'Bulk delete failed: ' + err.message });
-      }
-    });
-    return;
-  }
-
-  // --- DELETE /api/admin/members/:id (Master Admin: wipe member & all their data) ---
-  if (req.method === 'DELETE' && pathname.startsWith('/api/admin/members/')) {
-    const user = await getAuthUser(req);
-    if (!user || user.role !== 'master_admin') {
-      return sendJson(res, 403, { error: 'Only the Master Admin can permanently delete a member.' });
-    }
-    const profileId = decodeURIComponent(pathname.slice('/api/admin/members/'.length)).trim();
-    if (!profileId) return sendJson(res, 400, { error: 'Member ID is required.' });
-    try {
-      const r = await wipeMemberRecord(profileId, user.id);
-      if (!r.ok) return sendJson(res, r.status || 400, { error: r.error });
-      if (typeof syncEventsToStorage === 'function') await syncEventsToStorage();
-      return sendJson(res, 200, { ok: true, deleted: profileId });
-    } catch (err) {
-      console.warn('Delete member error:', err.message);
-      if (refuseHostedFallback(res, err, 'delete member')) return;
-      return sendJson(res, 500, { error: 'Delete failed: ' + err.message });
-    }
+    return sendJson(res, 200, { ok: true, deleted: profileId });
   }
 
   // --- GET /api/admin/followups (Task T6 / Follow-ups) ---
@@ -6500,7 +6499,7 @@ async function handleRequest(req, res) {
             try {
               const check = await supabaseBridge.loginUser(user.email || user.username, provided);
               verified = Boolean(check && !check.error);
-            } catch (_e) {}
+            } catch (_e) { }
           }
           if (!verified) {
             res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -6579,7 +6578,7 @@ async function handleRequest(req, res) {
         const payload = JSON.parse(bodyStr || '{}');
         const profile_id = payload.profile_id;
         let callStatus = payload.status || payload.outcome;
-        
+
         // Backward compatibility mapping
         if (callStatus === 'attended') callStatus = 'Attending';
         else if (callStatus === 'no_answer') callStatus = 'No Answer';
@@ -7182,7 +7181,7 @@ async function handleRequest(req, res) {
             if (parsed.profile_id) {
               user = inMemoryProfiles.find(p => p.id === parsed.profile_id);
             }
-          } catch (_e) {}
+          } catch (_e) { }
         }
 
         if (!user) {
@@ -7390,7 +7389,7 @@ async function handleRequest(req, res) {
             if (spProfile) {
               applicant = spProfile;
             }
-          } catch (_e) {}
+          } catch (_e) { }
         }
 
         if (!applicant) {
