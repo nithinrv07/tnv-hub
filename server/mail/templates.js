@@ -432,6 +432,91 @@ function passwordResetEmail({ full_name, reset_url, portal_base_url }) {
   return { subject, html, text };
 }
 
+const COMMUNICATIONS_PRESETS = {
+  announcement: {
+    label: 'Official Announcement',
+    badge: 'Official Announcement',
+    badgeBg: '#ECFDF5',
+    badgeColor: '#14532D'
+  },
+  urgent_notice: {
+    label: 'Urgent Notice',
+    badge: 'Urgent Notice',
+    badgeBg: '#FEF2F2',
+    badgeColor: '#B91C1C'
+  },
+  event_invitation: {
+    label: 'Event Invitation',
+    badge: 'Event Invitation',
+    badgeBg: '#EFF6FF',
+    badgeColor: '#1D4ED8'
+  },
+  member_update: {
+    label: 'Member Update',
+    badge: 'Member Notice',
+    badgeBg: '#EEF2FF',
+    badgeColor: '#4338CA'
+  },
+  general: {
+    label: 'General Message',
+    badge: 'Community Message',
+    badgeBg: '#F8FAFC',
+    badgeColor: '#334155'
+  }
+};
+
+function interpolateMergeTags(templateText, recipient = {}) {
+  if (!templateText) return '';
+  const formattedDate = new Date().toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata'
+  });
+  return String(templateText)
+    .replace(/\{\{\s*name\s*\}\}/gi, recipient.name || 'Valued Member')
+    .replace(/\{\{\s*email\s*\}\}/gi, recipient.email || '')
+    .replace(/\{\{\s*district\s*\}\}/gi, recipient.district || 'your district')
+    .replace(/\{\{\s*constituency\s*\}\}/gi, recipient.constituency || 'your constituency')
+    .replace(/\{\{\s*(?:ngo_name|trust_name|organization_name)\s*\}\}/gi, 'Tamil Nadu Volunteers')
+    .replace(/\{\{\s*date\s*\}\}/gi, formattedDate);
+}
+
+function communicationsEmail({ recipient = {}, subject, body, templatePreset = 'announcement', ctaText, ctaUrl, portal_base_url }) {
+  const preset = COMMUNICATIONS_PRESETS[templatePreset] || COMMUNICATIONS_PRESETS.announcement;
+  const finalSubject = interpolateMergeTags(subject, recipient).trim();
+  const finalBody = interpolateMergeTags(body, recipient).trim();
+  const finalCtaText = ctaText ? interpolateMergeTags(ctaText, recipient).trim() : '';
+  const finalCtaUrl = ctaUrl ? interpolateMergeTags(ctaUrl, recipient).trim() : '';
+
+  const paragraphs = finalBody
+    .split(/\n{2,}/)
+    .map(p => `<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:${BRAND.ink}">${esc(p).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+
+  const ctaHtml = finalCtaText && /^https?:\/\//i.test(finalCtaUrl)
+    ? button(finalCtaUrl, finalCtaText)
+    : '';
+
+  const html = layout({
+    baseUrl: portal_base_url,
+    preheader: finalSubject,
+    body: `<div style="margin:0 0 14px">
+<span style="display:inline-block;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:bold;background:${preset.badgeBg};color:${preset.badgeColor}">${esc(preset.badge)}</span>
+</div>
+${paragraphs}
+${ctaHtml}`
+  });
+
+  const text = [
+    finalBody,
+    finalCtaText && finalCtaUrl ? `${finalCtaText}: ${finalCtaUrl}` : '',
+    '– Tamil Nadu Volunteers'
+  ].filter(Boolean).join('\n\n');
+
+  return { subject: finalSubject, html, text };
+}
+
 module.exports = {
   welcome,
   approved,
@@ -448,5 +533,8 @@ module.exports = {
   eventOrganiserAppointed,
   eventTicketsConfirmation,
   passwordResetEmail,
+  communicationsEmail,
+  interpolateMergeTags,
+  COMMUNICATIONS_PRESETS,
   portalUrl
 };

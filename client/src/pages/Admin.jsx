@@ -29,6 +29,7 @@ import { CHENNAI_ZONES, zoneLabel } from '../data/chennaiZones.js';
 import BirthdayWishes from '../components/admin/BirthdayWishes.jsx';
 import SendMessage from '../components/admin/SendMessage.jsx';
 import EmailStatus from '../components/admin/EmailStatus.jsx';
+import EmailManagement from '../components/admin/EmailManagement.jsx';
 import SignOutModal from '../components/SignOutModal.jsx';
 import AdminAccess from '../components/admin/AdminAccess.jsx';
 import ProgrammeMembers from '../components/admin/ProgrammeMembers.jsx';
@@ -2116,6 +2117,7 @@ export default function Admin() {
         { id: 'tasks', module: 'tasks', label: 'Task Coordination', icon: 'clipboard', nav: 'tasks' },
         { id: 'support', module: 'support', label: 'Queries & Complaints', icon: 'chat', nav: 'support' },
         { id: 'projects', module: 'tasks', label: 'Project Management', icon: 'project', nav: 'projects' },
+        { id: 'emailManagement', module: 'messages', label: 'Email Management', icon: 'mail', nav: 'emailManagement' },
         ...['visitorCertificates', 'news', 'activities', 'videos', 'internships', 'expenses', 'jobs'].map(k => soonMenu(k))
       ]
     },
@@ -3552,6 +3554,8 @@ export default function Admin() {
             <AdminAutoPay />
           ) : activeNav.startsWith('messages-') ? (
             <SendMessage members={applicants} initialTab={activeNav === 'messages-notices' ? 'notices' : 'compose'} />
+          ) : activeNav === 'emailManagement' ? (
+            <EmailManagement members={applicants} adminEmail={getCurrentUser()?.email || ''} />
           ) : activeNav === 'programmes' ? (
             <ProgrammeMembers
               members={applicants}

@@ -110,15 +110,20 @@ const wrap76 = s => s.replace(/.{1,76}/g, '$&\r\n').trimEnd();
 const encodeWord = s => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const address = (name, email) => (name ? `"${encodeWord(String(name).replace(/["\\\r\n]/g, ''))}" <${email}>` : `<${email}>`);
 
-function buildMessage({ fromName, fromAddress, to, toName, replyTo, subject, text, html, inlineImages = [] }) {
+function buildMessage({ fromName, fromAddress, to, toName, replyTo, subject, text, html, inlineImages = [], attachments: fileAttachments = [] }) {
   const domain = fromAddress.split('@')[1] || 'localhost';
   const altBoundary = `tnv_alt_${crypto.randomUUID()}`;
   const textBody = text || String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   let finalHtml = String(html || textBody);
 
   // Collect inline images (QR passes + automatic TNV header logo embedding)
-  const attachments = Array.isArray(inlineImages)
+  const inlineList = Array.isArray(inlineImages)
     ? inlineImages.filter(img => img && img.cid && img.buffer && Buffer.isBuffer(img.buffer))
+    : [];
+
+  // Collect regular file attachments (base64 strings or Buffers)
+  const fileList = Array.isArray(fileAttachments)
+    ? fileAttachments.filter(a => a && a.filename && (a.content || Buffer.isBuffer(a.buffer)))
     : [];
 
   // Auto-inline TNV logo for Gmail/SMTP reliability whenever the HTML references /tnv-logo.png
@@ -130,8 +135,8 @@ function buildMessage({ fromName, fromAddress, to, toName, replyTo, subject, tex
       logoMatch.forEach(urlStr => {
         finalHtml = finalHtml.split(urlStr).join(`cid:${logoCid}`);
       });
-      if (!attachments.some(a => a.cid === logoCid)) {
-        attachments.push({
+      if (!inlineList.some(a => a.cid === logoCid)) {
+        inlineList.push({
           cid: logoCid,
           filename: 'tnv-logo.png',
           contentType: 'image/png',
@@ -142,7 +147,7 @@ function buildMessage({ fromName, fromAddress, to, toName, replyTo, subject, tex
   }
 
   // Replace QR HTTPS URLs inside HTML with cid:<id> when inline PNG buffers are attached
-  attachments.forEach(att => {
+  inlineList.forEach(att => {
     if (att.placeholder) {
       const escapedPlaceholder = att.placeholder.replace(/&/g, '&amp;');
       finalHtml = finalHtml.split(escapedPlaceholder).join(`cid:${att.cid}`);
@@ -168,41 +173,78 @@ function buildMessage({ fromName, fromAddress, to, toName, replyTo, subject, tex
     'MIME-Version: 1.0'
   ];
 
-  if (attachments.length === 0) {
-    return [
-      ...commonHeaders,
+  let bodyContentType;
+  let bodyLines;
+
+  if (inlineList.length === 0) {
+    bodyContentType = `Content-Type: multipart/alternative; boundary="${altBoundary}"`;
+    bodyLines = [
+      part(altBoundary, 'text/plain', textBody),
+      part(altBoundary, 'text/html', finalHtml),
+      `--${altBoundary}--`
+    ];
+  } else {
+    const relBoundary = `tnv_rel_${crypto.randomUUID()}`;
+    const inlineParts = inlineList.map(att => [
+      `--${relBoundary}`,
+      `Content-Type: ${att.contentType || 'image/png'}; name="${att.filename || 'image.png'}"`,
+      'Content-Transfer-Encoding: base64',
+      `Content-ID: <${att.cid}>`,
+      `Content-Disposition: inline; filename="${att.filename || 'image.png'}"`,
+      '',
+      wrap76(att.buffer.toString('base64'))
+    ].join('\r\n'));
+
+    bodyContentType = `Content-Type: multipart/related; boundary="${relBoundary}"; type="multipart/alternative"`;
+    bodyLines = [
+      `--${relBoundary}`,
       `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
       '',
       part(altBoundary, 'text/plain', textBody),
       part(altBoundary, 'text/html', finalHtml),
       `--${altBoundary}--`,
+      ...inlineParts,
+      `--${relBoundary}--`
+    ];
+  }
+
+  if (fileList.length === 0) {
+    return [
+      ...commonHeaders,
+      bodyContentType,
+      '',
+      ...bodyLines,
       ''
     ].join('\r\n');
   }
 
-  const relBoundary = `tnv_rel_${crypto.randomUUID()}`;
-  const inlineParts = attachments.map(att => [
-    `--${relBoundary}`,
-    `Content-Type: ${att.contentType || 'image/png'}; name="${att.filename || 'image.png'}"`,
-    'Content-Transfer-Encoding: base64',
-    `Content-ID: <${att.cid}>`,
-    `Content-Disposition: inline; filename="${att.filename || 'image.png'}"`,
-    '',
-    wrap76(att.buffer.toString('base64'))
-  ].join('\r\n'));
+  const mixBoundary = `tnv_mix_${crypto.randomUUID()}`;
+  const attachmentParts = fileList.map(att => {
+    const safeName = String(att.filename || 'attachment').replace(/["\\\r\n]/g, '_');
+    const safeMime = String(att.contentType || 'application/octet-stream').replace(/[\r\n;]/g, '');
+    const rawB64 = Buffer.isBuffer(att.buffer)
+      ? att.buffer.toString('base64')
+      : String(att.content || '').replace(/\s+/g, '');
+    return [
+      `--${mixBoundary}`,
+      `Content-Type: ${safeMime}; name="${safeName}"`,
+      `Content-Disposition: attachment; filename="${safeName}"`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      wrap76(rawB64)
+    ].join('\r\n');
+  });
 
   return [
     ...commonHeaders,
-    `Content-Type: multipart/related; boundary="${relBoundary}"; type="multipart/alternative"`,
+    `Content-Type: multipart/mixed; boundary="${mixBoundary}"`,
     '',
-    `--${relBoundary}`,
-    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    `--${mixBoundary}`,
+    bodyContentType,
     '',
-    part(altBoundary, 'text/plain', textBody),
-    part(altBoundary, 'text/html', finalHtml),
-    `--${altBoundary}--`,
-    ...inlineParts,
-    `--${relBoundary}--`,
+    ...bodyLines,
+    ...attachmentParts,
+    `--${mixBoundary}--`,
     ''
   ].join('\r\n');
 }

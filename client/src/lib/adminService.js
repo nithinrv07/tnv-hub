@@ -246,3 +246,40 @@ export async function flushMailQueue() {
 export async function broadcastEmail({ subject, body, recipient_ids }) {
   return await api('/api/admin/mail/broadcast', { method: 'POST', token: getToken(), body: { subject, body, recipient_ids }, timeoutMs: 60000 });
 }
+
+// ---- Operations > Email Management (Communications) ----
+export async function getCommunicationDonors() {
+  return await api('/api/admin/mail/communications/donors', { token: getToken() });
+}
+
+export async function dispatchCommunicationEmail(payload) {
+  return await api('/api/admin/mail/communications/dispatch', { method: 'POST', token: getToken(), body: payload, timeoutMs: 120000 });
+}
+
+export async function sendCommunicationTestEmail(payload) {
+  return await api('/api/admin/mail/communications/test', { method: 'POST', token: getToken(), body: payload, timeoutMs: 60000 });
+}
+
+export async function getEmailTemplates() {
+  return await api('/api/admin/mail/communications/templates', { token: getToken() });
+}
+
+export async function createEmailTemplate(data) {
+  return await api('/api/admin/mail/communications/templates', { method: 'POST', token: getToken(), body: data });
+}
+
+export async function updateEmailTemplate(id, data) {
+  return await api(`/api/admin/mail/communications/templates/${encodeURIComponent(id)}`, { method: 'PUT', token: getToken(), body: data });
+}
+
+export async function deleteEmailTemplate(id) {
+  return await api(`/api/admin/mail/communications/templates/${encodeURIComponent(id)}`, { method: 'DELETE', token: getToken() });
+}
+
+export async function getEmailHistory() {
+  return await api('/api/admin/mail/communications/history', { token: getToken() });
+}
+
+export async function deleteEmailHistory(id) {
+  return await api(`/api/admin/mail/communications/history/${encodeURIComponent(id)}`, { method: 'DELETE', token: getToken() });
+}

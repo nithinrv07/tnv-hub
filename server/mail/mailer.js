@@ -72,6 +72,13 @@ async function postJson(url, headers, body, timeoutMs = 12000) {
 // ---- Providers: each returns { ok, id?, error? } ----
 const PROVIDERS = {
   async resend(msg, cfg) {
+    const attachments = Array.isArray(msg.attachments) && msg.attachments.length
+      ? msg.attachments.map(a => ({
+          filename: a.filename,
+          content: a.content,
+          content_type: a.contentType || 'application/octet-stream'
+        }))
+      : undefined;
     const res = await postJson('https://api.resend.com/emails', {
       Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
       ...(msg.idempotencyKey ? { 'Idempotency-Key': msg.idempotencyKey.slice(0, 256) } : {})
@@ -82,6 +89,7 @@ const PROVIDERS = {
       html: msg.html,
       text: msg.text,
       ...(cfg.replyTo ? { reply_to: cfg.replyTo } : {}),
+      ...(attachments ? { attachments } : {}),
       tags: [{ name: 'kind', value: String(msg.kind || 'general').replace(/[^A-Za-z0-9_-]/g, '_') }]
     });
     if (res.ok && res.data.id) return { ok: true, id: res.data.id };
@@ -91,13 +99,21 @@ const PROVIDERS = {
   async zeptomail(msg, cfg) {
     const url = process.env.ZEPTOMAIL_API_URL || 'https://cpaas.zoho.com/v1.1/email';
     const token = String(process.env.ZEPTOMAIL_TOKEN || '').replace(/^Zoho-enczapikey\s+/i, '');
+    const attachments = Array.isArray(msg.attachments) && msg.attachments.length
+      ? msg.attachments.map(a => ({
+          name: a.filename,
+          content: a.content,
+          mime_type: a.contentType || 'application/octet-stream'
+        }))
+      : undefined;
     const res = await postJson(url, { Authorization: `Zoho-enczapikey ${token}` }, {
       from: { address: cfg.fromAddress, name: cfg.fromName },
       to: [{ email_address: { address: msg.to, ...(msg.toName ? { name: msg.toName } : {}) } }],
       ...(cfg.replyTo ? { reply_to: [{ address: cfg.replyTo }] } : {}),
       subject: msg.subject,
       htmlbody: msg.html,
-      textbody: msg.text
+      textbody: msg.text,
+      ...(attachments ? { attachments } : {})
     });
     if (res.ok) return { ok: true, id: res.data.request_id || (res.data.data && res.data.data[0] && res.data.data[0].message) || 'accepted' };
     const err = res.data.error || {};
@@ -109,7 +125,8 @@ const PROVIDERS = {
   },
 
   async log(msg) {
-    console.log(`[mail:log] to=${msg.to} kind=${msg.kind} subject="${msg.subject}"`);
+    const attNote = Array.isArray(msg.attachments) && msg.attachments.length ? ` attachments=${msg.attachments.length}` : '';
+    console.log(`[mail:log] to=${msg.to} kind=${msg.kind} subject="${msg.subject}"${attNote}`);
     return { ok: true, id: `log-${crypto.randomUUID().slice(0, 8)}` };
   }
 };
@@ -140,6 +157,9 @@ function createMailer({ supabaseBridge }) {
 
   function record(msg, cfg, status, result = {}) {
     const now = new Date().toISOString();
+    const attachmentsMeta = Array.isArray(msg.attachments) && msg.attachments.length
+      ? msg.attachments.map(a => ({ filename: a.filename, contentType: a.contentType || 'application/octet-stream', size: a.size || 0 }))
+      : undefined;
     return {
       id: `mail_${crypto.randomUUID().slice(0, 12)}`,
       kind: msg.kind || 'general',
@@ -151,6 +171,7 @@ function createMailer({ supabaseBridge }) {
       provider_id: result.id || null,
       error: result.error || null,
       meta: msg.meta || null,
+      ...(attachmentsMeta ? { attachments_meta: attachmentsMeta } : {}),
       idempotency_key: msg.idempotencyKey || null,
       created_at: now,
       sent_at: status === 'sent' || status === 'logged' ? now : null,

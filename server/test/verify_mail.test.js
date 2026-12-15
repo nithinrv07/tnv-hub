@@ -258,6 +258,65 @@ async function httpChecks() {
 
     const finalStatus = await call('GET', '/api/admin/mail/status', undefined, adminToken);
     ok(finalStatus.data.sent_today >= 8 && finalStatus.data.failed === 0, 'Everything shows up in today’s count');
+
+    // ---- Operations > Email Management (Communications + Attachments) ----
+    const { buildMessage } = require('../mail/smtp.js');
+    const mimeWithAtt = buildMessage({
+      fromName: 'TNV',
+      fromAddress: 'noreply@tamilnaduvolunteers.org',
+      to: 'member@example.com',
+      subject: 'With PDF',
+      text: 'Hello',
+      html: '<p>Hello</p>',
+      attachments: [{ filename: 'notice.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-1.4 test').toString('base64') }]
+    });
+    ok(mimeWithAtt.includes('multipart/mixed') && mimeWithAtt.includes('Content-Disposition: attachment; filename="notice.pdf"'), 'SMTP buildMessage wraps attachments in multipart/mixed');
+
+    const tplCreate = await call('POST', '/api/admin/mail/communications/templates', {
+      name: 'Drive Invite',
+      template_type: 'event_invitation',
+      subject: 'Join us in {{district}}',
+      body: 'Dear {{name}}, see you on {{date}}.'
+    }, adminToken);
+    ok(tplCreate.status === 201 && tplCreate.data.template?.id, 'Admin can create a custom email template');
+
+    const tplList = await call('GET', '/api/admin/mail/communications/templates', undefined, adminToken);
+    ok(tplList.status === 200 && tplList.data.templates.some(t => t.id === tplCreate.data.template.id), 'Created template appears in list');
+
+    const sampleAtt = { filename: 'flyer.txt', contentType: 'text/plain', content: Buffer.from('TNV Flyer').toString('base64') };
+    const commTest = await call('POST', '/api/admin/mail/communications/test', {
+      to: 'admin@example.com',
+      subject: 'Hello {{name}}',
+      message: 'Test body for {{district}}',
+      attachments: [sampleAtt]
+    }, adminToken);
+    ok(commTest.status === 200 && commTest.data.entry?.attachments_meta?.[0]?.filename === 'flyer.txt', 'Communications test email logs attachment metadata');
+
+    const tooMany = await call('POST', '/api/admin/mail/communications/dispatch', {
+      recipients: [{ email: 'a@example.com', name: 'A' }],
+      subject: 'Too many',
+      message: 'Body',
+      attachments: Array.from({ length: 6 }, (_, i) => ({ ...sampleAtt, filename: `f${i}.txt` }))
+    }, adminToken);
+    ok(tooMany.status === 400, 'Rejects more than 5 attachments');
+
+    const dispatch = await call('POST', '/api/admin/mail/communications/dispatch', {
+      recipients: [{ email: 'kavin.r@example.com', name: 'Kavin', district: 'Chennai' }],
+      subject: 'Update for {{name}}',
+      message: 'Dear {{name}}, welcome to {{district}}.',
+      templatePreset: 'announcement',
+      attachments: [sampleAtt]
+    }, adminToken);
+    ok(dispatch.status === 200 && dispatch.data.sent === 1 && dispatch.data.history?.attachments?.length === 1, 'Dispatch sends with attachments and records history');
+
+    const hist = await call('GET', '/api/admin/mail/communications/history', undefined, adminToken);
+    ok(hist.status === 200 && hist.data.history.some(h => h.id === dispatch.data.history.id), 'Broadcast appears in history');
+
+    const delHist = await call('DELETE', `/api/admin/mail/communications/history/${dispatch.data.history.id}`, undefined, adminToken);
+    ok(delHist.status === 200, 'Admin can delete a history entry');
+
+    const delTpl = await call('DELETE', `/api/admin/mail/communications/templates/${tplCreate.data.template.id}`, undefined, adminToken);
+    ok(delTpl.status === 200, 'Admin can delete a custom template');
   } finally {
     server.close();
   }
