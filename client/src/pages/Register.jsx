@@ -1740,17 +1740,26 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 hint={abroad ? 'Start with + and the country code, for example +971501234567. We will call or WhatsApp this number.' : '10 digits starting with 6, 7, 8 or 9. We will call this number for screening.'}
                 error={errors.phone?.message}
               >
-                {a => (
-                  <input
-                    {...a}
-                    type="tel"
-                    inputMode={abroad ? 'tel' : 'numeric'}
-                    maxLength={abroad ? 16 : 10}
-                    placeholder={abroad ? '+971 50 123 4567' : undefined}
-                    className={inputClass(errors.phone)}
-                    {...register('phone')}
-                  />
-                )}
+                {a => {
+                  const phoneField = register('phone');
+                  return (
+                    <input
+                      {...a}
+                      type="tel"
+                      inputMode={abroad ? 'tel' : 'numeric'}
+                      // In India the number is cleaned as it is typed, so "+91 …" is not cut short.
+                      maxLength={abroad ? 16 : undefined}
+                      placeholder={abroad ? '+971 50 123 4567' : '10-digit mobile number'}
+                      autoComplete={abroad ? 'tel' : 'tel-national'}
+                      className={inputClass(errors.phone)}
+                      {...phoneField}
+                      onChange={e => {
+                        if (!abroad) e.target.value = cleanIndianPhone(e.target.value);
+                        return phoneField.onChange(e);
+                      }}
+                    />
+                  );
+                }}
               </FormField>
 
               <FormField
