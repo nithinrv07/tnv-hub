@@ -303,6 +303,16 @@ const VOLUNTEER_STRENGTH_OPTIONS = [
   'Over 10,000'
 ];
 
+// Keeps the 10-digit Indian number from whatever was typed or pasted:
+// "+91 98765 43210", "098765-43210" and "9876543210" all become 9876543210.
+// A plain maxLength cut pasted "+91 …" numbers short, so the limit lives here.
+const cleanIndianPhone = value => {
+  let digits = String(value || '').replace(/\D/g, '');
+  if (digits.length > 10 && digits.startsWith('91')) digits = digits.slice(2);
+  else if (digits.length > 10 && digits.startsWith('0')) digits = digits.slice(1);
+  return digits.slice(0, 10);
+};
+
 const EMPTY_CONTACT = () => ({ name: '', designation: '', phone: '', email: '' });
 
 const COLLAB_BLANK = {
@@ -608,14 +618,14 @@ function InstitutionForm({ districts }) {
       <input
         id={`collab-${name}`}
         value={form[name]}
-        onChange={e => set(name, e.target.value)}
+        onChange={e => set(name, props.phone ? cleanIndianPhone(e.target.value) : e.target.value)}
         aria-invalid={Boolean(errors[name])}
         aria-describedby={errors[name] ? `collab-${name}-error` : undefined}
         className={inputClass(errors[name])}
         type={props.type || 'text'}
         inputMode={props.inputMode}
         autoComplete={props.autoComplete}
-        maxLength={props.maxLength}
+        maxLength={props.phone ? undefined : props.maxLength}
         placeholder={props.placeholder}
       />
       {props.hint && !errors[name] && <p className="mt-1 text-sm font-medium text-neutral-700">{props.hint}</p>}
@@ -681,10 +691,11 @@ function InstitutionForm({ districts }) {
           id={`collab-${prefix}_phone`}
           type="tel"
           inputMode="numeric"
-          maxLength={10}
+          autoComplete="tel-national"
+          placeholder="10-digit mobile number"
           value={contact.phone}
           onChange={e => {
-            onUpdate('phone', e.target.value);
+            onUpdate('phone', cleanIndianPhone(e.target.value));
             if (errors[`${prefix}_phone`]) setErrors(p => ({ ...p, [`${prefix}_phone`]: undefined }));
           }}
           className={inputClass(errors[`${prefix}_phone`])}
@@ -795,7 +806,7 @@ function InstitutionForm({ districts }) {
           {form.is_registered === 'yes' && field('reg_number', 'Registration number', { wide: true }, true)}
 
           {field('org_email', 'Organisation email', { type: 'email', autoComplete: 'off', placeholder: 'office@organisation.org', hint: 'This is also your sign-in email. It cannot be changed later.' }, true)}
-          {field('org_phone', 'Organisation phone', { type: 'tel', inputMode: 'numeric', maxLength: 10 }, true)}
+          {field('org_phone', 'Organisation phone', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
           {field('website', 'Website', { type: 'url', placeholder: 'https://', wide: true })}
           {select('volunteer_strength', 'People who could take part', VOLUNTEER_STRENGTH_OPTIONS, false, { wide: true })}
 
@@ -803,7 +814,7 @@ function InstitutionForm({ districts }) {
             <h3 className="text-sm font-bold text-brand-green-dark">Chairperson details</h3>
           </div>
           {field('chairperson_name', 'Chairperson name', { wide: true }, true)}
-          {field('chairperson_phone', 'Chairperson phone number', { type: 'tel', inputMode: 'numeric', maxLength: 10 }, true)}
+          {field('chairperson_phone', 'Chairperson phone number', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
           {field('chairperson_email', 'Chairperson email', { type: 'email' }, true)}
         </div>
       </section>
@@ -838,7 +849,7 @@ function InstitutionForm({ districts }) {
           <div className="grid gap-4 sm:grid-cols-2">
             {field('poc_name', 'Full name', { autoComplete: 'name' }, true)}
             {field('poc_designation', 'Designation', { placeholder: 'e.g. President, Secretary' }, true)}
-            {field('poc_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', maxLength: 10, autoComplete: 'tel' }, true)}
+            {field('poc_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
             {field('poc_email', 'Email', { type: 'email', autoComplete: 'email' })}
           </div>
 
@@ -878,7 +889,7 @@ function InstitutionForm({ districts }) {
           <div className="grid gap-4 sm:grid-cols-2">
             {field('nodal_name', 'Full name', {}, true)}
             {field('nodal_designation', 'Designation', { placeholder: 'e.g. Coordinator, Faculty Advisor' }, true)}
-            {field('nodal_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', maxLength: 10 }, true)}
+            {field('nodal_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
             {field('nodal_email', 'Email', { type: 'email' })}
           </div>
 
