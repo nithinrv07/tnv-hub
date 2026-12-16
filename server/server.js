@@ -326,6 +326,21 @@ function isEventOrganiser(user, evt) {
 }
 
 // Helper: normalize public Google Drive image URLs so <img> tags can render them reliably
+// Event banners are stored as base64 text inside the events data. Sending that
+// text in every event list made each response hundreds of KB per event, so API
+// responses carry a link to GET /api/events/:id/banner instead, which serves the
+// same image as a cacheable file. `v` changes when the banner changes.
+function eventBannerForClient(evt) {
+  const raw = String((evt && (evt.image_url || evt.banner_url)) || '').trim();
+  if (!raw.startsWith('data:')) return normalizeEventImageUrl(raw);
+  const v = crypto.createHash('sha1').update(raw.slice(-2048)).update(String(raw.length)).digest('hex').slice(0, 10);
+  return `/api/events/${encodeURIComponent(evt.id)}/banner?v=${v}`;
+}
+
+// The event editor sends back the banner it was given; when that is the event's
+// own banner link, the stored image is kept as it is.
+const OWN_BANNER_LINK_RE = /\/api\/events\/[^/?#]+\/banner(\?|$)/;
+
 function normalizeEventImageUrl(url) {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
@@ -1980,8 +1995,8 @@ async function handleRequest(req, res) {
         ...evt,
         capacity: cap,
         points: evt.points !== undefined ? Math.max(0, Number(evt.points) || 0) : 50,
-        image_url: normalizeEventImageUrl(evt.image_url || evt.banner_url || ''),
-        banner_url: normalizeEventImageUrl(evt.banner_url || evt.image_url || ''),
+        image_url: eventBannerForClient(evt),
+        banner_url: eventBannerForClient(evt),
         registered_count: count,
         checked_in_count: checkedInCount,
         is_registered: isRegistered,
@@ -2064,7 +2079,12 @@ async function handleRequest(req, res) {
         }
 
         const rawImageUrl = (body.image_url || body.banner_url || '').trim();
-        const normalizedBanner = normalizeEventImageUrl(rawImageUrl);
+        // A copied event may carry another event's banner link: use that event's stored image
+        const copiedFrom = typeof rawImageUrl === 'string' && rawImageUrl.match(/\/api\/events\/([^/?#]+)\/banner/);
+        const sourceEvent = copiedFrom ? inMemoryEvents.find(e => e.id === decodeURIComponent(copiedFrom[1])) : null;
+        const normalizedBanner = sourceEvent
+          ? (sourceEvent.image_url || sourceEvent.banner_url || '')
+          : normalizeEventImageUrl(rawImageUrl);
 
         await syncEventsFromStorage({ bypassCache: true });
 
@@ -2178,7 +2198,8 @@ async function handleRequest(req, res) {
           res.writeHead(200, {
             'Content-Type': match[1],
             'Content-Length': buf.length,
-            'Cache-Control': 'public, max-age=300'
+            // Versioned links (?v=) never change content, so browsers can keep them
+            'Cache-Control': parsedUrl.query && parsedUrl.query.v ? 'public, max-age=604800, immutable' : 'public, max-age=300'
           });
           res.end(buf);
           return;
@@ -2230,8 +2251,8 @@ async function handleRequest(req, res) {
         ...currentEvent,
         capacity: cap,
         points: currentEvent.points !== undefined ? Math.max(0, Number(currentEvent.points) || 0) : 50,
-        image_url: normalizeEventImageUrl(currentEvent.image_url || currentEvent.banner_url || ''),
-        banner_url: normalizeEventImageUrl(currentEvent.banner_url || currentEvent.image_url || ''),
+        image_url: eventBannerForClient(currentEvent),
+        banner_url: eventBannerForClient(currentEvent),
         registered_count: count,
         checked_in_count: checkedInCount,
         is_registered: isRegistered,
@@ -3628,7 +3649,8 @@ async function handleRequest(req, res) {
           const rawImageUrl = body.image_url !== undefined
             ? body.image_url.trim()
             : (body.banner_url !== undefined ? body.banner_url.trim() : undefined);
-          const normalizedImage = rawImageUrl !== undefined ? normalizeEventImageUrl(rawImageUrl) : undefined;
+          const keepStoredImage = typeof rawImageUrl === 'string' && OWN_BANNER_LINK_RE.test(rawImageUrl);
+          const normalizedImage = rawImageUrl !== undefined && !keepStoredImage ? normalizeEventImageUrl(rawImageUrl) : undefined;
           const nextOrganisers = Array.isArray(body.organisers)
             ? body.organisers
               .filter(o => o && String(o.name || '').trim())
@@ -5891,6 +5913,10 @@ async function handleRequest(req, res) {
     }
 
     const { aadhaar_enc: _, password: __, ...publicProfile } = user;
+    // Sign-in checks skip the photo to save egress; the profile page needs it
+    if (!publicProfile.photo_path && supabaseBridge.isConfigured()) {
+      publicProfile.photo_path = await supabaseBridge.getProfilePhoto(user.id);
+    }
 
     const userPayment = inMemoryPayments.find(p => p.profile_id === user.id && p.status === 'paid');
     if (userPayment) {
@@ -6044,6 +6070,11 @@ async function handleRequest(req, res) {
     if (targetUser.status !== 'approved') {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
       return res.end('Forbidden: ID card is locked until approved by admin.');
+    }
+
+    // The signed-in profile carries no photo (egress); the card prints it
+    if (!targetUser.photo_path && !targetUser.photo_url && supabaseBridge.isConfigured()) {
+      targetUser = { ...targetUser, photo_path: await supabaseBridge.getProfilePhoto(targetUser.id) };
     }
 
     const pdfBuf = generateIdCardPdfBinary(targetUser, {

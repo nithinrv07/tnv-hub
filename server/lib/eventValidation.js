@@ -77,6 +77,8 @@ function isValidImageInput(value) {
   if (raw.startsWith('data:')) {
     return raw.startsWith('data:image/') && raw.length <= 750000;
   }
+  // The event's own stored banner, as the API now sends it (/api/events/:id/banner?v=...)
+  if (/^\/api\/events\/[^/?#]+\/banner(\?|$)/.test(raw)) return true;
   return isValidHttpUrl(raw);
 }
 

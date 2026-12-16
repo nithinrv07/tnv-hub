@@ -425,16 +425,48 @@ async function getProfileFromToken(token) {
   const user = await userRes.json();
   if (!user || !user.id) return null;
 
-  // 2. Fetch profile from public view
-  const profileRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles_public?id=eq.${user.id}&limit=1`, {
+  // 2. Fetch profile from public view, without the base64 photo (see authProfileColumns)
+  const columns = authProfileColumns ? `&select=${authProfileColumns}` : '';
+  let profileRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles_public?id=eq.${user.id}${columns}&limit=1`, {
     headers: getUserHeaders(token)
   });
+  if (!profileRes.ok && columns) {
+    // The view changed since we learned its columns: learn them again
+    authProfileColumns = null;
+    profileRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles_public?id=eq.${user.id}&limit=1`, {
+      headers: getUserHeaders(token)
+    });
+  }
 
   if (!profileRes.ok) return null;
   const profiles = await profileRes.json();
   const profile = profiles && profiles[0] ? profiles[0] : null;
+  if (profile && !authProfileColumns) {
+    authProfileColumns = Object.keys(profile).filter(k => k !== 'photo_path' && k !== 'photo_url').join(',');
+    delete profile.photo_path; // same shape on every call
+  }
   if (profile) profile.blocked = await isProfileBlocked(profile.id);
   return profile;
+}
+
+// The signed-in user's profile is looked up on most API requests, and photo_path
+// holds the profile photo as base64 (tens of KB). The first lookup on each server
+// instance learns the view's columns; later lookups request all of them except the
+// photo. Features that show the photo call getProfilePhoto().
+let authProfileColumns = null;
+
+async function getProfilePhoto(profileId) {
+  if (!isConfigured() || !profileId) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(profileId)}&select=photo_path&limit=1`, {
+      headers: getServiceHeaders()
+    });
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return rows && rows[0] ? rows[0].photo_path || null : null;
+  } catch (_e) {
+    return null;
+  }
 }
 
 /**
@@ -1319,6 +1351,7 @@ async function updateUserPassword(userId, newPassword) {
 }
 
 module.exports = {
+  getProfilePhoto,
   SECRET_KEY,
   getSupabaseSnapshot,
   saveSupabaseSnapshot,
