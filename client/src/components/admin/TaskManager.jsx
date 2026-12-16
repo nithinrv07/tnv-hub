@@ -19,6 +19,7 @@ import {
 import { EVENT_DEPARTMENTS } from '../../lib/eventCategories.js';
 import MemberSearchPicker from '../MemberSearchPicker.jsx';
 import Spinner from '../Spinner.jsx';
+import usePolling from '../../lib/usePolling.js';
 
 const DEPARTMENTS_LIST = EVENT_DEPARTMENTS.filter(d => d !== 'All Departments');
 
@@ -115,22 +116,8 @@ export default function TaskManager() {
 
   useEffect(() => {
     loadData(true);
-    const interval = setInterval(() => {
-      if (!isModalOpen) {
-        loadData(false);
-      }
-    }, 4000);
-    const onFocus = () => {
-      if (!isModalOpen) {
-        loadData(false);
-      }
-    };
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [isModalOpen]);
+  }, []);
+  usePolling(() => loadData(false), 30000, { enabled: !isModalOpen });
 
   // Metrics
   const metrics = useMemo(() => {

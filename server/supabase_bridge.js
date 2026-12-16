@@ -680,7 +680,18 @@ async function recordPayment(token, gatewayRef, screenshot = null) {
 /**
  * 10. Fetch Live Public Admin Queue from Supabase view
  */
-async function getPublicProfiles() {
+// `light` leaves out photo_path: profile photos are stored as base64 text, so 50
+// profiles with photos are several MB. Pickers and lists that show no photo use it.
+const LIGHT_PROFILE_COLUMNS = 'id,username,full_name,email,phone,district_name,wing_name,wing_to_join,department,organization_name,preferred_designation,status,role,tnv_id,membership_paid,created_at';
+
+async function getPublicProfiles({ light = false } = {}) {
+  if (light) {
+    const lightRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles_public?select=${LIGHT_PROFILE_COLUMNS}&order=created_at.desc&limit=50`, {
+      headers: getAnonHeaders()
+    });
+    if (lightRes.ok) return await lightRes.json();
+    // A column missing from this database's view: fall back to the full row
+  }
   const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles_public?select=*&order=created_at.desc&limit=50`, {
     headers: getAnonHeaders()
   });
@@ -701,7 +712,7 @@ async function searchMemberProfiles(searchQ = '', limit = 30) {
     url += `&or=(full_name.ilike.${encodeURIComponent(pat)},username.ilike.${encodeURIComponent(pat)},email.ilike.${encodeURIComponent(pat)},tnv_id.ilike.${encodeURIComponent(pat)},phone.ilike.${encodeURIComponent(pat)},department.ilike.${encodeURIComponent(pat)})`;
   }
   const res = await fetch(url, { headers: getServiceHeaders() });
-  if (!res.ok) return await getPublicProfiles();
+  if (!res.ok) return await getPublicProfiles({ light: true });
   return await res.json();
 }
 
@@ -1159,47 +1170,84 @@ function getLocalTmpSnapshotPath(actionKind) {
   }
 }
 
-async function getSupabaseSnapshot(actionKind, { bypassCache = false } = {}) {
-  if (!bypassCache) {
-    const cached = snapshotMemoryCache.get(actionKind);
-    if (cached && Date.now() <= cached.expiresAt) {
-      return cached.data;
-    }
-  }
+// Snapshots (events, tasks, certificates, email log, projects, ...) are whole JSON
+// documents kept as rows in audit_log, and each can be megabytes because it carries
+// base64 images. Downloading one on every API request was the main cause of the
+// project's database egress. Now each server instance keeps the last copy it saw,
+// with the row id it came from, and asks Supabase only for the id of the newest
+// row (about 100 bytes). The full document is downloaded only when that id has
+// changed, i.e. when someone actually saved a new version.
+//
+// `bypassCache` (used where fresh data matters, e.g. event check-in) still checks
+// Supabase on every call; it just no longer re-downloads an unchanged document.
+const SNAPSHOT_FRESH_MS = 15000; // within this window even the id check is skipped
+
+function parseSnapshotDetail(d) {
+  return (d && Array.isArray(d.items) && !d.deleted && !d.deletedEvents) ? d.items : d;
+}
+
+function rememberSnapshot(actionKind, data, rowId) {
+  snapshotMemoryCache.set(actionKind, { data, rowId: rowId || null, checkedAt: Date.now() });
   const tmpFile = getLocalTmpSnapshotPath(actionKind);
-  let liveData = null;
-  if (isConfigured()) {
+  if (tmpFile) {
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?action=eq.${encodeURIComponent(actionKind)}&order=at.desc&limit=1`, {
-        headers: getServiceHeaders()
-      });
-      if (res.ok) {
-        const rows = await res.json();
-        if (rows && rows[0] && rows[0].detail) {
-          const d = rows[0].detail;
-          liveData = (d && Array.isArray(d.items) && !d.deleted && !d.deletedEvents) ? d.items : d;
-        }
-      }
+      const fs = require('fs');
+      fs.writeFileSync(tmpFile, JSON.stringify(data));
     } catch (_e) {}
   }
-  if (liveData) {
-    snapshotMemoryCache.set(actionKind, { data: liveData, expiresAt: Date.now() + 15000 });
-    if (tmpFile) {
-      try {
-        const fs = require('fs');
-        fs.writeFileSync(tmpFile, JSON.stringify(liveData));
-      } catch (_e) {}
-    }
-    return liveData;
+}
+
+async function latestSnapshotId(actionKind) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?action=eq.${encodeURIComponent(actionKind)}&select=id&order=at.desc&limit=1`, {
+    headers: getServiceHeaders()
+  });
+  if (!res.ok) throw new Error(`snapshot id ${res.status}`);
+  const rows = await res.json();
+  return rows && rows[0] ? rows[0].id : null;
+}
+
+async function getSupabaseSnapshot(actionKind, { bypassCache = false } = {}) {
+  const cached = snapshotMemoryCache.get(actionKind);
+  if (cached && !bypassCache && Date.now() - cached.checkedAt <= SNAPSHOT_FRESH_MS) {
+    return cached.data;
   }
+
+  if (isConfigured()) {
+    try {
+      const newestId = await latestSnapshotId(actionKind);
+      if (cached && cached.rowId && newestId === cached.rowId) {
+        cached.checkedAt = Date.now();
+        return cached.data; // unchanged: no download
+      }
+      if (!newestId) {
+        // Nothing saved yet in Supabase; fall through to the local copy, if any
+      } else {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?id=eq.${encodeURIComponent(newestId)}&select=detail`, {
+          headers: getServiceHeaders()
+        });
+        if (res.ok) {
+          const rows = await res.json();
+          if (rows && rows[0] && rows[0].detail) {
+            const data = parseSnapshotDetail(rows[0].detail);
+            rememberSnapshot(actionKind, data, newestId);
+            return data;
+          }
+        }
+      }
+    } catch (_e) {
+      if (cached) return cached.data; // Supabase unreachable: serve what we have
+    }
+  }
+
+  if (cached) return cached.data;
   // Fallback to local /tmp file if Supabase is offline or not configured
+  const tmpFile = getLocalTmpSnapshotPath(actionKind);
   if (tmpFile) {
     try {
       const fs = require('fs');
       if (fs.existsSync(tmpFile)) {
-        const raw = fs.readFileSync(tmpFile, 'utf8');
-        const parsed = JSON.parse(raw);
-        snapshotMemoryCache.set(actionKind, { data: parsed, expiresAt: Date.now() + 15000 });
+        const parsed = JSON.parse(fs.readFileSync(tmpFile, 'utf8'));
+        snapshotMemoryCache.set(actionKind, { data: parsed, rowId: null, checkedAt: Date.now() });
         return parsed;
       }
     } catch (_e) {}
@@ -1208,28 +1256,29 @@ async function getSupabaseSnapshot(actionKind, { bypassCache = false } = {}) {
 }
 
 async function saveSupabaseSnapshot(actionKind, detailData) {
-  snapshotMemoryCache.set(actionKind, { data: detailData, expiresAt: Date.now() + 15000 });
-  const tmpFile = getLocalTmpSnapshotPath(actionKind);
-  if (tmpFile) {
-    try {
-      const fs = require('fs');
-      fs.writeFileSync(tmpFile, JSON.stringify(detailData));
-    } catch (_e) {}
-  }
+  // Remember our own write straight away, so this instance never downloads it again
+  rememberSnapshot(actionKind, detailData, null);
   if (!isConfigured()) return true;
   try {
     const payload = Array.isArray(detailData) ? { items: detailData } : detailData;
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?select=id`, {
       method: 'POST',
       headers: {
         ...getServiceHeaders(),
-        'Prefer': 'return=minimal'
+        'Prefer': 'return=representation'
       },
       body: JSON.stringify({
         action: actionKind,
         detail: payload
       })
     });
+    if (res.ok) {
+      // Only the new row's id comes back (select=id), not the document
+      const rows = await res.json().catch(() => []);
+      const id = Array.isArray(rows) && rows[0] ? rows[0].id : null;
+      const entry = snapshotMemoryCache.get(actionKind);
+      if (entry && id) entry.rowId = id;
+    }
     return res.ok;
   } catch (_e) {
     return false;

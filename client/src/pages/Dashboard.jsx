@@ -58,6 +58,7 @@ import { ORG, MANAGEMENT, IMPACT, PROGRAMS, CREDENTIALS, ACHIEVEMENTS, NEWS, SOC
 import VolunteerDonationLedger from '../components/VolunteerDonationLedger.jsx';
 import SignOutModal from '../components/SignOutModal.jsx';
 import { getMySupportTickets, submitMemberComplaint } from '../lib/supportService.js';
+import usePolling from '../lib/usePolling.js';
 
 const MEMBERSHIP_FEE = 365;
 
@@ -282,11 +283,8 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
     await loadOrgRoster(evt.id, true);
   };
 
-  useEffect(() => {
-    if (!orgRosterEvt?.id) return;
-    const t = setInterval(() => loadOrgRoster(orgRosterEvt.id, false), 2000);
-    return () => clearInterval(t);
-  }, [orgRosterEvt?.id]);
+  // Live roster while open: every 10 s, visible tab only
+  usePolling(() => { if (orgRosterEvt?.id) loadOrgRoster(orgRosterEvt.id, false); }, 10000, { enabled: Boolean(orgRosterEvt?.id) });
 
   // Report modal state
   const [reportEvt, setReportEvt] = useState(null);
@@ -459,20 +457,8 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
     fetchFeed(true);
     fetchCertificates();
     fetchAttendance();
-    const interval = setInterval(() => {
-      fetchFeed(false);
-      fetchCertificates();
-    }, 4000);
-    const onFocus = () => {
-      fetchFeed(false);
-      fetchCertificates();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
   }, []);
+  usePolling(() => { fetchFeed(false); fetchCertificates(); }, 30000);
 
   const handleJoin = async (id, title) => {
     const token = getToken();
@@ -2396,14 +2382,8 @@ function VolunteerTasksFeed({ userProfile }) {
 
   useEffect(() => {
     fetchTasks(true);
-    const interval = setInterval(() => fetchTasks(false), 3000);
-    const onFocus = () => fetchTasks(false);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
   }, []);
+  usePolling(() => fetchTasks(false), 30000);
 
   const handleStatusChange = async (taskId, newStatus) => {
     setUpdatingId(taskId);
@@ -3119,9 +3099,8 @@ export default function Dashboard() {
 
   useEffect(() => {
     loadTaskWarnings();
-    const interval = setInterval(loadTaskWarnings, 5000);
-    return () => clearInterval(interval);
   }, []);
+  usePolling(loadTaskWarnings, 60000);
 
   const loadSupportTickets = async () => {
     setLoadingSupport(true);
@@ -3274,16 +3253,8 @@ export default function Dashboard() {
   useEffect(() => {
     loadData();
     fetchOverviewCertificates();
-    const interval = setInterval(() => {
-      fetchOverviewCertificates();
-    }, 4000);
-    const onFocus = () => fetchOverviewCertificates();
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
   }, []);
+  usePolling(fetchOverviewCertificates, 60000);
 
   useEffect(() => {
     if (profile?.status !== 'approved' || !profile?.tnv_id) return;

@@ -1833,7 +1833,7 @@ async function handleRequest(req, res) {
         if (Array.isArray(live) && live.length > 0) {
           allProfiles = live;
         } else {
-          const fallback = await supabaseBridge.getPublicProfiles();
+          const fallback = await supabaseBridge.getPublicProfiles({ light: true });
           if (Array.isArray(fallback)) allProfiles = fallback;
         }
       } catch (_e) { }
@@ -3749,7 +3749,7 @@ async function handleRequest(req, res) {
     let allProfiles = inMemoryProfiles.slice();
     if (supabaseBridge.isConfigured()) {
       try {
-        const live = await supabaseBridge.getPublicProfiles();
+        const live = await supabaseBridge.getPublicProfiles({ light: true });
         if (Array.isArray(live)) allProfiles = live;
       } catch (_e) { }
     }

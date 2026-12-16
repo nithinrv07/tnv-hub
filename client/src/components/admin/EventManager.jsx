@@ -43,6 +43,7 @@ import {
 } from '../../lib/participantExport.js';
 import OrganiserSearchInput from '../OrganiserSearchInput.jsx';
 import Spinner from '../Spinner.jsx';
+import usePolling from '../../lib/usePolling.js';
 
 const INITIAL_FORM = {
   title: '',
@@ -336,13 +337,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   };
 
   // Real-time 2s polling while Volunteers Roster modal is open
-  useEffect(() => {
-    if (!rosterEvent?.id) return;
-    const timer = setInterval(() => {
-      loadRosterData(rosterEvent.id, false);
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [rosterEvent?.id]);
+  usePolling(() => { if (rosterEvent?.id) loadRosterData(rosterEvent.id, false); }, 10000, { enabled: Boolean(rosterEvent?.id) });
 
   // Export registered attendees (1 row per person including accompanying) using standardized Excel/PDF layout
   const handleExportParticipants = async (evt, format = 'xlsx', preloadedParticipants = null) => {
@@ -389,22 +384,8 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
 
   useEffect(() => {
     loadEvents(true);
-    const interval = setInterval(() => {
-      if (!isModalOpen) {
-        loadEvents(false);
-      }
-    }, 3000);
-    const onFocus = () => {
-      if (!isModalOpen) {
-        loadEvents(false);
-      }
-    };
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [isModalOpen]);
+  }, []);
+  usePolling(() => loadEvents(false), 30000, { enabled: !isModalOpen });
 
   // State for Review, Scanner Creds & Report
   const [reviewingId, setReviewingId] = useState(null);
