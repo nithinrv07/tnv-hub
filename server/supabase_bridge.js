@@ -44,6 +44,10 @@ if (!process.env.AADHAAR_ENCRYPTION_KEY && process.env.SUPABASE_URL) {
   throw new Error('AADHAAR_ENCRYPTION_KEY must be set when SUPABASE_URL is configured.');
 }
 const SECRET_KEY = process.env.AADHAAR_ENCRYPTION_KEY || 'tnv_phase1_super_secret_encryption_key_2026';
+// Older keys, comma-separated, that can still unlock Aadhaar numbers saved before a key
+// change (AADHAAR_ENCRYPTION_KEY_PREVIOUS). New numbers are always locked with SECRET_KEY.
+const PREVIOUS_SECRET_KEYS = String(process.env.AADHAAR_ENCRYPTION_KEY_PREVIOUS || '')
+  .split(',').map(k => k.trim()).filter(k => k && k !== SECRET_KEY);
 
 function isConfigured() {
   return Boolean(SUPABASE_URL && (SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY));
@@ -100,12 +104,19 @@ function decryptAadhaar(aadhaarEnc) {
   if (raw.length < 16) return '';
   const tag = raw.subarray(raw.length - 16);
   const ciphertext = raw.subarray(0, raw.length - 16);
-  const keyBytes = crypto.createHash('sha256').update(SECRET_KEY).digest();
-  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBytes, iv);
-  decipher.setAuthTag(tag);
-  let dec = decipher.update(ciphertext, null, 'utf8');
-  dec += decipher.final('utf8');
-  return dec;
+  // Try the current key, then any previous ones. A number none of them can unlock
+  // comes back empty (the last 4 digits are still stored separately).
+  for (const key of [SECRET_KEY, ...PREVIOUS_SECRET_KEYS]) {
+    try {
+      const keyBytes = crypto.createHash('sha256').update(key).digest();
+      const decipher = crypto.createDecipheriv('aes-256-gcm', keyBytes, iv);
+      decipher.setAuthTag(tag);
+      let dec = decipher.update(ciphertext, null, 'utf8');
+      dec += decipher.final('utf8');
+      return dec;
+    } catch (_e) { /* wrong key: try the next one */ }
+  }
+  return '';
 }
 
 
