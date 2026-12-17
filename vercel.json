@@ -1,13 +1,25 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "npm ci --prefix client",
-  "buildCommand": "npm run build --prefix client",
-  "outputDirectory": "client/dist",
   "regions": ["bom1"],
-  "functions": {
-    "api/index.js": {
-      "includeFiles": "server/assets/**"
+  "services": {
+    "client": {
+      "root": "client",
+      "framework": "vite",
+      "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+    },
+    "server": {
+      "root": "server",
+      "runtime": "node",
+      "entrypoint": "server.js",
+      "devCommand": "node server.js",
+      "functions": {
+        "server.js": {
+          "includeFiles": "{assets,data}/**"
+        }
+      },
+      "bindings": [
+        { "type": "service", "service": "client", "format": "url", "env": "CLIENT_URL" }
+      ]
     }
   },
   "headers": [
@@ -25,7 +37,7 @@
     }
   ],
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/api/(.*)", "destination": { "service": "server" } },
     {
       "source": "/events",
       "has": [
@@ -36,9 +48,9 @@
           "value": ".*([Ww]hats[Aa]pp|[Tt]elegram|[Ff]acebookexternalhit|[Ff]acebot|[Tt]witterbot|[Ll]inked[Ii]n[Bb]ot|[Ss]lackbot|[Dd]iscordbot|[Gg]ooglebot|[Bb]ingbot|[Aa]pplebot|[Pp]interest|[Ss]kype[Uu]ri[Pp]review|redditbot|Embedly|vkShare|W3C_Validator|[Cc]url|[Ww]get|bot|crawl|spider|preview).*"
         }
       ],
-      "destination": "/api"
+      "destination": { "service": "server" }
     },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/(.*)", "destination": { "service": "client" } }
   ],
   "crons": [
     {

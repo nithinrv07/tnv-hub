@@ -1983,7 +1983,16 @@ async function handleRequest(req, res) {
     let html = '';
     const distIndex = path.join(__dirname, '..', 'client', 'dist', 'index.html');
     try {
-      html = fs.readFileSync(distIndex, 'utf8');
+      try {
+        html = fs.readFileSync(distIndex, 'utf8');
+      } catch (readErr) {
+        // On Vercel services the site's files live in the client service, not next
+        // to this server, so ask the client service for its page (CLIENT_URL binding).
+        if (!process.env.CLIENT_URL) throw readErr;
+        const pageRes = await fetch(new URL('index.html', process.env.CLIENT_URL));
+        if (!pageRes.ok) throw new Error(`client page ${pageRes.status}`);
+        html = await pageRes.text();
+      }
       html = html.replace(/<title>[\s\S]*?<\/title>/i, ogBlock);
     } catch (_e) {
       const safeRedirect = pathname === '/api/events/share-page'
