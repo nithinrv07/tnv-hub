@@ -2,6 +2,7 @@
 // (About Us, Mission & Vision, Our Services, Our Management Body, Contact).
 // Update it here when the official content changes.
 import { ZONES } from './districts.js';
+import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 
 const OFFICIAL = 'https://tamilnaduvolunteers.org';
 
@@ -23,7 +24,7 @@ export const ORG = {
 
 // Registrations and recognition shown with the About section
 export const CREDENTIALS = [
-  { label: '80G tax exemption', detail: 'Donations are eligible for tax benefit' },
+  ...(ENABLE_80G_TAX_BENEFIT ? [{ label: '80G tax exemption', detail: 'Donations are eligible for tax benefit' }] : []),
   { label: 'CSR approved', detail: 'Ministry of Corporate Affairs, Govt. of India · CSR00064088' },
   { label: 'Palam Kalyanasundaram Award', detail: 'Presented by Padma Shri Palam Kalyanasundaram' }
 ];
@@ -63,7 +64,9 @@ export const ACHIEVEMENTS = [
   {
     metric: 'Govt. Certified',
     title: 'Palam Kalyanasundaram Award & CSR',
-    detail: 'Honored by Padma Shri Palam Kalyanasundaram; MCA CSR-approved (CSR00064088) and 80G tax-exempt social welfare organization.',
+    detail: ENABLE_80G_TAX_BENEFIT
+      ? 'Honored by Padma Shri Palam Kalyanasundaram; MCA CSR-approved (CSR00064088) and 80G tax-exempt social welfare organization.'
+      : 'Honored by Padma Shri Palam Kalyanasundaram; MCA CSR-approved (CSR00064088) social welfare organization.',
     tag: 'Recognition'
   }
 ];
@@ -276,8 +279,10 @@ export const NEWS = [
 export const TRUST = {
   name: 'Tamilnadu Volunteers Trust',
   pan: 'AAETT5126E',
-  reg80G: 'AAATT4509NF20214',
+  reg80G: ENABLE_80G_TAX_BENEFIT ? 'AAATT4509NF20214' : '',
   upiVpa: '9791126662.1@hdfc',
   bank: 'HDFC Bank, CIT Nagar, Chennai',
-  taxBenefit: 'Donations of money are eligible for a 50% deduction under Section 80G of the Income Tax Act, 1961.'
+  taxBenefit: ENABLE_80G_TAX_BENEFIT
+    ? 'Donations of money are eligible for a 50% deduction under Section 80G of the Income Tax Act, 1961.'
+    : 'Contributions support Tamil Nadu Volunteers grassroots programmes. Official payment acknowledgment receipts are issued upon verification.'
 };

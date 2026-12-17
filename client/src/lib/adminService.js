@@ -135,15 +135,6 @@ export async function deleteMember(profile_id) {
   });
 }
 
-export async function bulkDeleteMembersByOrg(query) {
-  const token = getToken();
-  return await api('/api/admin/members/bulk-delete-org', {
-    method: 'POST',
-    token,
-    body: { query, confirm: 'delete' }
-  });
-}
-
 // Collaboration & partnership applications (separate workflow from volunteers)
 export async function getCollabApplications() {
   const token = getToken();
@@ -217,6 +208,38 @@ export async function decideCollabApplication({ id, decision, remarks }) {
   });
 }
 
+export async function verifyCollabPartner({ id, is_verified }) {
+  return await api('/api/admin/collab/verify', {
+    method: 'POST',
+    token: getToken(),
+    body: { id, is_verified }
+  });
+}
+
+export async function getCollabRequests() {
+  return await api('/api/admin/collab-requests', { token: getToken() });
+}
+
+export async function decideCollabRequest({ id, status, admin_notes }) {
+  return await api('/api/admin/collab-requests/decision', {
+    method: 'POST',
+    token: getToken(),
+    body: { id, status, admin_notes }
+  });
+}
+
+export async function getCollabActivities() {
+  return await api('/api/admin/collab-activities', { token: getToken() });
+}
+
+export async function decideCollabActivity({ id, status, moderation_notes }) {
+  return await api('/api/admin/collab-activities/decision', {
+    method: 'POST',
+    token: getToken(),
+    body: { id, status, moderation_notes }
+  });
+}
+
 // ---- Email (server/routes/mailRoutes.js) ----
 export async function getMailStatus() {
   return await api('/api/admin/mail/status', { token: getToken() });
@@ -282,4 +305,36 @@ export async function getEmailHistory() {
 
 export async function deleteEmailHistory(id) {
   return await api(`/api/admin/mail/communications/history/${encodeURIComponent(id)}`, { method: 'DELETE', token: getToken() });
+}
+
+// ---- Phase 5: Separated Verification Queues & Audit Logs ----
+export async function getVerificationQueue(params = {}) {
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null));
+  const query = new URLSearchParams(clean).toString();
+  return await api(`/api/admin/verification-queue${query ? `?${query}` : ''}`, { token: getToken() });
+}
+
+export async function transitionVerification({ profile_id, next_status, reason, version, role, wing_id }) {
+  return await api('/api/admin/verification/transition', {
+    method: 'POST',
+    token: getToken(),
+    body: { profile_id, next_status, reason, version, role, wing_id }
+  });
+}
+
+export async function bulkVerifyMembers({ profile_ids, next_status = 'verified', reason, idempotency_key, versions }) {
+  return await api('/api/admin/verification/bulk', {
+    method: 'POST',
+    token: getToken(),
+    body: { profile_ids, next_status, reason, idempotency_key, versions }
+  });
+}
+
+export async function getVerificationAuditLogs({ target_user_id = '', limit = 50 } = {}) {
+  const params = new URLSearchParams({ ...(target_user_id ? { target_user_id } : {}), limit: String(limit) }).toString();
+  return await api(`/api/admin/verification/audit-logs?${params}`, { token: getToken() });
+}
+
+export async function markVerificationNotificationsRead() {
+  return await api('/api/admin/verification/notifications/read', { method: 'POST', token: getToken(), body: {} });
 }

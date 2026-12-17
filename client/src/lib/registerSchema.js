@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CHENNAI_DISTRICT_ID } from '../data/chennaiZones.js';
 
 export const USERNAME_RE = /^[A-Za-z0-9_]{4,20}$/;
-export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const PINCODE_RE = /^\d{6}$/;
 
 export const registerSchema = z

@@ -300,7 +300,9 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
           pdf_url: d.receipt_no ? receiptPath(d.receipt_no) : null,
           message: confirmNow
             ? 'Donation recorded and receipt issued.'
-            : 'Thank you! We will confirm the payment with our bank and send your 80G receipt' + (d.donor_email ? ' to your email.' : '.')
+            : (ORG.ENABLE_80G_TAX_BENEFIT
+                ? 'Thank you! We will confirm the payment with our bank and send your 80G receipt'
+                : 'Thank you! We will confirm the payment with our bank and send your payment acknowledgment receipt') + (d.donor_email ? ' to your email.' : '.')
         }, 201);
       }
 
@@ -375,6 +377,7 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
         if (!d || d.status !== 'verified') {
           return fail(404, 'This receipt number is not in Tamil Nadu Volunteers’ records.', { verified: false });
         }
+        const include80G = Boolean(ORG.ENABLE_80G_TAX_BENEFIT || d.has_80g);
         return ok({
           verified: true,
           receipt: {
@@ -388,10 +391,12 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
             tier_label: d.tier_label,
             campaign_title: d.campaign_title,
             is_anonymous: d.is_anonymous,
-            reg_80g: ORG.REG_80G,
+            reg_80g: include80G ? ORG.RAW_REG_80G : null,
             trust_name: ORG.TRUST_NAME,
             pan_trust: ORG.TRUST_PAN,
-            tax_benefit: ORG.TAX_BENEFIT
+            tax_benefit: include80G
+              ? 'Eligible for 50% deduction under Section 80G of the Income Tax Act, 1961'
+              : 'Payment Acknowledgment Receipt issued by Tamil Nadu Volunteers Trust.'
           }
         });
       }
@@ -422,13 +427,13 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
             verified_at: d.verified_at || null,
             pdf_url: d.status === 'verified' ? receiptPath(d.receipt_no) : null
           })),
-          reg_80g: ORG.REG_80G,
+          reg_80g: ORG.ENABLE_80G_TAX_BENEFIT ? ORG.REG_80G : null,
           patron_status: {
             is_patron: verified.length > 0,
             tier: total >= 10000 ? 'Leadership patron' : total >= 1000 ? 'Patron' : total > 0 ? 'Supporter' : null,
             total_contributed: total,
-            tax_exempt_amount: Math.round(total * 0.5),
-            reg_80g: ORG.REG_80G
+            tax_exempt_amount: ORG.ENABLE_80G_TAX_BENEFIT ? Math.round(total * 0.5) : 0,
+            reg_80g: ORG.ENABLE_80G_TAX_BENEFIT ? ORG.REG_80G : null
           }
         });
       }

@@ -83,3 +83,70 @@ export async function replyAdminSupportTicket(payload) {
   }
   return { ok: true, item: res.data?.item, message: res.data?.message };
 }
+
+// ---- Phase 4 Unified SupportInquiryBox APIs ----
+export async function getUnifiedSupportTickets({ type = '', status = '', role = '', search = '' } = {}) {
+  const params = new URLSearchParams();
+  if (type && type !== 'all') params.set('type', type);
+  if (status && status !== 'all') params.set('status', status);
+  if (role && role !== 'all') params.set('role', role);
+  if (search) params.set('search', search);
+  const qs = params.toString();
+  const res = await authed(`/api/support/tickets${qs ? `?${qs}` : ''}`);
+  if (!res.ok) {
+    return { ok: false, items: [], metrics: null, error: errorText(res) };
+  }
+  return { ok: true, items: res.data?.items || [], metrics: res.data?.metrics || null };
+}
+
+export async function submitSupportTicket(payload) {
+  const res = await authed('/api/support/tickets', {
+    method: 'POST',
+    body: payload
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      field: res.data?.field || '',
+      error: errorText(res)
+    };
+  }
+  return {
+    ok: true,
+    ticket_number: res.data?.ticket_number,
+    ticket: res.data?.ticket,
+    message: res.data?.message
+  };
+}
+
+export async function replyUnifiedSupportTicket(ticketId, payload) {
+  const res = await authed(`/api/support/admin/tickets/${enc(ticketId)}/reply`, {
+    method: 'POST',
+    body: payload
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      field: res.data?.field || '',
+      error: errorText(res)
+    };
+  }
+  return { ok: true, item: res.data?.item || res.data?.ticket, message: res.data?.message };
+}
+
+export async function downloadSupportAttachment(downloadPath, filename = 'attachment') {
+  const res = await fetch(downloadPath, {
+    headers: { Authorization: `Bearer ${getToken() || ''}` }
+  });
+  if (!res.ok) throw new Error('Could not download attachment.');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { errorText, getCampaignsResponse } from '../lib/donationService.js';
 import { TRUST } from '../data/site.js';
+import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 
 // Shown when a campaign has no photo of its own (no unrelated stock images)
 function CoverFallback({ category }) {
@@ -82,7 +83,7 @@ export default function Campaigns() {
             <svg className="w-4 h-4 text-brand-yellow" fill="currentColor" viewBox="0 0 20 20">
               <path fillRule="evenodd" d="M3.172 5.172a4 4 0 015.656 0L10 6.343l1.172-1.171a4 4 0 115.656 5.656L10 17.657l-6.828-6.829a4 4 0 010-5.656z" clipRule="evenodd" />
             </svg>
-            100% Direct Civic Impact · Section 80G Tax Deductible
+            100% Direct Civic Impact{ENABLE_80G_TAX_BENEFIT ? ' · Section 80G Tax Deductible' : ''}
           </span>
 
           <h1 className="text-3xl sm:text-5xl font-black font-display tracking-tight text-white max-w-4xl mx-auto leading-tight">
@@ -107,8 +108,8 @@ export default function Campaigns() {
               <p className="text-[0.6875rem] text-emerald-200 font-medium">Districts Covered</p>
             </div>
             <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3.5 border border-white/10">
-              <p className="text-xl sm:text-2xl font-black text-white font-display">50%</p>
-              <p className="text-[0.6875rem] text-emerald-200 font-medium">80G Tax Benefit</p>
+              <p className="text-xl sm:text-2xl font-black text-white font-display">{ENABLE_80G_TAX_BENEFIT ? '50%' : '100%'}</p>
+              <p className="text-[0.6875rem] text-emerald-200 font-medium">{ENABLE_80G_TAX_BENEFIT ? '80G Tax Benefit' : 'Direct Action'}</p>
             </div>
           </div>
         </div>
@@ -320,7 +321,7 @@ export default function Campaigns() {
                         </div>
                         <div className="flex items-center justify-between text-[0.6875rem] text-neutral-500 pt-0.5">
                           <span>{camp.donor_count || (camp.donors?.length || 0)} Supporters</span>
-                          <span className="font-semibold text-emerald-700">80G Tax Exempt</span>
+                          <span className="font-semibold text-emerald-700">{ENABLE_80G_TAX_BENEFIT ? '80G Tax Exempt' : 'Verified Receipt'}</span>
                         </div>
                       </div>
                     </div>
@@ -355,9 +356,11 @@ export default function Campaigns() {
                 </svg>
               </div>
               <div>
-                <h4 className="font-bold text-sm text-neutral-900 font-display">Section 80G Tax Deduction</h4>
+                <h4 className="font-bold text-sm text-neutral-900 font-display">{ENABLE_80G_TAX_BENEFIT ? 'Section 80G Tax Deduction' : 'Transparent Contribution Acknowledgment'}</h4>
                 <p className="text-xs text-neutral-500 mt-1">
-                  All monetary donations to Tamil Nadu Volunteers qualify for a 50% deduction under Section 80G (registration {TRUST.reg80G}). Your receipt is emailed once the payment is confirmed with the bank.
+                  {ENABLE_80G_TAX_BENEFIT
+                    ? `All monetary donations to Tamil Nadu Volunteers qualify for a 50% deduction under Section 80G (registration ${TRUST.reg80G}). Your receipt is emailed once the payment is confirmed with the bank.`
+                    : 'Every monetary contribution receives an official Payment Acknowledgment Receipt via email once confirmed against our bank ledger.'}
                 </p>
               </div>
             </div>
@@ -371,7 +374,7 @@ export default function Campaigns() {
               <div>
                 <h4 className="font-bold text-sm text-neutral-900 font-display">Instant Digital Receipt & Verification</h4>
                 <p className="text-xs text-neutral-500 mt-1">
-                  Every contribution generates a QR-coded digital tax receipt verifiable on our public state portal.
+                  Every contribution generates a QR-coded {ENABLE_80G_TAX_BENEFIT ? 'digital tax receipt' : 'digital payment acknowledgment receipt'} verifiable on our public state portal.
                 </p>
               </div>
             </div>

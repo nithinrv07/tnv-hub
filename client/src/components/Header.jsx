@@ -137,12 +137,12 @@ export default function Header() {
 
         {/* Section links on a green bar below the brand row (large screens) */}
         <nav aria-label="Main" className="hidden bg-brand-green-dark lg:block">
-          <div className="container-page flex items-center gap-1">
+          <div className="container-page flex flex-wrap items-center gap-x-1 gap-y-0.5">
             {NAV.map(item => (
               <NavItem
                 key={item.label}
                 item={item}
-                className="flex min-h-tap items-center px-4 font-semibold text-white/90 hover:bg-white/10 hover:text-white [&.active]:text-brand-yellow"
+                className="flex min-h-tap shrink-0 items-center whitespace-nowrap px-2.5 text-sm font-semibold text-white/90 hover:bg-white/10 hover:text-white xl:px-4 xl:text-base [&.active]:text-brand-yellow"
               />
             ))}
           </div>

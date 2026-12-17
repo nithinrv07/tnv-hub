@@ -26,10 +26,15 @@ import { getToken } from '../lib/session.js';
 import { getCurrentUser, logout } from '../lib/authService.js';
 import REGISTRATION from '../data/registrationOptions.json';
 import { CHENNAI_ZONES, zoneLabel } from '../data/chennaiZones.js';
+import { formatPhoneDisplay } from '../lib/phone.js';
+import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
+import AdminCollabOps from '../components/admin/AdminCollabOps.jsx';
+import SupportInquiryBox from '../components/SupportInquiryBox.jsx';
 import BirthdayWishes from '../components/admin/BirthdayWishes.jsx';
 import SendMessage from '../components/admin/SendMessage.jsx';
 import EmailStatus from '../components/admin/EmailStatus.jsx';
 import EmailManagement from '../components/admin/EmailManagement.jsx';
+import AdminVerificationQueues from '../components/admin/AdminVerificationQueues.jsx';
 import SignOutModal from '../components/SignOutModal.jsx';
 import AdminAccess from '../components/admin/AdminAccess.jsx';
 import ProgrammeMembers from '../components/admin/ProgrammeMembers.jsx';
@@ -143,7 +148,8 @@ const approvalLine = a => {
 const NAV_LABELS = {
   dashboard: 'Overview',
   visitorDonations: 'Visitor Donations',
-  donationReceipts: '80G Tax Receipts',
+  donationReceipts: ENABLE_80G_TAX_BENEFIT ? '80G Tax Receipts' : 'Donation Receipts',
+  'members-queues': 'Verification Queues (TNV 365 / Free)',
   'members-pending': 'Pending Approval',
   'members-active': 'Active Members',
   'members-all': 'All Members',
@@ -155,6 +161,8 @@ const NAV_LABELS = {
   'collab-pending': 'Collaboration Partners: Pending',
   'collab-approved': 'Collaboration Partners: Approved',
   'collab-rejected': 'Collaboration Partners: Rejected',
+  'collab-requests': 'Partner Requests to TNV',
+  'collab-activities': 'Partner Tasks & Events Review',
   birthdays: 'Birthday Wishes',
   'messages-compose': 'Send Message',
   'messages-notices': 'Previous Notices',
@@ -2014,6 +2022,7 @@ export default function Admin() {
   ];
 
   const memberNav = [
+    { id: 'members-queues', label: 'Verification Queues', icon: 'shield', count: metrics.pendingApproval },
     { id: 'members-all', label: 'All Members', icon: 'users', count: metrics.totalApplicants },
     { id: 'members-active', label: 'Active Members', icon: 'check', count: metrics.activeMembers },
     { id: 'members-pending', label: 'Pending Approval', icon: 'clock', count: metrics.pendingApproval },
@@ -2059,7 +2068,9 @@ export default function Admin() {
           items: [
             { id: 'collab-pending', label: 'Pending', count: collabCount('pending') },
             { id: 'collab-approved', label: 'Approved Partners', count: collabCount('approved') },
-            { id: 'collab-rejected', label: 'Rejected', count: collabCount('rejected') }
+            { id: 'collab-rejected', label: 'Rejected', count: collabCount('rejected') },
+            { id: 'collab-requests', label: 'Partner Requests' },
+            { id: 'collab-activities', label: 'Partner Tasks & Events' }
           ]
         },
         {
@@ -2101,7 +2112,7 @@ export default function Admin() {
       title: 'Donations',
       menus: [
         { id: 'visitorDonations', label: 'Visitor Donations', icon: 'heart', nav: 'visitorDonations', badge: pendingDonations || undefined },
-        { id: 'donationReceipts', label: '80G Tax Receipts', icon: 'receipt', nav: 'donationReceipts' },
+        { id: 'donationReceipts', label: ENABLE_80G_TAX_BENEFIT ? '80G Tax Receipts' : 'Donation Receipts', icon: 'receipt', nav: 'donationReceipts' },
         { id: 'crowdfunding', label: 'Crowdfunding Campaigns', icon: 'bolt', nav: 'crowdfunding' },
         { id: 'beneficiaries', label: 'Beneficiaries Register', icon: 'users', nav: 'beneficiaries' },
         { id: 'coordinatorDonations', label: 'Coordinator Collections', icon: 'heart', nav: 'coordinatorDonations' },
@@ -3611,6 +3622,10 @@ export default function Admin() {
             <AdminSupportDesk />
           ) : (activeNav === 'certificates' || activeNav.startsWith('certificates-') || activeNav.startsWith('soon-certificates-')) ? (
             <CertificateManager initialTab={activeNav.includes('active') ? 'active' : 'issue'} />
+          ) : activeNav === 'collab-requests' ? (
+            <AdminCollabOps mode="requests" />
+          ) : activeNav === 'collab-activities' ? (
+            <AdminCollabOps mode="activities" />
           ) : activeNav.startsWith('collab-') ? (
             <section className="bg-white rounded-2xl shadow-sm border border-brand-green-tint p-5 sm:p-6">
               <div className="mb-5">
@@ -3643,7 +3658,10 @@ export default function Admin() {
                                 : <StatIcon name="briefcase" className="w-5 h-5 text-neutral-400" />}
                             </div>
                             <div className="min-w-0">
-                              <p className="text-sm font-bold text-neutral-900">{app.organisation_name || app.contact_name}</p>
+                              <p className="text-sm font-bold text-neutral-900">
+                                {app.organisation_name || app.contact_name}{' '}
+                                {app.org_code && <span className="ml-1 font-mono text-xs text-brand-green-dark">({app.org_code})</span>}
+                              </p>
                               <p className="text-[0.6875rem] text-neutral-500">
                                 {[
                                   app.category || 'Organisation',
@@ -3668,7 +3686,7 @@ export default function Admin() {
                           <div className="min-w-0">
                             <dt className="text-[0.625rem] font-bold uppercase tracking-wider text-neutral-500">Organisation contact</dt>
                             <dd className="flex flex-wrap gap-x-3">
-                              {(app.org_phone || app.phone) && <a href={`tel:${app.org_phone || app.phone}`} className="font-semibold text-blue-600 hover:underline">{app.org_phone || app.phone}</a>}
+                              {(app.org_phone || app.phone) && <a href={`tel:${app.org_phone || app.phone}`} className="font-semibold text-blue-600 hover:underline">{formatPhoneDisplay(app.org_phone || app.phone)}</a>}
                               {app.org_email && <a href={`mailto:${app.org_email}`} className="font-semibold text-blue-600 hover:underline break-all">{app.org_email}</a>}
                               {app.website && <a href={app.website} target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-600 hover:underline break-all">{app.website}</a>}
                             </dd>
@@ -3679,7 +3697,7 @@ export default function Admin() {
                               <span className="font-semibold text-neutral-900">{app.poc_name || app.contact_name}</span>
                               {(app.poc_designation || app.designation) && <span className="text-neutral-600">, {app.poc_designation || app.designation}</span>}
                               <span className="flex flex-wrap gap-x-3">
-                                {app.poc_phone && <a href={`tel:${app.poc_phone}`} className="font-semibold text-blue-600 hover:underline">{app.poc_phone}</a>}
+                                {app.poc_phone && <a href={`tel:${app.poc_phone}`} className="font-semibold text-blue-600 hover:underline">{formatPhoneDisplay(app.poc_phone)}</a>}
                                 {app.poc_email && <a href={`mailto:${app.poc_email}`} className="font-semibold text-blue-600 hover:underline break-all">{app.poc_email}</a>}
                               </span>
                             </dd>
@@ -3886,6 +3904,15 @@ export default function Admin() {
             />
           ) : activeNav === 'birthdays' ? (
             <BirthdayWishes key={birthdayTab} members={applicants} initialRange={birthdayTab === 'today' ? 'today' : 'month30'} />
+          ) : activeNav === 'members-queues' ? (
+            <AdminVerificationQueues
+              currentUser={adminUser?.profile || adminUser || getCurrentUser()}
+              onOpenProfile={(row) => {
+                const match = applicants.find(a => a.id === row.id) || row;
+                handleOpenEvaluation(match);
+              }}
+              onAfterMutation={() => loadPortalData()}
+            />
           ) : activeNav === 'dashboard' ? null : (
             <div className="space-y-5">
               {/* Member overview: coloured counts, each opens its list */}
@@ -3906,6 +3933,13 @@ export default function Admin() {
                       <span className="tabular-nums">{c.value}</span> {c.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => openNav('members-queues')}
+                    className="ml-auto inline-flex min-h-7 items-center gap-1.5 rounded-full bg-amber-900 px-3 text-xs font-bold text-white hover:bg-amber-800"
+                  >
+                    Priority SLA Queues &rarr;
+                  </button>
                 </div>
               )}
 
@@ -5523,6 +5557,16 @@ export default function Admin() {
         onConfirm={confirmLogout}
         onCancel={() => setShowSignOutModal(false)}
       />
+
+      {activeNav !== 'support' && (
+        <SupportInquiryBox
+          variant="launcher"
+          idPrefix="admin-launcher-sup"
+          user={getCurrentUser()?.profile || getCurrentUser()}
+          title="Queries & Internal Escalations"
+          subtitle="Submit internal tickets or open Queries & Complaints in the sidebar to triage incoming tickets."
+        />
+      )}
 
     </div>
   );

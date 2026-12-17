@@ -1,5 +1,6 @@
 
 import { Link } from 'react-router-dom';
+import JoinChoiceSection from '../components/JoinChoiceSection.jsx';
 
 const opportunities = [
   {
@@ -98,6 +99,11 @@ export default function JoinVolunteer() {
           </Link>
         </div>
       </section>
+
+      {/* Two-Card Join / TNV 365 Overview */}
+      <div className="bg-neutral-bg border-b border-neutral-200">
+        <JoinChoiceSection showSecondaryLinks={false} />
+      </div>
 
       {/* Introduction */}
       <section className="py-12 sm:py-16">

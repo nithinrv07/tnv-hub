@@ -10,7 +10,7 @@ const DISTRICTS = [...REGISTRATION.districts].sort((a, b) => a.name.localeCompar
 const DistrictSelect = forwardRef(function DistrictSelect({ invalid, ...props }, ref) {
   return (
     <div className="relative">
-      <select ref={ref} className={`${inputClass(invalid)} appearance-none pr-10`} {...props}>
+      <select ref={ref} aria-invalid={invalid || undefined} className={`${inputClass(invalid)} appearance-none pr-10`} {...props}>
         <option value="">Select your district</option>
         {DISTRICTS.map(d => (
           <option key={d.id} value={d.id}>

@@ -19,10 +19,29 @@ import DobSelect from '../components/form/DobSelect.jsx';
 import SearchableCombobox from '../components/form/SearchableCombobox.jsx';
 import DepartmentSelect from '../components/form/DepartmentSelect.jsx';
 import ModeOfWorkSelect from '../components/form/ModeOfWorkSelect.jsx';
+import PhoneInput from '../components/form/PhoneInput.jsx';
+import JoinChoiceSection from '../components/JoinChoiceSection.jsx';
+import TreeDedicationFields, {
+  EMPTY_TREE_DEDICATION,
+  validateTreeDedicationClient
+} from '../components/form/TreeDedicationFields.jsx';
 import PastFieldWorkSelect from '../components/PastFieldWorkSelect.jsx';
 import Spinner from '../components/Spinner.jsx';
 import REGISTRATION from '../data/registrationOptions.json';
 import { INDIAN_STATES, COUNTRIES, NATIONALITIES } from '../data/places.js';
+import { EMPTY_PHONE } from '../lib/phone.js';
+import { TREE_PLANTATION_COPY } from '../lib/membershipConfig.js';
+import {
+  ORG_TYPES,
+  MAX_AUTHORITY_PERSONS,
+  MAX_POC_CONTACTS,
+  sanitizeSingleLine,
+  sanitizeMultiLine,
+  normalizeWebsite,
+  getPincodeMismatchWarning,
+  findDuplicateContactWarnings,
+  validateCollabField
+} from '../lib/collabValidation.js';
 
 const VOLUNTEER_FIELD_ORDER = [
   'photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status',
@@ -108,7 +127,7 @@ const FIELD_ABOUT = {
   year_of_study: 'Which year of college you are currently in.',
   subject: 'Your major, branch, or specialisation.',
   qualification: 'Your highest educational or professional qualification.',
-  participation_type: 'Choose Volunteer for free event participation, or Membership for official member benefits including a birthday tree planted in your name.',
+  participation_type: 'Choose Volunteer for free event participation, or Supporting Membership for official member benefits including a tree planted in your name or a loved one\'s name.',
   address: 'Your home address for our records and for sending official letters.',
   state: 'The state you live in.',
   country: 'The country you live in.',
@@ -276,44 +295,7 @@ const COLLAB_INTERESTS = [
   'Organ Donation & Mental Health Awareness'
 ];
 
-const ORG_TYPES = ['NGO / Trust', 'College', 'University', 'School', 'Company / CSR', 'Government body', 'Community group', 'Association / Club', 'Other'];
-const VOLUNTEER_STRENGTH_OPTIONS = [
-  'Under 50',
-  '50 - 100',
-  '100 - 500',
-  '500 - 1,000',
-  '1,000 - 1,500',
-  '1,500 - 2,000',
-  '2,000 - 2,500',
-  '2,500 - 3,000',
-  '3,000 - 3,500',
-  '3,500 - 4,000',
-  '4,000 - 4,500',
-  '4,500 - 5,000',
-  '5,000 - 5,500',
-  '5,500 - 6,000',
-  '6,000 - 6,500',
-  '6,500 - 7,000',
-  '7,000 - 7,500',
-  '7,500 - 8,000',
-  '8,000 - 8,500',
-  '8,500 - 9,000',
-  '9,000 - 9,500',
-  '9,500 - 10,000',
-  'Over 10,000'
-];
-
-// Keeps the 10-digit Indian number from whatever was typed or pasted:
-// "+91 98765 43210", "098765-43210" and "9876543210" all become 9876543210.
-// A plain maxLength cut pasted "+91 …" numbers short, so the limit lives here.
-const cleanIndianPhone = value => {
-  let digits = String(value || '').replace(/\D/g, '');
-  if (digits.length > 10 && digits.startsWith('91')) digits = digits.slice(2);
-  else if (digits.length > 10 && digits.startsWith('0')) digits = digits.slice(1);
-  return digits.slice(0, 10);
-};
-
-const EMPTY_CONTACT = () => ({ name: '', designation: '', phone: '', email: '' });
+const EMPTY_CONTACT_ENTRY = () => ({ name: '', designation: '', phone: EMPTY_PHONE(), email: '' });
 
 const COLLAB_BLANK = {
   organisation_name: '',
@@ -323,18 +305,7 @@ const COLLAB_BLANK = {
   starting_year: '',
   website: '',
   org_email: '',
-  org_phone: '',
-  chairperson_name: '',
-  chairperson_phone: '',
-  chairperson_email: '',
-  poc_name: '',
-  poc_designation: '',
-  poc_phone: '',
-  poc_email: '',
-  nodal_name: '',
-  nodal_designation: '',
-  nodal_phone: '',
-  nodal_email: '',
+  org_phone: EMPTY_PHONE(),
   country: 'India',
   custom_country: '',
   nationality: '',
@@ -353,19 +324,16 @@ const COLLAB_BLANK = {
   participation_type: '',
   interests: [],
   proposal: '',
-  email: '',
   password: '',
   confirm_password: ''
 };
 
-// Order used to focus the first invalid field
-const COLLAB_FIELDS = Object.keys(COLLAB_BLANK).concat('logo');
-
 function InstitutionForm({ districts }) {
   const navigate = useNavigate();
   const [form, setForm] = useState(COLLAB_BLANK);
-  const [extraPoc, setExtraPoc] = useState(null);
-  const [extraNodal, setExtraNodal] = useState(null);
+  const [authorityPersons, setAuthorityPersons] = useState([EMPTY_CONTACT_ENTRY()]);
+  const [pocs, setPocs] = useState([EMPTY_CONTACT_ENTRY()]);
+  const [sameAsAuthority, setSameAsAuthority] = useState(false);
   const [logo, setLogo] = useState('');
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -375,7 +343,7 @@ function InstitutionForm({ districts }) {
   const currentYear = new Date().getFullYear();
   const startingYears = useMemo(() => {
     const arr = [];
-    for (let y = currentYear; y >= 1900; y--) arr.push(String(y));
+    for (let y = currentYear; y >= 1800; y--) arr.push(String(y));
     return arr;
   }, [currentYear]);
 
@@ -398,25 +366,77 @@ function InstitutionForm({ districts }) {
     return form.district_id ? (byDistrict[form.district_id] || []) : [];
   }, [form.district_id]);
 
+  // Keep POC #1 synced with Authority Person #1 when "Same as Authority Person" is checked
+  useEffect(() => {
+    if (!sameAsAuthority) return;
+    const primary = authorityPersons[0] || EMPTY_CONTACT_ENTRY();
+    setPocs(prev => [{
+      name: primary.name,
+      designation: primary.designation,
+      phone: { ...(primary.phone || EMPTY_PHONE()) },
+      email: primary.email
+    }, ...prev.slice(1)]);
+    setErrors(prev => {
+      const next = { ...prev };
+      ['poc_0_name', 'poc_0_designation', 'poc_0_phone', 'poc_0_email'].forEach(k => { delete next[k]; });
+      return next;
+    });
+  }, [sameAsAuthority, authorityPersons]);
+
+  const validationCtx = (overrides = {}) => ({
+    form: overrides.form || form,
+    logo: overrides.logo !== undefined ? overrides.logo : logo,
+    authorityPersons: overrides.authorityPersons || authorityPersons,
+    pocs: overrides.pocs || pocs,
+    inTN,
+    abroad,
+    inChennai,
+    residency,
+    currentYear
+  });
+
+  const validateSingle = (name, overrides) => {
+    const msg = validateCollabField(name, validationCtx(overrides));
+    setErrors(prev => {
+      if (!msg && !prev[name]) return prev;
+      const next = { ...prev };
+      if (msg) next[name] = msg;
+      else delete next[name];
+      return next;
+    });
+    return msg;
+  };
+
   const set = (field, value) => {
+    const clearFields = [field];
     setForm(prev => {
       const next = { ...prev, [field]: value };
-      if (field === 'is_registered' && value !== 'yes') next.reg_number = '';
-      if (field === 'country') {
-        if (value === 'India') {
-          next.state = 'Tamil Nadu';
-          next.custom_country = '';
-          next.nationality = '';
-        } else {
-          next.state = '';
-          next.home_district = '';
-          next.zone = '';
-          next.ward = '';
-        }
+      if (field === 'is_registered' && value !== 'yes') {
+        next.reg_number = '';
+        clearFields.push('reg_number');
       }
-      if (field === 'state' && value !== 'Tamil Nadu') {
+      if (field === 'country') {
+        next.custom_country = '';
+        next.nationality = '';
+        next.state = value === 'India' ? 'Tamil Nadu' : '';
+        next.home_district = '';
+        next.district_id = '';
+        next.district_name = '';
         next.zone = '';
         next.ward = '';
+        next.assembly_constituency = '';
+        next.panchayat = '';
+        clearFields.push('custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat');
+      }
+      if (field === 'state') {
+        next.home_district = '';
+        next.district_id = '';
+        next.district_name = '';
+        next.zone = '';
+        next.ward = '';
+        next.assembly_constituency = '';
+        next.panchayat = '';
+        clearFields.push('home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat');
       }
       if (field === 'district_id') {
         const matched = (districts || []).find(d => String(d.id) === String(value));
@@ -424,15 +444,67 @@ function InstitutionForm({ districts }) {
         next.zone = '';
         next.ward = '';
         next.assembly_constituency = '';
+        next.panchayat = '';
+        clearFields.push('zone', 'ward', 'assembly_constituency', 'panchayat');
       }
-      if (field === 'zone') next.ward = '';
+      if (field === 'zone') {
+        next.ward = '';
+        next.assembly_constituency = '';
+        clearFields.push('ward', 'assembly_constituency');
+      }
+      if (field === 'ward') {
+        next.assembly_constituency = '';
+        clearFields.push('assembly_constituency');
+      }
       return next;
     });
-    if (errors[field]) setErrors(prev => ({ ...prev, [field]: undefined }));
+    setErrors(prev => {
+      const next = { ...prev };
+      clearFields.forEach(k => { delete next[k]; });
+      return next;
+    });
   };
 
-  const toggleInterest = interest =>
-    set('interests', form.interests.includes(interest) ? form.interests.filter(i => i !== interest) : [...form.interests, interest]);
+  const updateAuthority = (idx, key, val) => {
+    setAuthorityPersons(prev => prev.map((item, i) => (i === idx ? { ...item, [key]: val } : item)));
+    const errKey = `authority_${idx}_${key}`;
+    if (errors[errKey]) setErrors(prev => ({ ...prev, [errKey]: undefined }));
+  };
+
+  const removeAuthority = idx => {
+    setAuthorityPersons(prev => prev.filter((_, i) => i !== idx));
+    setErrors(prev => {
+      const next = { ...prev };
+      Object.keys(next).forEach(k => {
+        if (k.startsWith('authority_')) delete next[k];
+      });
+      return next;
+    });
+  };
+
+  const updatePoc = (idx, key, val) => {
+    setPocs(prev => prev.map((item, i) => (i === idx ? { ...item, [key]: val } : item)));
+    const errKey = `poc_${idx}_${key}`;
+    if (errors[errKey]) setErrors(prev => ({ ...prev, [errKey]: undefined }));
+  };
+
+  const removePoc = idx => {
+    setPocs(prev => prev.filter((_, i) => i !== idx));
+    setErrors(prev => {
+      const next = { ...prev };
+      Object.keys(next).forEach(k => {
+        if (k.startsWith('poc_')) delete next[k];
+      });
+      return next;
+    });
+  };
+
+  const toggleInterest = interest => {
+    const nextInterests = form.interests.includes(interest)
+      ? form.interests.filter(i => i !== interest)
+      : [...form.interests, interest];
+    set('interests', nextInterests);
+  };
 
   const handleLogo = async e => {
     const file = e.target.files?.[0];
@@ -447,7 +519,7 @@ function InstitutionForm({ districts }) {
     }
     try {
       // PNG keeps a transparent logo background
-      const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      const type = file.type === 'image/png' ? 'image/png' : (file.type === 'image/webp' ? 'image/webp' : 'image/jpeg');
       setLogo(await compressImage(file, { maxWidth: 320, maxHeight: 320, type }));
       setErrors(prev => ({ ...prev, logo: undefined }));
     } catch (err) {
@@ -455,70 +527,32 @@ function InstitutionForm({ districts }) {
     }
   };
 
-  const validate = () => {
+  const orderedValidationFields = () => {
+    const fields = [
+      'logo', 'organisation_name', 'category', 'starting_year', 'is_registered', 'reg_number',
+      'org_email', 'org_phone', 'website', 'volunteer_strength'
+    ];
+    authorityPersons.forEach((_, i) => {
+      fields.push(`authority_${i}_name`, `authority_${i}_designation`, `authority_${i}_phone`, `authority_${i}_email`);
+    });
+    pocs.forEach((_, i) => {
+      fields.push(`poc_${i}_name`, `poc_${i}_designation`, `poc_${i}_phone`, `poc_${i}_email`);
+    });
+    fields.push(
+      'country', 'custom_country', 'nationality', 'state', 'home_district',
+      'district_id', 'zone', 'ward', 'city', 'pincode', 'address',
+      'interests', 'proposal', 'participation_type', 'password', 'confirm_password'
+    );
+    return fields;
+  };
+
+  const validateAll = () => {
     const e = {};
-    const phoneOk = v => /^[6-9]\d{9}$/.test((v || '').replace(/[\s-()]/g, ''));
-    const intlPhoneOk = v => /^\+[1-9]\d{6,14}$/.test((v || '').replace(/[\s-()]/g, ''));
-
-    if (!form.organisation_name.trim()) e.organisation_name = 'Enter the organisation name.';
-    if (!logo) e.logo = 'Upload your organisation logo.';
-    if (!form.is_registered) e.is_registered = 'Select whether your organisation is registered.';
-    if (form.is_registered === 'yes' && !form.reg_number.trim()) e.reg_number = 'Enter the registration number.';
-    if (!form.starting_year) e.starting_year = 'Select the starting year.';
-    if (!EMAIL_RE.test(form.org_email.trim())) e.org_email = 'Enter the organisation email address.';
-    if (!phoneOk(form.org_phone)) e.org_phone = 'Enter a 10-digit phone number.';
-    if (!form.chairperson_name.trim()) e.chairperson_name = 'Enter the chairperson name.';
-    if (!phoneOk(form.chairperson_phone)) e.chairperson_phone = 'Enter a 10-digit mobile number.';
-    if (!EMAIL_RE.test(form.chairperson_email.trim())) e.chairperson_email = 'Enter a valid email address.';
-
-    if (!form.poc_name.trim()) e.poc_name = 'Enter the name of the person we should contact.';
-    if (!form.poc_designation.trim()) e.poc_designation = 'Enter their designation, e.g. President or Secretary.';
-    if (!phoneOk(form.poc_phone)) e.poc_phone = 'Enter a 10-digit mobile number.';
-    if (form.poc_email.trim() && !EMAIL_RE.test(form.poc_email.trim())) e.poc_email = 'Enter a valid email address.';
-
-    if (extraPoc) {
-      if (!extraPoc.name.trim()) e.extra_poc_name = 'Enter the additional contact name.';
-      if (!extraPoc.designation.trim()) e.extra_poc_designation = 'Enter their designation.';
-      if (!phoneOk(extraPoc.phone)) e.extra_poc_phone = 'Enter a 10-digit mobile number.';
-      if (extraPoc.email.trim() && !EMAIL_RE.test(extraPoc.email.trim())) e.extra_poc_email = 'Enter a valid email address.';
-    }
-
-    if (!form.nodal_name.trim()) e.nodal_name = 'Enter the nodal person name.';
-    if (!form.nodal_designation.trim()) e.nodal_designation = 'Enter the nodal person designation.';
-    if (!phoneOk(form.nodal_phone)) e.nodal_phone = 'Enter a 10-digit mobile number.';
-    if (form.nodal_email.trim() && !EMAIL_RE.test(form.nodal_email.trim())) e.nodal_email = 'Enter a valid email address.';
-
-    if (extraNodal) {
-      if (!extraNodal.name.trim()) e.extra_nodal_name = 'Enter the additional nodal person name.';
-      if (!extraNodal.designation.trim()) e.extra_nodal_designation = 'Enter their designation.';
-      if (!phoneOk(extraNodal.phone)) e.extra_nodal_phone = 'Enter a 10-digit mobile number.';
-      if (extraNodal.email.trim() && !EMAIL_RE.test(extraNodal.email.trim())) e.extra_nodal_email = 'Enter a valid email address.';
-    }
-
-    if (!form.country) e.country = 'Select your country.';
-    if (form.country === 'Other' && !form.custom_country.trim()) e.custom_country = 'Enter the country.';
-    if (abroad && !form.nationality) e.nationality = 'Select nationality.';
-    if (form.country === 'India' && !form.state) e.state = 'Select your state.';
-    if (residency === 'india' && !form.home_district.trim()) e.home_district = 'Enter your district.';
-    if (!form.district_id) e.district_id = 'Choose a district.';
-    if (inChennai && !form.zone) e.zone = 'Choose the Chennai Corporation zone.';
-    if (inChennai && !form.ward) e.ward = 'Choose the ward.';
-    if (form.city.trim().length < 2) e.city = 'Enter your town or city.';
-    if (abroad) {
-      if (!/^[A-Za-z0-9 -]{3,10}$/.test(form.pincode.trim())) e.pincode = 'Enter your postal code.';
-    } else if (!/^\d{6}$/.test(form.pincode.trim())) {
-      e.pincode = 'PIN code must contain exactly 6 digits.';
-    }
-    if (form.address.trim().length < 5) e.address = 'Enter your street address.';
-
-    if (form.interests.length === 0) e.interests = 'Choose at least one area of collaboration.';
-    if (form.proposal.trim().length < 20) e.proposal = 'Describe your proposed initiative in a few sentences.';
-    if (!['volunteer', 'membership'].includes(form.participation_type)) e.participation_type = 'Choose Volunteer or Membership.';
-    if (form.password.length < 6) e.password = 'Password must be at least 6 characters.';
-    if (form.confirm_password !== form.password) e.confirm_password = 'Passwords do not match.';
-
-    // Keep unused helper reference silence-free if needed
-    void intlPhoneOk;
+    const ctx = validationCtx();
+    orderedValidationFields().forEach(name => {
+      const msg = validateCollabField(name, ctx);
+      if (msg) e[name] = msg;
+    });
     return e;
   };
 
@@ -528,52 +562,105 @@ function InstitutionForm({ districts }) {
     el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   };
 
+  const pincodeWarning = useMemo(
+    () => getPincodeMismatchWarning({
+      country: form.country,
+      state: form.state,
+      districtName: form.district_name,
+      pincode: form.pincode
+    }),
+    [form.country, form.state, form.district_name, form.pincode]
+  );
+
+  const duplicateWarnings = useMemo(
+    () => findDuplicateContactWarnings(authorityPersons, pocs, sameAsAuthority),
+    [authorityPersons, pocs, sameAsAuthority]
+  );
+
   const handleSubmit = async e => {
     e.preventDefault();
     setFormError('');
-    const found = validate();
+    const found = validateAll();
     setErrors(found);
-    const orderedKeys = COLLAB_FIELDS.concat([
-      'extra_poc_name', 'extra_poc_designation', 'extra_poc_phone', 'extra_poc_email',
-      'extra_nodal_name', 'extra_nodal_designation', 'extra_nodal_phone', 'extra_nodal_email'
-    ]);
-    const first = orderedKeys.find(f => found[f]);
+    const first = orderedValidationFields().find(f => found[f]);
     if (first) {
       focusField(first);
       return;
     }
 
     setLoading(true);
-    const { confirm_password: _, custom_country: __, ...body } = form;
-    const resolvedCountry = form.country === 'Other' ? form.custom_country.trim() : form.country;
+    const serializeContact = c => ({
+      name: sanitizeSingleLine(c.name),
+      designation: sanitizeSingleLine(c.designation),
+      phone: c.phone?.e164 || '',
+      country_code: c.phone?.countryCode || '+91',
+      national_number: c.phone?.nationalNumber || '',
+      email: sanitizeSingleLine(c.email).toLowerCase()
+    });
+
+    const cleanAuthorities = authorityPersons.map(serializeContact);
+    const cleanPocs = pocs.map(serializeContact);
+    const primaryAuthority = cleanAuthorities[0];
+    const primaryPoc = cleanPocs[0];
+    const secondaryPoc = cleanPocs[1] || null;
+
+    const { confirm_password: _, custom_country: __, org_phone: ___, ...body } = form;
+    const resolvedCountry = form.country === 'Other' ? sanitizeSingleLine(form.custom_country) : form.country;
+    const cleanWebsite = normalizeWebsite(form.website).value;
+    const cleanCount = String(form.volunteer_strength || '').replace(/,/g, '').trim();
+
     const res = await api('/api/collab/register', {
       method: 'POST',
       timeoutMs: 30000,
       body: {
         ...body,
+        organisation_name: sanitizeSingleLine(form.organisation_name),
+        reg_number: form.is_registered === 'yes' ? sanitizeSingleLine(form.reg_number) : '',
+        website: cleanWebsite,
+        volunteer_strength: cleanCount ? Number(cleanCount) : '',
         residency,
         country: resolvedCountry,
+        nationality: abroad ? form.nationality : '',
+        state: sanitizeSingleLine(form.state),
+        home_district: sanitizeSingleLine(form.home_district),
         district_id: form.district_id ? Number(form.district_id) : null,
         zone: inChennai && form.zone ? Number(form.zone) : null,
         ward: inChennai && form.ward ? Number(form.ward) : null,
         assembly_constituency: inTN ? form.assembly_constituency : '',
-        panchayat: inTN ? form.panchayat : '',
+        panchayat: inTN ? sanitizeSingleLine(form.panchayat) : '',
+        city: sanitizeSingleLine(form.city),
+        pincode: sanitizeSingleLine(form.pincode),
+        address: sanitizeMultiLine(form.address),
+        proposal: sanitizeMultiLine(form.proposal),
         years_running: yearsRunning,
-        additional_pocs: extraPoc ? [extraPoc] : [],
-        nodal_person: {
-          name: form.nodal_name.trim(),
-          designation: form.nodal_designation.trim(),
-          phone: form.nodal_phone.trim(),
-          email: form.nodal_email.trim().toLowerCase()
-        },
-        additional_nodal_persons: extraNodal ? [extraNodal] : [],
-        logo,
-        // The organisation email is the sign-in email
-        email: body.org_email.trim().toLowerCase(),
-        org_email: body.org_email.trim().toLowerCase(),
-        chairperson_email: body.chairperson_email.trim().toLowerCase(),
-        poc_email: body.poc_email.trim().toLowerCase(),
-        nodal_email: body.nodal_email.trim().toLowerCase()
+        org_email: sanitizeSingleLine(form.org_email).toLowerCase(),
+        email: sanitizeSingleLine(form.org_email).toLowerCase(),
+        org_phone: form.org_phone?.e164 || '',
+        org_phone_country_code: form.org_phone?.countryCode || '+91',
+        org_phone_national: form.org_phone?.nationalNumber || '',
+        authority_persons: cleanAuthorities,
+        chairperson_name: primaryAuthority.name,
+        chairperson_designation: primaryAuthority.designation,
+        chairperson_phone: primaryAuthority.phone,
+        chairperson_phone_country_code: primaryAuthority.country_code,
+        chairperson_phone_national: primaryAuthority.national_number,
+        chairperson_email: primaryAuthority.email,
+        same_as_authority: sameAsAuthority,
+        pocs: cleanPocs,
+        poc_name: primaryPoc.name,
+        poc_designation: primaryPoc.designation,
+        poc_phone: primaryPoc.phone,
+        poc_phone_country_code: primaryPoc.country_code,
+        poc_phone_national: primaryPoc.national_number,
+        poc_email: primaryPoc.email,
+        additional_pocs: cleanPocs.slice(1),
+        nodal_person: secondaryPoc,
+        nodal_name: secondaryPoc ? secondaryPoc.name : '',
+        nodal_designation: secondaryPoc ? secondaryPoc.designation : '',
+        nodal_phone: secondaryPoc ? secondaryPoc.phone : '',
+        nodal_email: secondaryPoc ? secondaryPoc.email : '',
+        additional_nodal_persons: cleanPocs.slice(2),
+        logo
       }
     });
     setLoading(false);
@@ -585,7 +672,6 @@ function InstitutionForm({ districts }) {
         navigate('/ngo', { replace: true, state: { ngoRegistered: true } });
         return;
       }
-      // Organisations choosing Membership pay the ₹365 registration fee before reaching their portal
       navigate('/register/payment', { replace: true, state: { profile: res.data.profile, account: 'organisation' } });
       return;
     }
@@ -603,7 +689,7 @@ function InstitutionForm({ districts }) {
   };
 
   const errorText = name => errors[name] && (
-    <p id={`collab-${name}-error`} className="mt-1 text-xs font-medium text-status-no-answer">{errors[name]}</p>
+    <p id={`collab-${name}-error`} role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{errors[name]}</p>
   );
 
   const label = (name, text, required) => (
@@ -613,12 +699,24 @@ function InstitutionForm({ districts }) {
   );
 
   const field = (name, text, props = {}, required = false) => (
-    <div className={props.wide ? 'sm:col-span-2' : undefined}>
+    <div className={props.wide ? 'sm:col-span-2 min-w-0' : 'min-w-0'}>
       {label(name, text, required)}
       <input
         id={`collab-${name}`}
         value={form[name]}
-        onChange={e => set(name, props.phone ? cleanIndianPhone(e.target.value) : e.target.value)}
+        onChange={e => {
+          const val = props.transform ? props.transform(e.target.value) : e.target.value;
+          set(name, val);
+        }}
+        onBlur={() => {
+          if (name === 'website' && form.website.trim()) {
+            const norm = normalizeWebsite(form.website);
+            if (norm.ok && norm.value && norm.value !== form.website) {
+              setForm(prev => ({ ...prev, website: norm.value }));
+            }
+          }
+          validateSingle(name);
+        }}
         aria-invalid={Boolean(errors[name])}
         aria-describedby={errors[name] ? `collab-${name}-error` : undefined}
         className={inputClass(errors[name])}
@@ -629,18 +727,23 @@ function InstitutionForm({ districts }) {
         placeholder={props.placeholder}
       />
       {props.hint && !errors[name] && <p className="mt-1 text-sm font-medium text-neutral-700">{props.hint}</p>}
+      {props.warning && !errors[name] && (
+        <p role="status" className="mt-1 text-xs font-medium text-amber-700">{props.warning}</p>
+      )}
       {errorText(name)}
     </div>
   );
 
   const select = (name, text, choices, required = false, props = {}) => (
-    <div className={props.wide ? 'sm:col-span-2' : undefined}>
+    <div className={props.wide ? 'sm:col-span-2 min-w-0' : 'min-w-0'}>
       {label(name, text, required)}
       <select
         id={`collab-${name}`}
         value={form[name]}
         onChange={e => set(name, e.target.value)}
+        onBlur={() => validateSingle(name)}
         aria-invalid={Boolean(errors[name])}
+        aria-describedby={errors[name] ? `collab-${name}-error` : undefined}
         disabled={props.disabled}
         className={inputClass(errors[name])}
       >
@@ -654,67 +757,94 @@ function InstitutionForm({ districts }) {
     </div>
   );
 
-  const renderContactFields = (prefix, contact, onUpdate, requiredEmail = false) => (
-    <div className="grid gap-4 sm:grid-cols-2">
-      <div>
-        {label(`${prefix}_name`, 'Full name', true)}
-        <input
-          id={`collab-${prefix}_name`}
-          type="text"
-          value={contact.name}
-          onChange={e => {
-            onUpdate('name', e.target.value);
-            if (errors[`${prefix}_name`]) setErrors(p => ({ ...p, [`${prefix}_name`]: undefined }));
-          }}
-          className={inputClass(errors[`${prefix}_name`])}
-        />
-        {errorText(`${prefix}_name`)}
-      </div>
-      <div>
-        {label(`${prefix}_designation`, 'Designation', true)}
-        <input
-          id={`collab-${prefix}_designation`}
-          type="text"
-          placeholder="e.g. President, Secretary, Coordinator"
-          value={contact.designation}
-          onChange={e => {
-            onUpdate('designation', e.target.value);
-            if (errors[`${prefix}_designation`]) setErrors(p => ({ ...p, [`${prefix}_designation`]: undefined }));
-          }}
-          className={inputClass(errors[`${prefix}_designation`])}
-        />
-        {errorText(`${prefix}_designation`)}
-      </div>
-      <div>
-        {label(`${prefix}_phone`, 'Mobile number', true)}
-        <input
-          id={`collab-${prefix}_phone`}
-          type="tel"
-          inputMode="numeric"
-          autoComplete="tel-national"
-          placeholder="10-digit mobile number"
-          value={contact.phone}
-          onChange={e => {
-            onUpdate('phone', cleanIndianPhone(e.target.value));
-            if (errors[`${prefix}_phone`]) setErrors(p => ({ ...p, [`${prefix}_phone`]: undefined }));
-          }}
-          className={inputClass(errors[`${prefix}_phone`])}
-        />
-        {errorText(`${prefix}_phone`)}
-      </div>
-      <div>
-        {label(`${prefix}_email`, 'Email', requiredEmail)}
-        <input
-          id={`collab-${prefix}_email`}
-          type="email"
-          value={contact.email}
-          onChange={e => {
-            onUpdate('email', e.target.value);
-            if (errors[`${prefix}_email`]) setErrors(p => ({ ...p, [`${prefix}_email`]: undefined }));
-          }}
-          className={inputClass(errors[`${prefix}_email`])}
-        />
-        {errorText(`${prefix}_email`)}
+  const renderPersonCard = ({
+    groupPrefix,
+    index,
+    entry,
+    onUpdate,
+    onRemove,
+    designationLabel = 'Designation',
+    designationPlaceholder = 'e.g. President, Secretary',
+    phoneLabel = 'Mobile number',
+    emailLabel = 'Email',
+    disabled = false,
+    title
+  }) => (
+    <div className={`space-y-4 ${index > 0 ? 'rounded-xl border border-brand-green-tint bg-neutral-bg/50 p-4' : ''}`}>
+      {title && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-bold uppercase tracking-wider text-brand-green-dark">{title}</p>
+          {onRemove && (
+            <button
+              type="button"
+              onClick={onRemove}
+              className="text-xs font-semibold text-rose-600 hover:text-rose-800"
+            >
+              Remove
+            </button>
+          )}
+        </div>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
+        <div>
+          {label(`${groupPrefix}_${index}_name`, 'Full Name', true)}
+          <input
+            id={`collab-${groupPrefix}_${index}_name`}
+            type="text"
+            disabled={disabled}
+            value={entry.name}
+            onChange={e => onUpdate('name', e.target.value)}
+            onBlur={() => validateSingle(`${groupPrefix}_${index}_name`)}
+            aria-invalid={Boolean(errors[`${groupPrefix}_${index}_name`])}
+            aria-describedby={errors[`${groupPrefix}_${index}_name`] ? `collab-${groupPrefix}_${index}_name-error` : undefined}
+            className={`${inputClass(errors[`${groupPrefix}_${index}_name`])} disabled:bg-neutral-100 disabled:text-neutral-700`}
+          />
+          {errorText(`${groupPrefix}_${index}_name`)}
+        </div>
+        <div>
+          {label(`${groupPrefix}_${index}_designation`, designationLabel, true)}
+          <input
+            id={`collab-${groupPrefix}_${index}_designation`}
+            type="text"
+            disabled={disabled}
+            placeholder={designationPlaceholder}
+            value={entry.designation}
+            onChange={e => onUpdate('designation', e.target.value)}
+            onBlur={() => validateSingle(`${groupPrefix}_${index}_designation`)}
+            aria-invalid={Boolean(errors[`${groupPrefix}_${index}_designation`])}
+            aria-describedby={errors[`${groupPrefix}_${index}_designation`] ? `collab-${groupPrefix}_${index}_designation-error` : undefined}
+            className={`${inputClass(errors[`${groupPrefix}_${index}_designation`])} disabled:bg-neutral-100 disabled:text-neutral-700`}
+          />
+          {errorText(`${groupPrefix}_${index}_designation`)}
+        </div>
+        <div>
+          {label(`${groupPrefix}_${index}_phone`, phoneLabel, true)}
+          <PhoneInput
+            id={`collab-${groupPrefix}_${index}_phone`}
+            disabled={disabled}
+            value={entry.phone}
+            onChange={nextPhone => onUpdate('phone', nextPhone)}
+            onBlur={() => validateSingle(`${groupPrefix}_${index}_phone`)}
+            invalid={Boolean(errors[`${groupPrefix}_${index}_phone`])}
+            describedBy={errors[`${groupPrefix}_${index}_phone`] ? `collab-${groupPrefix}_${index}_phone-error` : undefined}
+          />
+          {errorText(`${groupPrefix}_${index}_phone`)}
+        </div>
+        <div>
+          {label(`${groupPrefix}_${index}_email`, emailLabel, true)}
+          <input
+            id={`collab-${groupPrefix}_${index}_email`}
+            type="email"
+            disabled={disabled}
+            value={entry.email}
+            onChange={e => onUpdate('email', e.target.value)}
+            onBlur={() => validateSingle(`${groupPrefix}_${index}_email`)}
+            aria-invalid={Boolean(errors[`${groupPrefix}_${index}_email`])}
+            aria-describedby={errors[`${groupPrefix}_${index}_email`] ? `collab-${groupPrefix}_${index}_email-error` : undefined}
+            className={`${inputClass(errors[`${groupPrefix}_${index}_email`])} disabled:bg-neutral-100 disabled:text-neutral-700`}
+          />
+          {errorText(`${groupPrefix}_${index}_email`)}
+        </div>
       </div>
     </div>
   );
@@ -748,6 +878,7 @@ function InstitutionForm({ districts }) {
                 id="collab-logo-button"
                 type="button"
                 onClick={() => logoInputRef.current?.click()}
+                aria-invalid={Boolean(errors.logo)}
                 className="inline-flex min-h-tap items-center rounded-lg border border-brand-green/40 bg-white px-3 text-xs font-bold text-brand-green hover:bg-brand-green-tint"
               >
                 {logo ? 'Change logo' : 'Upload logo'}
@@ -769,9 +900,9 @@ function InstitutionForm({ districts }) {
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          {field('organisation_name', 'Organisation name', { wide: true }, true)}
-          {select('category', 'Type of organisation', ORG_TYPES)}
+        <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
+          {field('organisation_name', 'Organisation name', { wide: true, maxLength: 150 }, true)}
+          {select('category', 'Type of organisation', ORG_TYPES, true)}
           {select('starting_year', 'Starting year', startingYears, true, { placeholder: 'Select starting year…' })}
           {yearsRunning !== null && (
             <div className="sm:col-span-2 rounded-xl border border-neutral-300 bg-neutral-50 px-4 py-2.5">
@@ -794,6 +925,7 @@ function InstitutionForm({ districts }) {
                     value={val}
                     checked={form.is_registered === val}
                     onChange={() => set('is_registered', val)}
+                    aria-invalid={Boolean(errors.is_registered)}
                     className="h-4 w-4 accent-brand-green"
                   />
                   <span className="text-sm font-semibold text-neutral-ink">{text}</span>
@@ -803,107 +935,131 @@ function InstitutionForm({ districts }) {
             {errorText('is_registered')}
           </div>
 
-          {form.is_registered === 'yes' && field('reg_number', 'Registration number', { wide: true }, true)}
+          {form.is_registered === 'yes' && field('reg_number', 'Registration number', { wide: true, maxLength: 50, placeholder: 'e.g. REG/TN/2010/4455' }, true)}
 
           {field('org_email', 'Organisation email', { type: 'email', autoComplete: 'off', placeholder: 'office@organisation.org', hint: 'This is also your sign-in email. It cannot be changed later.' }, true)}
-          {field('org_phone', 'Organisation phone', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
-          {field('website', 'Website', { type: 'url', placeholder: 'https://', wide: true })}
-          {select('volunteer_strength', 'People who could take part', VOLUNTEER_STRENGTH_OPTIONS, false, { wide: true })}
 
-          <div className="sm:col-span-2 border-t border-brand-green-tint pt-4 mt-1">
-            <h3 className="text-sm font-bold text-brand-green-dark">Chairperson details</h3>
+          <div className="min-w-0">
+            {label('org_phone', 'Organisation phone', true)}
+            <PhoneInput
+              id="collab-org_phone"
+              value={form.org_phone}
+              onChange={nextPhone => set('org_phone', nextPhone)}
+              onBlur={() => validateSingle('org_phone')}
+              invalid={Boolean(errors.org_phone)}
+              describedBy={errors.org_phone ? 'collab-org_phone-error' : undefined}
+            />
+            {errorText('org_phone')}
           </div>
-          {field('chairperson_name', 'Chairperson name', { wide: true }, true)}
-          {field('chairperson_phone', 'Chairperson phone number', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
-          {field('chairperson_email', 'Chairperson email', { type: 'email' }, true)}
+
+          {field('website', 'Website', { type: 'url', placeholder: 'https://organisation.org', wide: true })}
+          {field('volunteer_strength', 'People who could take part', {
+            type: 'text',
+            inputMode: 'numeric',
+            wide: true,
+            placeholder: 'e.g. 250',
+            hint: 'Enter exact headcount (whole number, digits only).',
+            transform: v => v.replace(/[^\d]/g, '')
+          })}
         </div>
       </section>
 
       <section className={section}>
         <div>
-          <h2 className={heading}>Point of Contact &amp; Nodal Person</h2>
-          <p className="text-sm font-medium text-neutral-700 mt-0.5">A person with authority in the organisation, such as the President, Secretary, Principal or CSR Head, along with your nodal coordinator.</p>
+          <h2 className={heading}>Authority Person Details</h2>
+          <p className="text-sm font-medium text-neutral-700 mt-0.5">
+            Chairperson, Trustee, President, Secretary, Principal, CSR Head, or any authorised signatory of your organisation.
+          </p>
         </div>
 
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-brand-green-dark">Point of Contact</h3>
-            {!extraPoc ? (
-              <button
-                type="button"
-                onClick={() => setExtraPoc(EMPTY_CONTACT())}
-                className="inline-flex min-h-tap items-center rounded-lg border border-brand-green/40 bg-white px-3 py-1.5 text-xs font-bold text-brand-green hover:bg-brand-green-tint"
-              >
-                + Add another Point of Contact
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setExtraPoc(null)}
-                className="text-xs font-semibold text-rose-600 hover:text-rose-800"
-              >
-                Remove extra Point of Contact
-              </button>
-            )}
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {field('poc_name', 'Full name', { autoComplete: 'name' }, true)}
-            {field('poc_designation', 'Designation', { placeholder: 'e.g. President, Secretary' }, true)}
-            {field('poc_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
-            {field('poc_email', 'Email', { type: 'email', autoComplete: 'email' })}
-          </div>
-
-          {extraPoc && (
-            <div className="rounded-xl border border-brand-green-tint bg-neutral-bg/50 p-4 space-y-3">
-              <p className="text-xs font-bold uppercase tracking-wider text-brand-green-dark">Additional Point of Contact</p>
-              {renderContactFields(
-                'extra_poc',
-                extraPoc,
-                (k, v) => setExtraPoc(prev => ({ ...prev, [k]: v }))
-              )}
+          {authorityPersons.map((person, idx) => (
+            <div key={`authority-${idx}`}>
+              {renderPersonCard({
+                groupPrefix: 'authority',
+                index: idx,
+                entry: person,
+                onUpdate: (k, v) => updateAuthority(idx, k, v),
+                onRemove: idx > 0 ? () => removeAuthority(idx) : null,
+                designationLabel: 'Position / Designation',
+                designationPlaceholder: 'e.g. Chairperson, Trustee, Principal, CSR Head',
+                phoneLabel: 'Phone Number',
+                emailLabel: 'Email ID',
+                title: idx > 0 ? `Additional Authority Person / Trustee #${idx + 1}` : null
+              })}
             </div>
-          )}
+          ))}
         </div>
 
-        <div className="space-y-4 border-t border-brand-green-tint pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-brand-green-dark">Nodal Person</h3>
-            {!extraNodal ? (
-              <button
-                type="button"
-                onClick={() => setExtraNodal(EMPTY_CONTACT())}
-                className="inline-flex min-h-tap items-center rounded-lg border border-brand-green/40 bg-white px-3 py-1.5 text-xs font-bold text-brand-green hover:bg-brand-green-tint"
-              >
-                + Add another Nodal Person
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setExtraNodal(null)}
-                className="text-xs font-semibold text-rose-600 hover:text-rose-800"
-              >
-                Remove extra Nodal Person
-              </button>
-            )}
+        {authorityPersons.length < MAX_AUTHORITY_PERSONS && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setAuthorityPersons(prev => [...prev, EMPTY_CONTACT_ENTRY()])}
+              className="inline-flex min-h-tap items-center rounded-lg border border-brand-green/40 bg-white px-3.5 py-2 text-xs font-bold text-brand-green hover:bg-brand-green-tint"
+            >
+              + Add another Authority Person / Trustee
+            </button>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {field('nodal_name', 'Full name', {}, true)}
-            {field('nodal_designation', 'Designation', { placeholder: 'e.g. Coordinator, Faculty Advisor' }, true)}
-            {field('nodal_phone', 'Mobile number', { type: 'tel', inputMode: 'numeric', phone: true, autoComplete: 'tel-national', placeholder: '10-digit number' }, true)}
-            {field('nodal_email', 'Email', { type: 'email' })}
-          </div>
+        )}
+      </section>
 
-          {extraNodal && (
-            <div className="rounded-xl border border-brand-green-tint bg-neutral-bg/50 p-4 space-y-3">
-              <p className="text-xs font-bold uppercase tracking-wider text-brand-green-dark">Additional Nodal Person</p>
-              {renderContactFields(
-                'extra_nodal',
-                extraNodal,
-                (k, v) => setExtraNodal(prev => ({ ...prev, [k]: v }))
-              )}
-            </div>
-          )}
+      <section className={section}>
+        <div>
+          <h2 className={heading}>Point of Contact</h2>
+          <p className="text-sm font-medium text-neutral-700 mt-0.5">
+            Day-to-day coordinator or nodal person for TNV events and verification calls. Can be the same person as the Authority Person if they handle coordination too.
+          </p>
         </div>
+
+        <label className="flex min-h-tap cursor-pointer items-center gap-2.5 rounded-xl border border-brand-green/25 bg-brand-green-tint/20 px-3.5 py-2 text-sm font-semibold text-brand-green-dark">
+          <input
+            type="checkbox"
+            checked={sameAsAuthority}
+            onChange={e => setSameAsAuthority(e.target.checked)}
+            className="h-4 w-4 accent-brand-green"
+          />
+          <span>Same as Authority Person</span>
+        </label>
+
+        <div className="space-y-4">
+          {pocs.map((poc, idx) => (
+            <div key={`poc-${idx}`}>
+              {renderPersonCard({
+                groupPrefix: 'poc',
+                index: idx,
+                entry: poc,
+                onUpdate: (k, v) => updatePoc(idx, k, v),
+                onRemove: idx > 0 ? () => removePoc(idx) : null,
+                designationLabel: 'Designation',
+                designationPlaceholder: idx === 0 ? 'e.g. Coordinator, Secretary' : 'e.g. Nodal Officer, Faculty Advisor',
+                phoneLabel: 'Mobile Number',
+                emailLabel: 'Email',
+                disabled: idx === 0 && sameAsAuthority,
+                title: idx > 0 ? `Nodal Person / Secondary Contact #${idx + 1}` : null
+              })}
+            </div>
+          ))}
+        </div>
+
+        {pocs.length < MAX_POC_CONTACTS && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setPocs(prev => [...prev, EMPTY_CONTACT_ENTRY()])}
+              className="inline-flex min-h-tap items-center rounded-lg border border-brand-green/40 bg-white px-3.5 py-2 text-xs font-bold text-brand-green hover:bg-brand-green-tint"
+            >
+              + Add Nodal Person / Secondary Contact
+            </button>
+          </div>
+        )}
+
+        {duplicateWarnings.length > 0 && (
+          <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-medium text-amber-900 space-y-1">
+            <p className="font-bold">Duplicate contact details detected:</p>
+            {duplicateWarnings.map(w => <p key={w}>{w}</p>)}
+          </div>
+        )}
       </section>
 
       <section className={section}>
@@ -913,7 +1069,7 @@ function InstitutionForm({ districts }) {
             {inTN ? 'Location mapping for taluk and district coordination' : 'Your address, and the Tamil Nadu district you would like to collaborate with'}
           </p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
           {select('country', 'Country', COUNTRIES, true, { placeholder: 'Select country' })}
           {form.country === 'Other' && field('custom_country', 'Specify Country', { placeholder: 'Type your country' }, true)}
 
@@ -930,13 +1086,14 @@ function InstitutionForm({ districts }) {
             </>
           )}
 
-          <div>
+          <div className="min-w-0">
             {label('district_id', inTN ? 'Native District' : 'Tamil Nadu district to collaborate with', true)}
             <DistrictSelect
               id="collab-district_id"
               invalid={Boolean(errors.district_id)}
               value={form.district_id}
               onChange={e => set('district_id', e.target.value)}
+              onBlur={() => validateSingle('district_id')}
             />
             {errorText('district_id')}
           </div>
@@ -950,25 +1107,30 @@ function InstitutionForm({ districts }) {
                 disabled: !form.district_id || availableConstituencies.length === 0,
                 placeholder: form.district_id ? 'Select Constituency' : 'Select a district first'
               })}
-              {field('panchayat', 'Panchayat / Ward')}
+              {field('panchayat', inChennai ? 'Area / Panchayat' : 'Area / Panchayat / Village')}
             </>
           )}
 
-          {field('city', 'Town / City', { placeholder: 'Enter your town or city', autoComplete: 'address-level2' }, true)}
+          {field('city', 'Town / City', { placeholder: 'Enter your town or city', autoComplete: 'address-level2', maxLength: 100 }, true)}
           {field('pincode', abroad ? 'Postal Code' : 'PIN Code', {
             inputMode: abroad ? 'text' : 'numeric',
             maxLength: abroad ? 10 : 6,
             autoComplete: 'postal-code',
-            hint: abroad ? 'As used in your country.' : 'Exactly 6 digits (numbers only).'
+            hint: abroad ? 'As used in your country.' : 'Exactly 6 digits (numbers only).',
+            warning: pincodeWarning,
+            transform: abroad ? undefined : (v => v.replace(/\D/g, '').slice(0, 6))
           }, true)}
-          <div className="sm:col-span-2">
+          <div className="sm:col-span-2 min-w-0">
             {label('address', 'Street Address', true)}
             <textarea
               id="collab-address"
               rows={2}
+              maxLength={300}
               value={form.address}
               onChange={e => set('address', e.target.value)}
+              onBlur={() => validateSingle('address')}
               aria-invalid={Boolean(errors.address)}
+              aria-describedby={errors.address ? 'collab-address-error' : undefined}
               autoComplete="street-address"
               placeholder="Door No, Street Name, Locality"
               className={inputClass(errors.address)}
@@ -1000,9 +1162,12 @@ function InstitutionForm({ districts }) {
           <textarea
             id="collab-proposal"
             rows={5}
+            maxLength={2000}
             value={form.proposal}
             onChange={e => set('proposal', e.target.value)}
+            onBlur={() => validateSingle('proposal')}
             aria-invalid={Boolean(errors.proposal)}
+            aria-describedby={errors.proposal ? 'collab-proposal-error' : undefined}
             placeholder="What would you like to do with Tamil Nadu Volunteers, where, and with how many people?"
             className={inputClass(errors.proposal)}
           />
@@ -1024,6 +1189,7 @@ function InstitutionForm({ districts }) {
                   value="volunteer"
                   checked={form.participation_type === 'volunteer'}
                   onChange={() => set('participation_type', 'volunteer')}
+                  aria-invalid={Boolean(errors.participation_type)}
                   className="h-4 w-4 shrink-0 accent-brand-green"
                 />
                 <span className="block text-base font-bold text-brand-green-dark">Volunteer (Free)</span>
@@ -1036,6 +1202,7 @@ function InstitutionForm({ districts }) {
                   value="membership"
                   checked={form.participation_type === 'membership'}
                   onChange={() => set('participation_type', 'membership')}
+                  aria-invalid={Boolean(errors.participation_type)}
                   className="h-4 w-4 shrink-0 accent-brand-green"
                 />
                 <span className="block text-base font-bold text-brand-green-dark">Membership (₹365 / year)</span>
@@ -1059,9 +1226,9 @@ function InstitutionForm({ districts }) {
                 </p>
               </div>
               <div className={`bg-white/75 p-3.5 rounded-lg border transition-all ${form.participation_type === 'membership' ? 'border-brand-green ring-1 ring-brand-green/30' : 'border-brand-green/10'}`}>
-                <p className="font-bold text-brand-green-dark mb-1">Membership — Birthday Tree Plantation &amp; Official Partner Benefits</p>
+                <p className="font-bold text-brand-green-dark mb-1">Membership — Tree Plantation &amp; Official Partner Benefits</p>
                 <p className="text-neutral-700 leading-relaxed text-xs sm:text-sm">
-                  As an official TNV Member Organisation (₹365/year), a sapling is planted in honour of your birthday/anniversary, and you receive full partner recognition, verified certificates, and priority collaborative programmes.
+                  As an official TNV Member Organisation (₹365/year), a tree will be planted in your organisation&apos;s name (or anyone&apos;s name—for any occasion, wish, or tribute), and you receive full partner recognition, verified certificates, and priority collaborative programmes.
                 </p>
               </div>
             </div>
@@ -1074,23 +1241,23 @@ function InstitutionForm({ districts }) {
           <h2 className={heading}>Sign-in details</h2>
           <p className="text-xs text-neutral-muted mt-0.5">You'll sign in with the organisation email to follow your application and see the volunteers who join through your organisation.</p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
+        <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
+          <div className="sm:col-span-2 min-w-0">
             <p className="mb-1.5 block font-semibold text-neutral-ink" id="collab-signin-label">Sign-in email</p>
             <div aria-labelledby="collab-signin-label" className="flex min-h-tap items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2.5 text-neutral-700">
               <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
-              <span className="truncate">{form.org_email.trim().toLowerCase() || 'Same as the organisation email above'}</span>
+              <span className="truncate">{sanitizeSingleLine(form.org_email).toLowerCase() || 'Same as the organisation email above'}</span>
             </div>
             <p className="mt-1 text-xs text-neutral-muted">Fixed to the organisation email and cannot be changed.</p>
           </div>
-          <div>
+          <div className="min-w-0">
             {label('password', 'Password', true)}
-            <PasswordInput id="collab-password" value={form.password} onChange={e => set('password', e.target.value)} invalid={Boolean(errors.password)} autoComplete="new-password" />
+            <PasswordInput id="collab-password" value={form.password} onChange={e => set('password', e.target.value)} onBlur={() => validateSingle('password')} invalid={Boolean(errors.password)} autoComplete="new-password" />
             {errorText('password')}
           </div>
-          <div>
+          <div className="min-w-0">
             {label('confirm_password', 'Confirm password', true)}
-            <PasswordInput id="collab-confirm_password" value={form.confirm_password} onChange={e => set('confirm_password', e.target.value)} invalid={Boolean(errors.confirm_password)} autoComplete="new-password" />
+            <PasswordInput id="collab-confirm_password" value={form.confirm_password} onChange={e => set('confirm_password', e.target.value)} onBlur={() => validateSingle('confirm_password')} invalid={Boolean(errors.confirm_password)} autoComplete="new-password" />
             {errorText('confirm_password')}
           </div>
         </div>
@@ -1121,8 +1288,13 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     isAdminUser(getCurrentUser()) &&
     (embeddedAdmin || searchParams.get('admin') === '1');
   const TYPES = ['individual', 'club', 'institution'];
-  const initialType = !adminMode && TYPES.includes(searchParams.get('type')) ? searchParams.get('type') : 'individual';
+  const qTypeParam = searchParams.get('type');
+  const qPlanParam = searchParams.get('plan');
+  const showJoinLanding = !adminMode && !TYPES.includes(qTypeParam) && !qPlanParam;
+  const initialType = !adminMode && TYPES.includes(qTypeParam) ? qTypeParam : 'individual';
   const [regType, setRegType] = useState(initialType);
+  const [treeDedication, setTreeDedication] = useState(EMPTY_TREE_DEDICATION);
+  const [treeErrors, setTreeErrors] = useState({});
 
   useEffect(() => {
     const qType = searchParams.get('type');
@@ -1204,10 +1376,33 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
       study_standard: '', degree: '', year_of_study: '', subject: '', qualification: '',
       address: '', district_id: '', zone: '', ward: '', assembly_constituency: '', panchayat: '', pincode: '',
       wing_to_join: '', department: '', mode_of_work: '', mode_of_work_list: [], availability_days: '', availability_hours: '', preferred_designation: '',
-      participation_type: '',
+      participation_type: qPlanParam === 'free' ? 'volunteer' : (qPlanParam === 'membership' ? 'membership' : ''),
       past_field_work: [], skills: [], previous_works: '', aadhaarNumber: '', aadhaar: '', id_consent: false, ngo_id: '', password: '', confirm_password: ''
     }
   });
+
+  // Pre-fill linked partner organisation when arriving via /register?type=individual&org=TNV-ORG-...
+  useEffect(() => {
+    const orgRef = (searchParams.get('org') || searchParams.get('ref') || '').trim();
+    if (!orgRef || adminMode) return;
+    let active = true;
+    api(`/api/collab/search?q=${encodeURIComponent(orgRef)}`).then(res => {
+      if (!active || !res.ok || !Array.isArray(res.data?.results)) return;
+      const match = res.data.results.find(
+        x => (x.org_code && x.org_code.toUpperCase() === orgRef.toUpperCase()) || x.id === orgRef
+      ) || res.data.results[0];
+      if (!match) return;
+      const aff = ['College', 'University', 'School'].includes(match.category)
+        ? 'Institution / College'
+        : ['NGO / Trust', 'Association / Club', 'Community group'].includes(match.category)
+        ? 'NGO / Trust'
+        : 'Organisation';
+      setValue('affiliation', aff);
+      setValue('organization_name', match.organisation_name || '');
+      setValue('ngo_id', match.id || '');
+    });
+    return () => { active = false; };
+  }, [searchParams, adminMode, setValue]);
 
   // Watch form fields for dynamic dependencies
   const watchedDistrictId = watch('district_id');
@@ -1455,6 +1650,20 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
       return;
     }
 
+    if ((values.participation_type || 'volunteer') === 'membership') {
+      const nextTreeErrors = validateTreeDedicationClient(treeDedication);
+      setTreeErrors(nextTreeErrors);
+      const firstTreeKey = ['honoree_name', 'custom_occasion', 'dedication_note'].find(k => nextTreeErrors[k]);
+      if (firstTreeKey) {
+        setStep(3);
+        setTimeout(() => {
+          document.getElementById(`reg-tree-${firstTreeKey}`)?.focus();
+          document.getElementById(`reg-tree-${firstTreeKey}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }, 0);
+        return;
+      }
+    }
+
     const { confirm_password: _, custom_country: __, ...payload } = values;
 
     const pastArr = Array.isArray(payload.past_field_work) ? payload.past_field_work : [];
@@ -1496,7 +1705,16 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
         ngo_id: payload.ngo_id || null,
         past_field_work: pastArr,
         previous_experience: derivedPrevExperience,
-        previous_works: derivedPrevExperience
+        previous_works: derivedPrevExperience,
+        tree_dedication: (payload.participation_type || 'volunteer') === 'membership'
+          ? {
+              dedicate_for: treeDedication.dedicate_for,
+              honoree_name: sanitizeSingleLine(treeDedication.honoree_name),
+              occasion: treeDedication.occasion,
+              custom_occasion: sanitizeSingleLine(treeDedication.custom_occasion),
+              note: sanitizeMultiLine(treeDedication.note)
+            }
+          : undefined
       }
     });
 
@@ -1562,6 +1780,14 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     }
     handleSubmit(onSubmit, onInvalid)(e);
   };
+
+  if (showJoinLanding) {
+    return (
+      <div className="bg-neutral-bg min-h-[75vh]">
+        <JoinChoiceSection showSecondaryLinks />
+      </div>
+    );
+  }
 
   return (
     <section className="bg-neutral-bg py-8 sm:py-12 antialiased">
@@ -2329,8 +2555,8 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                   )}
                 </FormField>
 
-                {/* Panchayat / Ward */}
-                <FormField id="panchayat" label="Panchayat / Ward" error={errors.panchayat?.message}>
+                {/* Area / Panchayat */}
+                <FormField id="panchayat" label={inChennai ? 'Area / Panchayat' : 'Area / Panchayat / Village'} error={errors.panchayat?.message}>
                   {a => (
                     <input
                       {...a}
@@ -2769,13 +2995,29 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                       </div>
 
                       <div className={`bg-white/75 p-3.5 rounded-lg border transition-all ${watchedParticipationType === 'membership' ? 'border-brand-green ring-1 ring-brand-green/30' : 'border-brand-green/10'}`}>
-                        <p className="font-bold text-brand-green-dark mb-1">Membership — Birthday Tree Plantation &amp; Official ID</p>
+                        <p className="font-bold text-brand-green-dark mb-1">Membership — Tree Plantation &amp; Official ID</p>
                         <p className="text-neutral-700 leading-relaxed text-xs sm:text-sm">
-                          As an official TNV Member (₹365/year), a sapling is planted in your name to celebrate your birthday, and you receive your verified Volunteer ID Card, official Appointment Letter, priority leadership opportunities, and full member portal benefits.
+                          As an official TNV Supporting Member (₹365/year), {TREE_PLANTATION_COPY.en} {TREE_PLANTATION_COPY.subtext} You also receive your verified Volunteer ID Card, official Appointment Letter, priority leadership opportunities, and full member portal benefits.
                         </p>
                       </div>
                     </div>
                   </div>
+
+                  {watchedParticipationType === 'membership' && (
+                    <TreeDedicationFields
+                      idPrefix="reg-tree"
+                      value={treeDedication}
+                      onChange={next => {
+                        setTreeDedication(next);
+                        setTreeErrors({});
+                      }}
+                      errors={treeErrors}
+                      onBlurField={key => {
+                        const nextErrs = validateTreeDedicationClient(treeDedication);
+                        setTreeErrors(prev => ({ ...prev, [key]: nextErrs[key] || undefined }));
+                      }}
+                    />
+                  )}
                 </div>
               )}
             </Section>

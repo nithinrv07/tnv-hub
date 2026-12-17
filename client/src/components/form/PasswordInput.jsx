@@ -10,6 +10,7 @@ const PasswordInput = forwardRef(function PasswordInput({ invalid, showLabel = '
       <input
         ref={ref}
         type={visible ? 'text' : 'password'}
+        aria-invalid={invalid || undefined}
         className={`${inputClass(invalid)} pr-20 ${className}`}
         {...props}
       />

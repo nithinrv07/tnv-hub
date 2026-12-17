@@ -84,7 +84,36 @@ async function run() {
     ok(rowClub.registration_type === 'club' && rowClub.willing_to_lead === false, 'TNV Club and "willing to lead" are recorded');
 
     console.log('NGO sign-in email');
-    const ngoBody = { organisation_name: 'Green Hands Trust', category: 'NGO / Trust', logo: LOGO, org_email: 'Office@GreenHands.org', org_phone: '9444012345', poc_name: 'R. Lakshmi', poc_designation: 'President', poc_phone: '9444098765', district_name: 'Coimbatore', interests: ['Mega Tree Plantation (1 Crore Palm Mission)'], proposal: 'Monthly tree planting drives with our 200 volunteers.', email: 'someone.else@example.com', password: 'trust123' };
+    const ngoBody = {
+      organisation_name: 'Green Hands Trust',
+      category: 'NGO / Trust',
+      is_registered: 'yes',
+      reg_number: 'REG/2015/100',
+      starting_year: '2015',
+      logo: LOGO,
+      org_email: 'Office@GreenHands.org',
+      org_phone: '+91 94440 12345',
+      chairperson_name: 'R. Muthu',
+      chairperson_designation: 'Chairperson',
+      chairperson_phone: '+919444012346',
+      chairperson_email: 'chair@greenhands.org',
+      poc_name: 'R. Lakshmi',
+      poc_designation: 'President',
+      poc_phone: '9444098765',
+      poc_email: 'poc@greenhands.org',
+      country: 'India',
+      state: 'Tamil Nadu',
+      district_id: 4,
+      district_name: 'Coimbatore',
+      city: 'Coimbatore',
+      pincode: '641001',
+      address: '10 Avinashi Road, Coimbatore',
+      participation_type: 'volunteer',
+      interests: ['Mega Tree Plantation (1 Crore Palm Mission)'],
+      proposal: 'Monthly tree planting drives with our 200 volunteers.',
+      email: 'someone.else@example.com',
+      password: 'trust123'
+    };
     const ngo = await call('POST', '/api/collab/register', ngoBody);
     ok(ngo.status === 201, 'NGO registers');
     const viaOther = await call('POST', '/api/login', { username: 'someone.else@example.com', password: 'trust123' });

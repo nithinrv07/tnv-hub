@@ -36,6 +36,23 @@ const { createDonations } = require('./routes/donations');
 const { createSupportRoutes } = require('./routes/support');
 const { createProjectsRoutes } = require('./routes/projects');
 const ORG = require('./data/org');
+const { CHENNAI_DISTRICT_ID, validateZoneWard } = require('./data/chennaiZones');
+const { SUPPORTING_MEMBERSHIP_PLAN, validateTreeDedication } = require('./lib/membershipConfig');
+const {
+  PAID_VERIFICATION_SLA_HOURS,
+  FREE_VERIFICATION_SLA_HOURS,
+  VERIFICATION_BULK_LIMIT,
+  deriveMemberVerificationRecord,
+  normalizeVerificationStatus,
+  validateTransition: validateVerificationTransition,
+  queryVerificationQueue
+} = require('./lib/verificationQueue');
+const {
+  normalizePhone: normalizeGlobalPhone,
+  validatePhoneNorm: validateGlobalPhoneNorm,
+  validatePersonName: validateGlobalPersonName,
+  sanitizeSingleLine: sanitizeGlobalSingleLine
+} = require('./lib/collabValidation');
 const {
   DISTRICT_CONSTITUENCIES,
   AFFILIATIONS,
@@ -214,6 +231,8 @@ const inMemoryProfiles = [];
 const inMemorySessions = {};
 const inMemoryRefreshTokens = {};
 const inMemoryPayments = [];
+const inMemorySupportingOrders = [];
+const inMemoryTreePlantations = [];
 // Donations, campaigns and the donation registers live in routes/donations.js
 
 const inMemoryNotifications = [];
@@ -589,6 +608,9 @@ const inMemoryCallLogs = [];
 const inMemoryScores = [];
 const inMemoryVerifications = [];
 const inMemoryAuditLogs = [];
+const inMemoryVerificationAuditLogs = [];
+const inMemoryAdminNotifications = [];
+const inMemoryBulkVerificationKeys = new Map();
 
 const { SEEDED_QUESTIONS } = require('./data/questions_seed');
 let inMemoryQuestions = JSON.parse(JSON.stringify(SEEDED_QUESTIONS));
@@ -840,8 +862,8 @@ function buildSovereignPrecisionReceipt(opts) {
     // 3. Document Title & Receipt Number Bar
     '0.94 0.96 0.94 rg 39 660 517.28 44 re f',
     '0.82 0.86 0.82 RG 0.8 w 39 660 m 556.28 660 l S',
-    'BT /F2 11.5 Tf 0.04 0.23 0.13 rg 56 685 Td (' + (isDonation ? 'SECTION 80G DONATION & CHARITABLE CONTRIBUTION RECEIPT' : 'ANNUAL VOLUNTEER MEMBERSHIP SUBSCRIPTION RECEIPT') + ') Tj ET',
-    'BT /F1 7.5 Tf 0.35 0.40 0.45 rg 56 671 Td (' + (isDonation ? 'Eligible for 50% Tax Exemption under Section 80G of the Income Tax Act, 1961' : `Official Proof of Civic Contribution & Volunteer Enrollment (${payYear.short})`) + ') Tj ET',
+    'BT /F2 11.5 Tf 0.04 0.23 0.13 rg 56 685 Td (' + (isDonation ? (ORG.ENABLE_80G_TAX_BENEFIT ? 'SECTION 80G DONATION & CHARITABLE CONTRIBUTION RECEIPT' : 'PAYMENT ACKNOWLEDGMENT & DONATION RECEIPT') : 'ANNUAL SUPPORTING MEMBERSHIP CONTRIBUTION RECEIPT') + ') Tj ET',
+    'BT /F1 7.5 Tf 0.35 0.40 0.45 rg 56 671 Td (' + (isDonation ? (ORG.ENABLE_80G_TAX_BENEFIT ? 'Eligible for 50% Tax Exemption under Section 80G of the Income Tax Act, 1961' : 'Official Payment Acknowledgment Receipt for Charitable Contribution') : `Payment Acknowledgment Receipt (${payYear.short})`) + ') Tj ET',
     'BT /F2 8 Tf 0.45 0.50 0.55 rg 360 685 Td (RECEIPT NO:) Tj ET',
     'BT /F2 10.5 Tf 0.04 0.23 0.13 rg 422 685 Td (' + receiptNo + ') Tj ET',
     'BT /F1 8 Tf 0.45 0.50 0.55 rg 360 671 Td (Date & Time:) Tj ET',
@@ -872,7 +894,7 @@ function buildSovereignPrecisionReceipt(opts) {
     '0.88 0.90 0.88 RG 0.5 w 39 563 m 556.28 563 l S',
     'BT /F1 8 Tf 0.40 0.45 0.50 rg 54 572 Td (District / State:) Tj ET',
     'BT /F1 8.5 Tf 0.10 0.15 0.20 rg 155 572 Td (' + district + ', Tamil Nadu) Tj ET',
-    'BT /F1 8 Tf 0.40 0.45 0.50 rg 315 572 Td (' + (isDonation ? 'Donor PAN (80G):' : 'Enrollment Term:') + ') Tj ET',
+    'BT /F1 8 Tf 0.40 0.45 0.50 rg 315 572 Td (' + (isDonation ? (ORG.ENABLE_80G_TAX_BENEFIT ? 'Donor PAN (80G):' : 'Donor PAN:') : 'Enrollment Term:') + ') Tj ET',
     'BT /F2 8.5 Tf 0.10 0.15 0.20 rg 410 572 Td (' + (isDonation ? (pan || 'NOT PROVIDED') : `${payYear.long} (1 Year)`) + ') Tj ET',
 
     // Row 4
@@ -927,10 +949,10 @@ function buildSovereignPrecisionReceipt(opts) {
     'BT /F2 8.5 Tf 1.0 1.0 1.0 rg 52 356 Td (3. STATUTORY CERTIFICATION & OFFICIAL DIGITAL AUTHENTICATION SEAL) Tj ET',
 
     // Left Column
-    'BT /F2 8 Tf 0.04 0.23 0.13 rg 54 334 Td (' + (isDonation ? 'SECTION 80G INCOME TAX DEDUCTION DECLARATION:' : 'VOLUNTEER PRIVILEGES & RECOGNITION CERTIFICATE:') + ') Tj ET',
-    'BT /F1 7.5 Tf 0.25 0.30 0.35 rg 54 322 Td (' + (isDonation ? 'Donations to TAMIL NADU VOLUNTEERS are eligible for 50% deduction under Section 80G of IT Act, 1961.' : 'This official receipt confirms valid active volunteer enrollment in Tamil Nadu Volunteers.') + ') Tj ET',
-    'BT /F1 7.5 Tf 0.25 0.30 0.35 rg 54 311 Td (' + (isDonation ? 'Trust PAN: ' + ORG.TRUST_PAN + '  |  80G Registration: ' + ORG.REG_80G + '  |  Valid under Rule 18AB.' : 'Entitles member to participate in district-level campaigns, civic missions, and voting assemblies.') + ') Tj ET',
-    'BT /F1 7.5 Tf 0.25 0.30 0.35 rg 54 300 Td (' + (isDonation ? 'Please retain this document for filing your annual income tax returns.' : 'Valid for 12 months from issuance. Membership subscription non-refundable.') + ') Tj ET',
+    'BT /F2 8 Tf 0.04 0.23 0.13 rg 54 334 Td (' + (isDonation ? (ORG.ENABLE_80G_TAX_BENEFIT ? 'SECTION 80G INCOME TAX DEDUCTION DECLARATION:' : 'CHARITABLE CONTRIBUTION ACKNOWLEDGMENT:') : 'SUPPORTING MEMBERSHIP ACKNOWLEDGMENT:') + ') Tj ET',
+    'BT /F1 7.5 Tf 0.25 0.30 0.35 rg 54 322 Td (' + (isDonation ? (ORG.ENABLE_80G_TAX_BENEFIT ? 'Donations to TAMIL NADU VOLUNTEERS are eligible for 50% deduction under Section 80G of IT Act, 1961.' : 'This Payment Acknowledgment Receipt confirms receipt of your contribution to TAMIL NADU VOLUNTEERS.') : 'This Payment Acknowledgment Receipt confirms your Annual Supporting Membership Contribution.') + ') Tj ET',
+    'BT /F1 7.5 Tf 0.25 0.30 0.35 rg 54 311 Td (' + (isDonation ? (ORG.ENABLE_80G_TAX_BENEFIT ? 'Trust PAN: ' + ORG.TRUST_PAN + '  |  80G Registration: ' + ORG.REG_80G + '  |  Valid under Rule 18AB.' : 'Trust PAN: ' + ORG.TRUST_PAN + '  |  Official Digital Ledger Record.') : 'Entitles member to participate in district-level campaigns, civic missions, and member programmes.') + ') Tj ET',
+    'BT /F1 7.5 Tf 0.25 0.30 0.35 rg 54 300 Td (' + (isDonation ? 'Please retain this document for your contribution records.' : 'Valid for 12 months from issuance. Membership contribution non-refundable.') + ') Tj ET',
 
     '0.88 0.90 0.88 RG 0.5 w 54 288 m 330 288 l S',
     'BT /F2 7.5 Tf 0.10 0.15 0.20 rg 54 276 Td (OFFICIAL TRUST BANKING COORDINATES (HDFC BANK):) Tj ET',
@@ -979,7 +1001,7 @@ function generateReceiptPdfBinary(data) {
     district: data.district,
     gatewayRef: data.gatewayRef || 'UPI-HDFC',
     amount: data.amountInr || 365,
-    tierLabel: `Annual Volunteer Membership Subscription (${paymentYearLabel(data.paidAt).short})`
+    tierLabel: `Annual Supporting Membership Contribution (${paymentYearLabel(data.paidAt).short})`
   });
 }
 
@@ -999,6 +1021,81 @@ function generateDonationReceiptPdfBinary(data) {
     tierLabel: data.tierLabel || 'Grassroots Public Contribution',
     isAnonymous: Boolean(data.isAnonymous)
   });
+}
+
+// 1c. PDF 1.4 Binary Generator: Collaboration Letter ("Partner of Tamil Nadu Volunteers")
+function generateCollaborationLetterPdfBinary(letter = {}) {
+  const verified = Boolean(letter.is_verified);
+  const orgName = escapePdf(letter.organisation_name || 'Partner Organisation');
+  const orgCode = escapePdf(letter.org_code || 'PENDING-ID');
+  const refId = escapePdf(letter.reference_id || 'TNV-CL-PENDING');
+  const locationText = escapePdf(letter.location || letter.district_name || 'Tamil Nadu, India');
+  const category = escapePdf(letter.category || 'Institution / NGO');
+  const issueDate = verified && letter.issued_at
+    ? escapePdf(new Date(letter.issued_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }))
+    : 'Pending Verification';
+  const statusBanner = verified
+    ? 'VERIFIED PARTNER OF TAMIL NADU VOLUNTEERS'
+    : 'PROVISIONAL ACKNOWLEDGMENT - PENDING VERIFICATION';
+  const statusLabel = verified ? 'Verified Partner' : 'Pending Verification';
+  const logoBuf = loadAssetBuffer('assets/tnv-receipt-logo.jpg');
+  const hasLogo = Boolean(logoBuf);
+
+  const cmds = [
+    '0.985 0.985 0.980 rg 0 0 595.28 841.89 re f',
+    '1.0 1.0 1.0 rg 34 34 527.28 773.89 re f',
+    '0.04 0.23 0.13 RG 1.8 w 34 34 527.28 773.89 re S',
+    '0.78 0.62 0.22 RG 0.7 w 39 39 517.28 763.89 re S',
+    '0.04 0.23 0.13 rg 39 705 517.28 97.89 re f',
+    '0.78 0.62 0.22 RG 2 w 39 705 m 556.28 705 l S',
+    ...(hasLogo ? [
+      'q 68 0 0 68 50 720 cm /Im1 Do Q',
+      'BT /F2 18 Tf 1.0 1.0 1.0 rg 128 774 Td (TAMIL NADU VOLUNTEERS) Tj ET',
+      'BT /F2 8 Tf 0.92 0.82 0.40 rg 128 757 Td (PARTNER COLLABORATION LETTER) Tj ET',
+      'BT /F1 7.2 Tf 0.82 0.94 0.86 rg 128 742 Td (Trust PAN: ' + ORG.TRUST_PAN + '  |  ' + ORG.WEBSITE + ') Tj ET'
+    ] : [
+      'BT /F2 20 Tf 1.0 1.0 1.0 rg 56 774 Td (TAMIL NADU VOLUNTEERS) Tj ET',
+      'BT /F2 8.5 Tf 0.92 0.82 0.40 rg 56 757 Td (PARTNER COLLABORATION LETTER) Tj ET',
+      'BT /F1 7.5 Tf 0.82 0.94 0.86 rg 56 742 Td (Trust PAN: ' + ORG.TRUST_PAN + '  |  ' + ORG.WEBSITE + ') Tj ET'
+    ]),
+    (verified ? '0.92 0.97 0.93 rg ' : '0.99 0.95 0.84 rg ') + '52 656 491.28 32 re f',
+    (verified ? '0.04 0.23 0.13 RG ' : '0.72 0.48 0.06 RG ') + '0.8 w 52 656 491.28 32 re S',
+    'BT /F2 10.5 Tf ' + (verified ? '0.04 0.23 0.13' : '0.55 0.32 0.02') + ' rg 66 668 Td (' + statusBanner + ') Tj ET',
+    'BT /F2 14 Tf 0.04 0.23 0.13 rg 56 620 Td (Partner of Tamil Nadu Volunteers) Tj ET',
+    'BT /F1 9 Tf 0.35 0.40 0.45 rg 56 602 Td (Official Institutional & NGO Collaboration Acknowledgment) Tj ET',
+    '0.97 0.98 0.97 rg 56 475 483.28 110 re f',
+    '0.85 0.88 0.86 RG 0.6 w 56 475 483.28 110 re S',
+    'BT /F2 8.5 Tf 0.25 0.30 0.35 rg 72 564 Td (Organisation Name:) Tj ET',
+    'BT /F2 9.5 Tf 0.05 0.10 0.15 rg 200 564 Td (' + orgName + ') Tj ET',
+    'BT /F2 8.5 Tf 0.25 0.30 0.35 rg 72 544 Td (Organisation ID:) Tj ET',
+    'BT /F2 9.5 Tf 0.04 0.23 0.13 rg 200 544 Td (' + orgCode + ') Tj ET',
+    'BT /F2 8.5 Tf 0.25 0.30 0.35 rg 72 524 Td (Category & Location:) Tj ET',
+    'BT /F1 9 Tf 0.10 0.15 0.20 rg 200 524 Td (' + category + '  |  ' + locationText + ') Tj ET',
+    'BT /F2 8.5 Tf 0.25 0.30 0.35 rg 72 504 Td (Verification Status:) Tj ET',
+    'BT /F2 9 Tf ' + (verified ? '0.04 0.23 0.13' : '0.65 0.38 0.04') + ' rg 200 504 Td (' + statusLabel + ') Tj ET',
+    'BT /F2 8.5 Tf 0.25 0.30 0.35 rg 72 486 Td (Issue Date / Ref ID:) Tj ET',
+    'BT /F1 9 Tf 0.10 0.15 0.20 rg 200 486 Td (' + issueDate + '  |  Ref: ' + refId + ') Tj ET',
+    ...(verified ? [
+      'BT /F1 9.5 Tf 0.15 0.20 0.25 rg 56 435 Td (This letter formally recognises ' + orgName + ' (' + orgCode + ') as a Verified Partner) Tj ET',
+      'BT /F1 9.5 Tf 0.15 0.20 0.25 rg 56 419 Td (of Tamil Nadu Volunteers for civic outreach, social impact, and community service.) Tj ET'
+    ] : [
+      'BT /F1 9.5 Tf 0.55 0.32 0.02 rg 56 435 Td (PROVISIONAL ACKNOWLEDGMENT: Application received for ' + orgName + ' (' + orgCode + ').) Tj ET',
+      'BT /F1 9.5 Tf 0.35 0.40 0.45 rg 56 419 Td (This record is pending verification by TNV and does not constitute Verified Partner status yet.) Tj ET'
+    ]),
+    'BT /F1 8.5 Tf 0.30 0.35 0.40 rg 56 385 Td (Scope: Joint volunteer mobilization, civic initiatives, and partner-coordinated programmes across Tamil Nadu.) Tj ET',
+    ...pdfCircleCommands(445, 255, 34, 1.3, '0.04 0.23 0.13'),
+    ...pdfCircleCommands(445, 255, 30, 0.6, '0.78 0.62 0.22'),
+    'BT /F2 6.5 Tf 0.04 0.23 0.13 rg 421 263 Td (TAMIL NADU) Tj ET',
+    'BT /F2 6.5 Tf 0.04 0.23 0.13 rg 422 253 Td (VOLUNTEERS) Tj ET',
+    'BT /F2 5.5 Tf 0.78 0.62 0.22 rg 423 243 Td (' + (verified ? 'PARTNER SEAL' : 'PROVISIONAL') + ') Tj ET',
+    '0.60 0.65 0.70 RG 0.8 w 56 205 m 245 205 l S',
+    'BT /F2 8 Tf 0.10 0.15 0.20 rg 56 193 Td (Authorised Signatory) Tj ET',
+    'BT /F1 7.5 Tf 0.35 0.40 0.45 rg 56 181 Td (Tamil Nadu Volunteers Trust (Governing Council)) Tj ET',
+    '0.82 0.86 0.82 RG 0.8 w 39 115 m 556.28 115 l S',
+    'BT /F1 7.5 Tf 0.40 0.45 0.50 rg 56 96 Td (Verification Reference: ' + refId + '  |  Organisation ID: ' + orgCode + '  |  contact@tamilnaduvolunteers.org) Tj ET'
+  ];
+
+  return buildSimplePdf(595.28, 841.89, cmds, logoBuf);
 }
 
 function loadAssetBuffer(relPath) {
@@ -1427,7 +1524,7 @@ const AADHAAR_REGEX = /^[0-9]{12}$/;
 const INTL_PHONE_REGEX = /^\+[1-9][0-9]{6,14}$/;
 const PASSPORT_REGEX = /^[A-Z0-9]{6,12}$/;
 const PINCODE_REGEX = /^[0-9]{6}$/;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 // Printed role on the ID card and appointment letter: system roles get a readable name
 function displayRole(role) {
@@ -1560,6 +1657,63 @@ function emailPortalBaseUrl(req) {
   return 'https://tnv-hub-client.vercel.app';
 }
 
+function attachVerificationFields(publicProfile) {
+  if (!publicProfile || typeof publicProfile !== 'object') return publicProfile;
+  const derived = deriveMemberVerificationRecord(publicProfile, inMemoryPayments);
+  return {
+    ...publicProfile,
+    ...derived,
+    canonical_payment_status: derived.payment_status,
+    payment_status: publicProfile.membership_paid ? 'paid' : (publicProfile.payment_status || derived.payment_status)
+  };
+}
+
+async function notifyAdminPaidMembership(profile, paymentRec) {
+  if (!profile) return;
+  const nowIso = new Date().toISOString();
+  const alert = {
+    id: 'adm_notif_' + crypto.randomUUID().slice(0, 10),
+    kind: 'paid_membership_confirmed',
+    priority: 'same_day',
+    profile_id: profile.id,
+    tnv_id: profile.tnv_id || null,
+    full_name: profile.full_name || profile.username || 'Member',
+    district_name: profile.district_name || 'Tamil Nadu',
+    receipt_no: (paymentRec && paymentRec.receipt_no) || profile.receipt_no || null,
+    gateway_ref: (paymentRec && paymentRec.gateway_ref) || profile.gateway_ref || null,
+    sla_due_at: profile.sla_due_at || null,
+    read: false,
+    created_at: nowIso
+  };
+  inMemoryAdminNotifications.unshift(alert);
+  if (inMemoryAdminNotifications.length > 200) inMemoryAdminNotifications.length = 200;
+
+  const adminEmail = process.env.ADMIN_ALERT_EMAIL || (mailConfig && mailConfig.fromEmail) || 'admin@tnv-hub.org';
+  await notify({
+    to: adminEmail,
+    toName: 'TNV Verification Team',
+    subject: `[Priority · Same-Day SLA] Paid Supporting Membership: ${alert.full_name}`,
+    text: `Payment confirmed for ${alert.full_name} (${alert.district_name}). Ref: ${alert.gateway_ref || alert.receipt_no || 'N/A'}. Same-day verification due by ${alert.sla_due_at || 'today'}.`,
+    kind: 'admin_paid_alert',
+    meta: { profile_id: profile.id, receipt_no: alert.receipt_no }
+  });
+}
+
+function markPaidConfirmedOnProfile(profile, paidAt, paymentRec) {
+  if (!profile) return;
+  profile.membership_paid = true;
+  profile.payment_status = 'paid';
+  profile.membership_tier = 'supporting_member';
+  profile.membership_paid_at = paidAt;
+  profile.payment_confirmed_at = paidAt;
+  if (normalizeVerificationStatus(profile) !== 'verified') {
+    profile.sla_due_at = new Date(Date.parse(paidAt) + PAID_VERIFICATION_SLA_HOURS * 3600_000).toISOString();
+  }
+  profile.version = (Number(profile.version) || 1) + 1;
+  profile.updated_at = paidAt;
+  notifyAdminPaidMembership(profile, paymentRec).catch(() => {});
+}
+
 // "You're approved" email with the TNV ID and the member's portfolio link
 function notifyApproved(p) {
   const slug = String(p.full_name || 'volunteer').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'volunteer';
@@ -1594,7 +1748,8 @@ const phase1 = createPhase1({
   certificates: { sync: syncCertificateTemplatesFromStorage, list: () => inMemoryCertificateTemplates },
   districts: DISTRICTS,
   latestPaidAt,
-  notify
+  notify,
+  generateCollaborationLetterPdf: generateCollaborationLetterPdfBinary
 });
 
 // Donations, 80G receipts, campaigns and the donation registers (routes/donations.js)
@@ -1609,7 +1764,27 @@ const donations = createDonations({
   generateDonationReceiptPdfBinary
 });
 const mailRoutes = createMailRoutes({ mailer, supabaseBridge, getAuthUser, sendJson, inMemoryProfiles, districts: DISTRICTS, isHosted: IS_HOSTED });
-const supportRoutes = createSupportRoutes({ supabaseBridge, getAuthUser, sendJson, mailer, isHosted: IS_HOSTED });
+const supportRoutes = createSupportRoutes({
+  supabaseBridge,
+  getAuthUser,
+  sendJson,
+  mailer,
+  isHosted: IS_HOSTED,
+  getOwnedRefsExtra: async (user) => {
+    const refs = new Set();
+    inMemoryPayments.filter(p => p.profile_id === user.id).forEach(p => {
+      if (p.id) refs.add(p.id);
+      if (p.receipt_no) refs.add(p.receipt_no);
+    });
+    inMemoryEventRegistrations
+      .filter(r => r.user_id === user.id || (user.email && (r.volunteer_email || '').toLowerCase() === user.email.toLowerCase()))
+      .forEach(r => { if (r.event_id) refs.add(r.event_id); });
+    inMemoryTasks
+      .filter(t => t.assignee_id === user.id || (Array.isArray(t.assignees) && t.assignees.some(a => a && a.id === user.id)))
+      .forEach(t => { if (t.id) refs.add(t.id); });
+    return refs;
+  }
+});
 const projectsRoutes = createProjectsRoutes({ supabaseBridge, getAuthUser, sendJson, departmentsByWing: DEPARTMENTS_BY_WING });
 
 // Members sign in and register with their email only. The profiles table still needs
@@ -5415,6 +5590,17 @@ async function handleRequest(req, res) {
           return res.end(JSON.stringify({ error: 'Company / Work / Residence Location Area is required', field: 'company_area' }));
         }
 
+        // Tree plantation dedication (optional unless membership + dedicate_for=other)
+        let treeDedication = null;
+        if (body.tree_dedication && typeof body.tree_dedication === 'object') {
+          const td = validateTreeDedication(body.tree_dedication, body.full_name);
+          if (!td.ok) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: td.error, field: td.field }));
+          }
+          treeDedication = td.dedication;
+        }
+
         // Chennai zone and ward, and the registered NGO the volunteer belongs to
         const extrasProblem = await phase1.validateRegistrationExtras(body, districtId);
         if (extrasProblem) {
@@ -5584,8 +5770,20 @@ async function handleRequest(req, res) {
           past_field_work: Array.isArray(body.past_field_work) ? body.past_field_work : (body.past_field_work ? [body.past_field_work] : []),
           photo_path: body.photo_path || null,
           photo_url: body.photo_path || null,
+          tree_dedication: treeDedication,
+          verification_status: 'unverified',
+          payment_status: isPayNow ? 'paid' : 'not_applicable',
+          membership_tier: isPayNow ? 'supporting_member' : 'volunteer_free',
+          registered_at: new Date().toISOString(),
+          payment_confirmed_at: isPayNow ? new Date().toISOString() : null,
+          sla_due_at: new Date(Date.now() + (isPayNow ? PAID_VERIFICATION_SLA_HOURS : FREE_VERIFICATION_SLA_HOURS) * 3600_000).toISOString(),
+          version: 1,
+          updated_at: new Date().toISOString(),
           created_at: new Date().toISOString()
         };
+        if (isPayNow) {
+          notifyAdminPaidMembership(newProfile, { gateway_ref: body.gateway_ref || null, receipt_no: regReceiptNo }).catch(() => {});
+        }
         inMemoryProfiles.push(newProfile);
         await phase1.saveRegistrationExtras(userId, body, districtId);
         await notify({ to: email, toName: newProfile.full_name, ...mailTemplates.welcome({ full_name: newProfile.full_name }), kind: 'welcome', meta: { profile_id: userId } });
@@ -5614,7 +5812,7 @@ async function handleRequest(req, res) {
             token_type: 'bearer',
             expires_in: 3600
           },
-          profile: publicProfile,
+          profile: attachVerificationFields(publicProfile),
           notification: notif
         }));
 
@@ -5704,7 +5902,7 @@ async function handleRequest(req, res) {
             token_type: 'bearer',
             expires_in: 3600
           },
-          profile: publicProfile
+          profile: attachVerificationFields(publicProfile)
         }));
 
       } catch (err) {
@@ -5932,7 +6130,7 @@ async function handleRequest(req, res) {
     Object.assign(publicProfile, await phase1.memberActivity(publicProfile));
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ profile: publicProfile }));
+    res.end(JSON.stringify({ profile: attachVerificationFields(publicProfile) }));
     return;
   }
 
@@ -6336,12 +6534,306 @@ async function handleRequest(req, res) {
         availability_days: p.availability_days || null,
         availability_hours: p.availability_hours || null,
         willing_to_lead: p.willing_to_lead !== undefined ? p.willing_to_lead : null,
-        registration_type: p.registration_type || null
+        tree_dedication: p.tree_dedication || null,
+        ...(() => {
+          const derived = deriveMemberVerificationRecord(p, inMemoryPayments);
+          const legacyPayStatus = p.membership_paid ? 'paid' : (p.payment_status || ((inMemoryPayments.find(x => x.profile_id === p.id && x.status === 'pending_verification')) ? 'pending_verification' : 'unpaid'));
+          return {
+            ...derived,
+            canonical_payment_status: derived.payment_status,
+            payment_status: legacyPayStatus
+          };
+        })()
       };
     });
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ queue: await phase1.decorateQueue(queue, user) }));
+  }
+
+  // --- Phase 5: Separated Verification Queues, Transitions, Bulk Verify & Audit Logs ---
+  if (pathname.startsWith('/api/admin/verification')) {
+    const authToken = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();
+    const isPartnerCaller = Boolean(authToken && phase1.isNgoToken(authToken));
+    const adminUser = isPartnerCaller ? null : await getAuthUser(req);
+
+    if (!adminUser && !isPartnerCaller && !authToken) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Authentication required.' }));
+    }
+    if (isPartnerCaller || !adminUser || (adminUser.role !== 'master_admin' && adminUser.role !== 'dept_admin')) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Access Refused: 403 Forbidden. Admin role required.' }));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/admin/verification-queue') {
+      const applicants = inMemoryProfiles.filter(p => p.role !== 'master_admin' && p.username !== 'masteradmin');
+      const result = queryVerificationQueue(applicants, inMemoryPayments, parsedUrl.query || {});
+      if (!result.valid) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: result.error, errors: result.errors }));
+      }
+      const decorated = await phase1.decorateQueue(result.items, adminUser);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({
+        ...result,
+        items: decorated,
+        notifications: inMemoryAdminNotifications.slice(0, 20),
+        unread_paid_notifications: inMemoryAdminNotifications.filter(n => !n.read).length
+      }));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/admin/verification/audit-logs') {
+      const targetId = String((parsedUrl.query && parsedUrl.query.target_user_id) || '').trim();
+      const lim = Math.min(200, Math.max(1, Number((parsedUrl.query && parsedUrl.query.limit) || 50) || 50));
+      let logs = targetId
+        ? inMemoryVerificationAuditLogs.filter(l => l.target_user_id === targetId)
+        : inMemoryVerificationAuditLogs;
+      logs = [...logs].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, lim);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, logs }));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/verification/notifications/read') {
+      inMemoryAdminNotifications.forEach(n => { n.read = true; });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/verification/transition') {
+      let bodyStr = '';
+      req.on('data', chunk => { bodyStr += chunk; });
+      req.on('end', async () => {
+        try {
+          const body = bodyStr ? JSON.parse(bodyStr) : {};
+          const profileId = String(body.profile_id || '').trim();
+          const nextStatus = String(body.next_status || '').trim();
+          if (!profileId || !nextStatus) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'profile_id and next_status are required.' }));
+          }
+
+          const target = inMemoryProfiles.find(p => p.id === profileId);
+          if (!target) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Member profile not found.' }));
+          }
+
+          const currentVersion = Number(target.version) || 1;
+          if (body.version !== undefined && body.version !== null && Number(body.version) !== currentVersion) {
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({
+              error: 'Conflict: member verification state was updated by another admin. Please refresh and retry.',
+              current_version: currentVersion,
+              current_status: normalizeVerificationStatus(target)
+            }));
+          }
+          if (body.expected_updated_at && target.updated_at && body.expected_updated_at !== target.updated_at) {
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({
+              error: 'Conflict: stale updated_at timestamp. Please refresh and retry.',
+              current_updated_at: target.updated_at,
+              current_version: currentVersion
+            }));
+          }
+
+          const fromStatus = normalizeVerificationStatus(target);
+          const check = validateVerificationTransition({
+            currentStatus: fromStatus,
+            nextStatus,
+            actorRole: adminUser.role,
+            reason: body.reason
+          });
+          if (!check.valid) {
+            res.writeHead(check.status || 400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: check.error, field: check.field }));
+          }
+
+          const nowIso = new Date().toISOString();
+          target.verification_status = nextStatus;
+          target.version = currentVersion + 1;
+          target.updated_at = nowIso;
+
+          if (nextStatus === 'verified') {
+            target.status = 'approved';
+            if (!target.tnv_id) target.tnv_id = generateTnvId(target.district_name);
+            target.role = body.role || target.role || 'volunteer';
+            if (body.wing_id) target.wing_id = body.wing_id;
+            if (!target.wing_name && target.wing_to_join) target.wing_name = target.wing_to_join.split('—')[0].trim();
+            target.approved_at = target.approved_at || nowIso;
+            target.verified_at = nowIso;
+            target.verified_by = adminUser.id;
+            target.verified_by_name = adminUser.full_name || adminUser.username || 'Admin';
+            if (check.reason) target.verification_note = check.reason;
+            target.rejection_reason = null;
+            await notifyApproved(target);
+            await phase1.recordApproval(target.id, adminUser);
+          } else if (nextStatus === 'needs_info') {
+            target.status = 'pending';
+            target.verification_note = check.reason;
+          } else if (nextStatus === 'rejected') {
+            target.status = 'rejected';
+            target.rejection_reason = check.reason;
+            target.verification_note = check.reason;
+          } else if (nextStatus === 'unverified') {
+            target.status = 'pending';
+            target.verified_at = null;
+            target.verified_by = null;
+            target.verified_by_name = null;
+            target.verification_note = check.reason;
+          }
+
+          const auditEntry = {
+            id: 'vaud_' + crypto.randomUUID().slice(0, 10),
+            actor_id: adminUser.id,
+            actor_name: adminUser.full_name || adminUser.username || 'Admin',
+            actor_role: adminUser.role,
+            target_user_id: target.id,
+            target_tnv_id: target.tnv_id || null,
+            target_name: target.full_name || target.username,
+            from_status: fromStatus,
+            to_status: nextStatus,
+            reason: check.reason || null,
+            timestamp: nowIso
+          };
+          inMemoryVerificationAuditLogs.unshift(auditEntry);
+          inMemoryAuditLogs.push({
+            id: 'audit_' + Date.now(),
+            actor: adminUser.id,
+            action: `verification_${nextStatus}`,
+            target: target.id,
+            detail: { from_status: fromStatus, to_status: nextStatus, reason: check.reason || null },
+            at: nowIso
+          });
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({
+            ok: true,
+            member: {
+              ...target,
+              ...deriveMemberVerificationRecord(target, inMemoryPayments)
+            },
+            audit_entry: auditEntry
+          }));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Invalid request payload.' }));
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/verification/bulk') {
+      let bodyStr = '';
+      req.on('data', chunk => { bodyStr += chunk; });
+      req.on('end', async () => {
+        try {
+          const body = bodyStr ? JSON.parse(bodyStr) : {};
+          const rawIds = Array.isArray(body.profile_ids) ? body.profile_ids : [];
+          const uniqueIds = Array.from(new Set(rawIds.map(id => String(id || '').trim()).filter(Boolean)));
+          const nextStatus = String(body.next_status || 'verified').trim();
+          const idemKey = String(body.idempotency_key || req.headers['idempotency-key'] || '').trim();
+          const versions = (body.versions && typeof body.versions === 'object') ? body.versions : {};
+
+          if (!uniqueIds.length) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Select at least one member for bulk action.' }));
+          }
+          if (uniqueIds.length > VERIFICATION_BULK_LIMIT) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: `Bulk actions are capped at ${VERIFICATION_BULK_LIMIT} members per batch.` }));
+          }
+          if (idemKey && inMemoryBulkVerificationKeys.has(idemKey)) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ...inMemoryBulkVerificationKeys.get(idemKey), idempotent: true }));
+          }
+
+          // Pre-validate all items transactionally before mutating any state
+          const plans = [];
+          for (const pid of uniqueIds) {
+            const target = inMemoryProfiles.find(p => p.id === pid);
+            if (!target) {
+              res.writeHead(404, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: `Member profile not found: ${pid}` }));
+            }
+            const curVer = Number(target.version) || 1;
+            if (versions[pid] !== undefined && versions[pid] !== null && Number(versions[pid]) !== curVer) {
+              res.writeHead(409, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: `Concurrency conflict for ${target.full_name || pid}. Refresh queue and retry.` }));
+            }
+            const fromStatus = normalizeVerificationStatus(target);
+            const check = validateVerificationTransition({
+              currentStatus: fromStatus,
+              nextStatus,
+              actorRole: adminUser.role,
+              reason: body.reason
+            });
+            if (!check.valid) {
+              res.writeHead(check.status || 400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: `${target.full_name || pid}: ${check.error}`, field: check.field }));
+            }
+            plans.push({ target, fromStatus, reason: check.reason, curVer });
+          }
+
+          const nowIso = new Date().toISOString();
+          const updated = [];
+          const auditEntries = [];
+          for (const plan of plans) {
+            const { target, fromStatus, reason, curVer } = plan;
+            target.verification_status = nextStatus;
+            target.version = curVer + 1;
+            target.updated_at = nowIso;
+            if (nextStatus === 'verified') {
+              target.status = 'approved';
+              if (!target.tnv_id) target.tnv_id = generateTnvId(target.district_name);
+              target.role = target.role || 'volunteer';
+              if (!target.wing_name && target.wing_to_join) target.wing_name = target.wing_to_join.split('—')[0].trim();
+              target.approved_at = target.approved_at || nowIso;
+              target.verified_at = nowIso;
+              target.verified_by = adminUser.id;
+              target.verified_by_name = adminUser.full_name || adminUser.username || 'Admin';
+              if (reason) target.verification_note = reason;
+              target.rejection_reason = null;
+              await notifyApproved(target);
+              await phase1.recordApproval(target.id, adminUser);
+            } else if (nextStatus === 'needs_info') {
+              target.status = 'pending';
+              target.verification_note = reason;
+            } else if (nextStatus === 'rejected') {
+              target.status = 'rejected';
+              target.rejection_reason = reason;
+              target.verification_note = reason;
+            }
+            const auditEntry = {
+              id: 'vaud_' + crypto.randomUUID().slice(0, 10),
+              actor_id: adminUser.id,
+              actor_name: adminUser.full_name || adminUser.username || 'Admin',
+              actor_role: adminUser.role,
+              target_user_id: target.id,
+              target_tnv_id: target.tnv_id || null,
+              target_name: target.full_name || target.username,
+              from_status: fromStatus,
+              to_status: nextStatus,
+              reason: reason || null,
+              bulk: true,
+              timestamp: nowIso
+            };
+            inMemoryVerificationAuditLogs.unshift(auditEntry);
+            auditEntries.push(auditEntry);
+            updated.push(target.id);
+          }
+
+          const payload = { ok: true, count: updated.length, updated_ids: updated, audit_entries: auditEntries };
+          if (idemKey) inMemoryBulkVerificationKeys.set(idemKey, payload);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(payload));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Invalid bulk verification request.' }));
+        }
+      });
+      return;
+    }
   }
 
   // --- POST /api/admin/members/block (block or unblock a member, Master Admin only) ---
@@ -7129,8 +7621,16 @@ async function handleRequest(req, res) {
         const totalScore = applicantScores.reduce((acc, s) => acc + s.score, 0);
         const tnvId = generateTnvId(target.district_name);
 
+        const prevStatus = normalizeVerificationStatus(target);
+        const nowIso = new Date().toISOString();
         target.status = 'approved';
-        target.approved_at = new Date().toISOString();
+        target.verification_status = 'verified';
+        target.approved_at = nowIso;
+        target.verified_at = nowIso;
+        target.verified_by = user.id;
+        target.verified_by_name = user.full_name || user.username || 'Admin';
+        target.version = (Number(target.version) || 1) + 1;
+        target.updated_at = nowIso;
         target.role = assignedRole;
         target.tnv_id = tnvId;
         if (wing_id) target.wing_id = wing_id;
@@ -7143,7 +7643,21 @@ async function handleRequest(req, res) {
           total_score: totalScore,
           recommended_role: assignedRole,
           approved_by: user.id,
-          approved_at: new Date().toISOString()
+          approved_at: nowIso
+        });
+
+        inMemoryVerificationAuditLogs.unshift({
+          id: 'vaud_' + crypto.randomUUID().slice(0, 10),
+          actor_id: user.id,
+          actor_name: user.full_name || user.username || 'Admin',
+          actor_role: user.role,
+          target_user_id: profile_id,
+          target_tnv_id: tnvId,
+          target_name: target.full_name || target.username,
+          from_status: prevStatus,
+          to_status: 'verified',
+          reason: null,
+          timestamp: nowIso
         });
 
         inMemoryAuditLogs.push({
@@ -7263,7 +7777,25 @@ async function handleRequest(req, res) {
           }));
         }
 
-        // Idempotency: Return existing receipt if gateway_ref was already recorded for this user
+        // Idempotency: Return existing receipt or pending record for identical idempotency_key or gateway_ref
+        const reqIdemKey = String(req.headers['idempotency-key'] || body.idempotency_key || '').trim();
+        if (reqIdemKey) {
+          const existingByIdem = inMemoryPayments.find(p => p.profile_id === user.id && p.idempotency_key === reqIdemKey);
+          if (existingByIdem) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({
+              success: existingByIdem.status !== 'failed',
+              status: existingByIdem.status,
+              payment_status: existingByIdem.status,
+              receipt_no: existingByIdem.receipt_no || null,
+              amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+              currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+              signed_url: existingByIdem.receipt_no ? `/api/receipts/${existingByIdem.receipt_no}.pdf` : null,
+              message: 'Payment was previously recorded (idempotent response)'
+            }));
+          }
+        }
+
         const existingPayment = inMemoryPayments.find(p => p.gateway_ref === gatewayRef && p.status === 'paid');
         if (existingPayment) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -7271,7 +7803,8 @@ async function handleRequest(req, res) {
             success: true,
             status: 'paid',
             receipt_no: existingPayment.receipt_no,
-            amount_inr: MEMBERSHIP_FEE_INR,
+            amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+            currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
             signed_url: `/api/receipts/${existingPayment.receipt_no}.pdf`,
             message: 'Payment was previously recorded (idempotent response)'
           }));
@@ -7286,7 +7819,8 @@ async function handleRequest(req, res) {
               success: true,
               status: 'paid',
               receipt_no: userPay.receipt_no,
-              amount_inr: MEMBERSHIP_FEE_INR,
+              amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+              currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
               signed_url: `/api/receipts/${userPay.receipt_no}.pdf`,
               message: 'Membership fee is already paid'
             }));
@@ -7299,7 +7833,9 @@ async function handleRequest(req, res) {
           inMemoryPayments.push({
             id: 'pay_' + Date.now(),
             profile_id: user.id,
-            amount_inr: MEMBERSHIP_FEE_INR,
+            amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+            currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+            idempotency_key: reqIdemKey || null,
             status: 'failed',
             gateway_ref: gatewayRef,
             created_at: new Date().toISOString()
@@ -7314,11 +7850,13 @@ async function handleRequest(req, res) {
         }
 
         // If screenshot or UTR submitted by volunteer: Mark as 'pending_verification'
-        // Receipt is NOT issued yet; Admin must verify proof first in Payment Tracking
+        // Receipt is NOT issued yet; Admin or verified gateway webhook must confirm payment first
         inMemoryPayments.push({
           id: 'pay_' + Date.now(),
           profile_id: user.id,
-          amount_inr: MEMBERSHIP_FEE_INR,
+          amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+          currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+          idempotency_key: reqIdemKey || null,
           status: 'pending_verification',
           gateway_ref: gatewayRef,
           screenshot: screenshot,
@@ -7335,6 +7873,8 @@ async function handleRequest(req, res) {
           success: true,
           status: 'pending_verification',
           payment_status: 'pending_verification',
+          amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+          currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
           message: 'Payment proof submitted successfully. Our team will verify and issue your official receipt.'
         }));
 
@@ -7488,28 +8028,63 @@ async function handleRequest(req, res) {
         });
         inMemoryReceiptPdfs.set(receiptNo, pdfBuffer);
 
-        // Update payment ledger
+        const pRecObj = {
+          id: 'pay_' + Date.now(),
+          profile_id: applicant.id,
+          amount_inr: MEMBERSHIP_FEE_INR,
+          status: 'paid',
+          gateway_ref: applicant.gateway_ref || 'UPI-HDFC',
+          receipt_no: receiptNo,
+          paid_at: paidAt
+        };
         const pRecord = inMemoryPayments.find(p => p.profile_id === applicant.id);
         if (pRecord) {
           pRecord.status = 'paid';
           pRecord.receipt_no = receiptNo;
           pRecord.paid_at = paidAt;
         } else {
-          inMemoryPayments.push({
-            id: 'pay_' + Date.now(),
-            profile_id: applicant.id,
-            amount_inr: MEMBERSHIP_FEE_INR,
-            status: 'paid',
-            gateway_ref: applicant.gateway_ref || 'UPI-HDFC',
-            receipt_no: receiptNo,
-            paid_at: paidAt
-          });
+          inMemoryPayments.push(pRecObj);
         }
+        markPaidConfirmedOnProfile(applicant, paidAt, pRecord || pRecObj);
+
+        // Queue tree-plantation record only once payment is verified
+        const treeRecord = (() => {
+          const year = new Date(paidAt).getFullYear();
+          const existingTree = inMemoryTreePlantations.find(t => t.profile_id === applicant.id && t.year === year);
+          if (existingTree) return existingTree;
+          const td = applicant.tree_dedication || {
+            dedicate_for: 'self',
+            honoree_name: applicant.full_name,
+            occasion: '',
+            custom_occasion: '',
+            note: ''
+          };
+          const rec = {
+            id: `tree_${crypto.randomUUID().slice(0, 10)}`,
+            profile_id: applicant.id,
+            tnv_id: applicant.tnv_id || null,
+            member_name: applicant.full_name,
+            receipt_no: receiptNo,
+            year,
+            status: 'queued',
+            ...td,
+            honoree_name: td.dedicate_for === 'other' ? td.honoree_name : applicant.full_name,
+            created_at: paidAt
+          };
+          inMemoryTreePlantations.unshift(rec);
+          return rec;
+        })();
+        void treeRecord;
 
         await notify({
           to: applicant.email,
           toName: applicant.full_name,
-          ...mailTemplates.paymentVerified({ full_name: applicant.full_name, receipt_no: receiptNo, amount: MEMBERSHIP_FEE_INR }),
+          ...mailTemplates.paymentVerified({
+            full_name: applicant.full_name,
+            receipt_no: receiptNo,
+            amount: MEMBERSHIP_FEE_INR,
+            tree_dedication: applicant.tree_dedication || null
+          }),
           kind: 'payment',
           meta: { profile_id: applicant.id, receipt_no: receiptNo }
         });
@@ -7532,6 +8107,424 @@ async function handleRequest(req, res) {
       }
     });
     return;
+  }
+
+  // --- POST /api/supporting-member/register (TNV 365) ---
+  // Server-derived ₹365 INR plan, idempotency protection, and existing-volunteer linking.
+  if (req.method === 'POST' && pathname === '/api/supporting-member/register') {
+    let bodyStr = '';
+    req.on('data', chunk => { bodyStr += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = bodyStr ? JSON.parse(bodyStr) : {};
+        const idemKey = String(req.headers['idempotency-key'] || body.idempotency_key || '').trim();
+        if (idemKey) {
+          const existingOrder = inMemorySupportingOrders.find(o => o.idempotency_key === idemKey);
+          if (existingOrder) {
+            const linkedProfile = inMemoryProfiles.find(p => p.id === existingOrder.profile_id);
+            const publicProfile = linkedProfile ? (() => { const { aadhaar_enc: _, password: __, ...rest } = linkedProfile; return rest; })() : null;
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({
+              ok: true,
+              idempotent: true,
+              order_id: existingOrder.id,
+              amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+              currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+              plan: SUPPORTING_MEMBERSHIP_PLAN,
+              profile: publicProfile
+            }));
+          }
+        }
+
+        const fullName = sanitizeGlobalSingleLine(body.full_name || '');
+        const nameErr = validateGlobalPersonName(fullName, 'Full name');
+        if (nameErr) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: nameErr, field: 'full_name' }));
+        }
+
+        const email = sanitizeGlobalSingleLine(body.email || '').toLowerCase();
+        if (!EMAIL_REGEX.test(email)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Enter a valid email address.', field: 'email' }));
+        }
+
+        const phoneNorm = normalizeGlobalPhone(
+          body.phone_country_code || body.phone_national
+            ? { country_code: body.phone_country_code, national_number: body.phone_national, e164: body.phone }
+            : body.phone
+        );
+        const phoneErr = validateGlobalPhoneNorm(phoneNorm, 'phone number');
+        if (phoneErr) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: phoneErr, field: 'phone' }));
+        }
+
+        const country = sanitizeGlobalSingleLine(body.country || '') || 'India';
+        const residency = ['tamil_nadu', 'india', 'abroad'].includes(body.residency)
+          ? body.residency
+          : (country !== 'India' ? 'abroad' : (sanitizeGlobalSingleLine(body.state || '') === 'Tamil Nadu' ? 'tamil_nadu' : 'india'));
+        const abroad = residency === 'abroad';
+        const inTN = residency === 'tamil_nadu';
+
+        const state = sanitizeGlobalSingleLine(body.state || '');
+        if (country === 'India' && !state) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Select your state.', field: 'state' }));
+        }
+        const homeDistrict = sanitizeGlobalSingleLine(body.home_district || '');
+        if (residency === 'india' && !homeDistrict) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Enter your district.', field: 'home_district' }));
+        }
+
+        const districtId = parseInt(body.district_id, 10);
+        const districtObj = DISTRICTS.find(d => d.id === districtId);
+        if (!districtObj) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Choose a valid district.', field: 'district_id' }));
+        }
+
+        let zone = null;
+        let zoneName = null;
+        let ward = null;
+        if (inTN && districtId === CHENNAI_DISTRICT_ID) {
+          const problem = validateZoneWard(body.zone, body.ward);
+          if (problem) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: problem.error, field: problem.field }));
+          }
+          zone = Number(body.zone);
+          ward = Number(body.ward);
+        }
+
+        const pincode = sanitizeGlobalSingleLine(body.pincode || '');
+        if (abroad ? !/^[A-Za-z0-9 -]{3,10}$/.test(pincode) : !/^\d{6}$/.test(pincode)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({
+            error: abroad ? 'Enter a valid postal code.' : 'PIN code must contain exactly 6 digits.',
+            field: 'pincode'
+          }));
+        }
+
+        const td = validateTreeDedication(body.tree_dedication || {}, fullName);
+        if (!td.ok) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: td.error, field: td.field }));
+        }
+
+        if (body.consent !== true) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Please accept the Terms & Conditions and Privacy Policy to continue.', field: 'consent' }));
+        }
+
+        const authUser = await getAuthUser(req);
+        let profile = authUser && authUser.role !== 'ngo'
+          ? inMemoryProfiles.find(p => p.id === authUser.id)
+          : null;
+        let sessionToken = null;
+
+        if (!profile) {
+          const existingByEmail = inMemoryProfiles.find(p => (p.email || '').toLowerCase() === email);
+          if (existingByEmail) {
+            if (typeof body.password === 'string' && body.password && existingByEmail.password === body.password) {
+              profile = existingByEmail;
+            } else {
+              res.writeHead(409, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({
+                error: 'An account already uses this email. Sign in first to link your Supporting Membership to your existing volunteer account.',
+                field: 'email'
+              }));
+            }
+          }
+        }
+
+        if (profile) {
+          // Link Supporting Membership to existing free volunteer account without creating a duplicate; ignore protected client overrides
+          profile.full_name = fullName;
+          profile.phone = phoneNorm.e164;
+          profile.phone_country_code = phoneNorm.country_code;
+          profile.phone_national = phoneNorm.national_number;
+          profile.participation_type = 'membership';
+          profile.tree_dedication = td.dedication;
+          profile.district_id = districtId;
+          profile.district_name = districtObj.name;
+          profile.pincode = pincode;
+          if (!profile.membership_paid && profile.payment_status !== 'paid') {
+            profile.payment_status = 'pending_verification';
+          }
+          profile.updated_at = new Date().toISOString();
+          if (zone) { profile.zone = zone; profile.ward = ward; }
+        } else {
+          if (typeof body.password !== 'string' || body.password.length < 6) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Password must be at least 6 characters.', field: 'password' }));
+          }
+          if (body.confirm_password !== undefined && body.password !== body.confirm_password) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Passwords do not match.', field: 'confirm_password' }));
+          }
+
+          const username = await generateUsername(email);
+          const userId = 'usr_' + crypto.randomUUID().slice(0, 8);
+          profile = {
+            id: userId,
+            username,
+            password: body.password,
+            full_name: fullName,
+            email,
+            phone: phoneNorm.e164,
+            phone_country_code: phoneNorm.country_code,
+            phone_national: phoneNorm.national_number,
+            residency,
+            country,
+            state,
+            home_district: homeDistrict || null,
+            district_id: districtId,
+            district_name: districtObj.name,
+            zone,
+            zone_name: zoneName,
+            ward,
+            assembly_constituency: inTN ? sanitizeGlobalSingleLine(body.assembly_constituency || '') : null,
+            panchayat: inTN ? sanitizeGlobalSingleLine(body.panchayat || '') : null,
+            pincode,
+            participation_type: 'membership',
+            tree_dedication: td.dedication,
+            consent_accepted_at: new Date().toISOString(),
+            status: 'pending',
+            verification_status: 'unverified',
+            role: null,
+            membership_paid: false,
+            payment_status: 'pending_verification',
+            membership_tier: 'volunteer_free',
+            registered_at: new Date().toISOString(),
+            sla_due_at: new Date(Date.now() + FREE_VERIFICATION_SLA_HOURS * 3600_000).toISOString(),
+            version: 1,
+            updated_at: new Date().toISOString(),
+            receipt_no: null,
+            tnv_id: null,
+            created_at: new Date().toISOString()
+          };
+          inMemoryProfiles.push(profile);
+          sessionToken = 'tnv_jwt_' + crypto.randomBytes(16).toString('hex');
+          inMemorySessions[sessionToken] = userId;
+        }
+
+        // Amount & currency are strictly derived server-side; client values are ignored
+        const order = {
+          id: 'ord_' + crypto.randomUUID().slice(0, 10),
+          idempotency_key: idemKey || null,
+          profile_id: profile.id,
+          plan_id: SUPPORTING_MEMBERSHIP_PLAN.id,
+          amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+          currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+          status: profile.membership_paid ? 'paid' : 'pending_verification',
+          tree_dedication: td.dedication,
+          created_at: new Date().toISOString()
+        };
+        inMemorySupportingOrders.unshift(order);
+
+        const { aadhaar_enc: _, password: __, ...publicProfile } = profile;
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          ok: true,
+          order_id: order.id,
+          amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+          currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+          plan: SUPPORTING_MEMBERSHIP_PLAN,
+          linked_existing: !sessionToken,
+          profile: publicProfile,
+          ...(sessionToken ? { session: { access_token: sessionToken, token_type: 'bearer', expires_in: 3600 } } : {})
+        }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Invalid supporting member request: ' + err.message }));
+      }
+    });
+    return;
+  }
+
+  // --- POST /api/payments/webhook (Server-Side Gateway Signature Verification) ---
+  // Verifies HMAC-SHA256 signature BEFORE marking paid, issuing Member ID/certificate, or queuing tree plantation.
+  if (req.method === 'POST' && pathname === '/api/payments/webhook') {
+    let bodyStr = '';
+    req.on('data', chunk => { bodyStr += chunk; });
+    req.on('end', async () => {
+      try {
+        const sigHeader = String(req.headers['x-tnv-signature'] || req.headers['x-webhook-signature'] || '').trim();
+        const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET || SECRET_KEY;
+        const expectedSig = crypto.createHmac('sha256', webhookSecret).update(bodyStr).digest('hex');
+        const sigBuf = Buffer.from(sigHeader, 'utf8');
+        const expBuf = Buffer.from(expectedSig, 'utf8');
+        if (!sigHeader || sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Invalid payment webhook signature.' }));
+        }
+
+        const payload = bodyStr ? JSON.parse(bodyStr) : {};
+        const amountInr = Number(payload.amount_inr);
+        const currency = String(payload.currency || 'INR').toUpperCase();
+        if (amountInr !== SUPPORTING_MEMBERSHIP_PLAN.amount_inr || currency !== SUPPORTING_MEMBERSHIP_PLAN.currency) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Payment amount or currency does not match ₹365 INR plan.' }));
+        }
+
+        const profile = inMemoryProfiles.find(p => p.id === payload.profile_id);
+        if (!profile) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Member profile not found.' }));
+        }
+
+        const gatewayRef = String(payload.gateway_ref || payload.payment_id || '').trim();
+        if (!gatewayRef) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Gateway payment reference is required.' }));
+        }
+
+        if (payload.status === 'failed' || payload.event === 'payment.failed') {
+          profile.payment_status = 'failed';
+          profile.updated_at = new Date().toISOString();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, status: 'failed' }));
+        }
+        if (payload.status === 'refunded' || payload.event === 'payment.refunded') {
+          profile.payment_status = 'refunded';
+          profile.membership_paid = false;
+          profile.updated_at = new Date().toISOString();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, status: 'refunded' }));
+        }
+
+        // Idempotent replay handling
+        const existingPaid = inMemoryPayments.find(p => p.gateway_ref === gatewayRef && p.status === 'paid');
+        if (existingPaid) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({
+            ok: true,
+            idempotent: true,
+            status: 'paid',
+            receipt_no: existingPaid.receipt_no,
+            tnv_id: profile.tnv_id,
+            certificate_id: profile.membership_certificate_id || null
+          }));
+        }
+
+        const paidAt = new Date().toISOString();
+        const receiptNo = profile.receipt_no || generateReceiptNo();
+        if (!profile.tnv_id) {
+          profile.tnv_id = generateTnvId(profile.district_name || 'Tamil Nadu');
+        }
+        profile.membership_paid = true;
+        profile.payment_status = 'paid';
+        profile.receipt_no = receiptNo;
+        profile.membership_paid_at = paidAt;
+        profile.gateway_ref = gatewayRef;
+        profile.membership_certificate_id = profile.membership_certificate_id || `TNV-MEM-${new Date(paidAt).getFullYear()}-${String(profile.tnv_id).split('-').pop()}`;
+
+        const webhookPayment = {
+          id: 'pay_' + Date.now(),
+          profile_id: profile.id,
+          amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+          currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+          status: 'paid',
+          gateway_ref: gatewayRef,
+          receipt_no: receiptNo,
+          paid_at: paidAt
+        };
+        inMemoryPayments.push(webhookPayment);
+        markPaidConfirmedOnProfile(profile, paidAt, webhookPayment);
+
+        const pdfBuffer = generateReceiptPdfBinary({
+          receiptNo,
+          paidAt,
+          fullName: profile.full_name,
+          username: profile.username,
+          email: profile.email,
+          phone: profile.phone,
+          district: profile.district_name || 'Tamil Nadu',
+          gatewayRef,
+          amountInr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr
+        });
+        inMemoryReceiptPdfs.set(receiptNo, pdfBuffer);
+
+        const year = new Date(paidAt).getFullYear();
+        let treeRecord = inMemoryTreePlantations.find(t => t.profile_id === profile.id && t.year === year);
+        if (!treeRecord) {
+          const td = profile.tree_dedication || {
+            dedicate_for: 'self',
+            honoree_name: profile.full_name,
+            occasion: '',
+            custom_occasion: '',
+            note: ''
+          };
+          treeRecord = {
+            id: `tree_${crypto.randomUUID().slice(0, 10)}`,
+            profile_id: profile.id,
+            tnv_id: profile.tnv_id,
+            member_name: profile.full_name,
+            receipt_no: receiptNo,
+            year,
+            status: 'queued',
+            ...td,
+            honoree_name: td.dedicate_for === 'other' ? td.honoree_name : profile.full_name,
+            created_at: paidAt
+          };
+          inMemoryTreePlantations.unshift(treeRecord);
+        }
+
+        await notify({
+          to: profile.email,
+          toName: profile.full_name,
+          ...mailTemplates.paymentVerified({
+            full_name: profile.full_name,
+            receipt_no: receiptNo,
+            amount: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+            tree_dedication: profile.tree_dedication || null
+          }),
+          kind: 'payment',
+          meta: { profile_id: profile.id, receipt_no: receiptNo }
+        });
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          ok: true,
+          status: 'paid',
+          amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+          currency: SUPPORTING_MEMBERSHIP_PLAN.currency,
+          receipt_no: receiptNo,
+          tnv_id: profile.tnv_id,
+          certificate_id: profile.membership_certificate_id,
+          tree_plantation: treeRecord,
+          signed_url: `/api/receipts/${receiptNo}.pdf`
+        }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Webhook processing failed: ' + err.message }));
+      }
+    });
+    return;
+  }
+
+  // --- GET /api/tree-plantations (Admin) & GET /api/my-tree-dedication (Member) ---
+  if (req.method === 'GET' && pathname === '/api/tree-plantations') {
+    const adminUser = await getAuthUser(req);
+    if (!adminUser || !['admin', 'master_admin', 'dept_admin'].includes(adminUser.role)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Admin sign-in required.' }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, plantations: inMemoryTreePlantations }));
+  }
+
+  if (req.method === 'GET' && pathname === '/api/my-tree-dedication') {
+    const user = await getAuthUser(req);
+    if (!user) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Sign in required.' }));
+    }
+    const mine = inMemoryTreePlantations.filter(t => t.profile_id === user.id);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, dedication: user.tree_dedication || null, plantations: mine }));
   }
 
   // --- Production Client Static Files & SPA Fallback ---

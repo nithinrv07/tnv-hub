@@ -63,12 +63,32 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const redirectNotice = location.state?.message;
+
+  const validateLoginField = (name, val) => {
+    if (name === 'email') {
+      const trimmed = val.trim();
+      if (!trimmed) return 'Enter your email address or username.';
+      if (trimmed.includes('@') && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+        return 'Enter a valid email address.';
+      }
+      return '';
+    }
+    if (name === 'password') {
+      return val ? '' : 'Enter your password.';
+    }
+    return '';
+  };
 
   const handleSubmit = async e => {
     e.preventDefault();
-    if (!email.trim() || !password) {
+    const emailErr = validateLoginField('email', email);
+    const passErr = validateLoginField('password', password);
+    setFieldErrors({ email: emailErr, password: passErr });
+    if (emailErr || passErr) {
       setError('Enter your email address and password.');
+      document.getElementById(emailErr ? 'email' : 'password')?.focus();
       return;
     }
 
@@ -124,7 +144,13 @@ export default function Login() {
                     type="text"
                     inputMode="email"
                     value={email}
-                    onChange={e => setEmail(e.target.value)}
+                    onChange={e => {
+                      setEmail(e.target.value);
+                      if (fieldErrors.email) setFieldErrors(p => ({ ...p, email: '' }));
+                    }}
+                    onBlur={() => setFieldErrors(p => ({ ...p, email: validateLoginField('email', email) }))}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
                     autoComplete="username"
                     autoCapitalize="none"
                     spellCheck={false}
@@ -132,6 +158,7 @@ export default function Login() {
                     className={input}
                   />
                 </div>
+                {fieldErrors.email && <p id="login-email-error" role="alert" className="mt-1.5 pl-4 text-xs font-medium text-status-no-answer">{fieldErrors.email}</p>}
               </div>
 
               <div>
@@ -142,7 +169,13 @@ export default function Login() {
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
-                    onChange={e => setPassword(e.target.value)}
+                    onChange={e => {
+                      setPassword(e.target.value);
+                      if (fieldErrors.password) setFieldErrors(p => ({ ...p, password: '' }));
+                    }}
+                    onBlur={() => setFieldErrors(p => ({ ...p, password: validateLoginField('password', password) }))}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
                     autoComplete="current-password"
                     placeholder="Password"
                     className={input}
@@ -157,7 +190,10 @@ export default function Login() {
                     <EyeIcon open={showPassword} className="h-5 w-5" />
                   </button>
                 </div>
-                <div className="mt-2 flex justify-end">
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  {fieldErrors.password ? (
+                    <p id="login-password-error" role="alert" className="pl-4 text-xs font-medium text-status-no-answer">{fieldErrors.password}</p>
+                  ) : <span />}
                   <Link to="/forgot-password" className="rounded px-1 text-sm font-medium text-neutral-muted hover:text-brand-green-dark hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green">
                     Forgot password?
                   </Link>

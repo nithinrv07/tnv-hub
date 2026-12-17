@@ -4,12 +4,17 @@ import { api } from '../lib/api.js';
 import { getCurrentUser, logout } from '../lib/authService.js';
 import { getToken } from '../lib/session.js';
 import { institutionPortfolioPath, portfolioPath } from '../lib/portfolio.js';
+import { formatPhoneDisplay } from '../lib/phone.js';
+import CollaborationLetter from '../components/partner/CollaborationLetter.jsx';
+import OrgActivitiesTab from '../components/partner/OrgActivitiesTab.jsx';
+import OrgRequestsTab from '../components/partner/OrgRequestsTab.jsx';
+import SupportInquiryBox from '../components/SupportInquiryBox.jsx';
 import Spinner from '../components/Spinner.jsx';
 
 const STATUS = {
-  pending: { label: 'Under review', cls: 'bg-amber-50 text-amber-800 border-amber-200', text: 'Our team is reviewing your application and will be in touch shortly.' },
-  approved: { label: 'Approved Partner', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', text: 'Your organisation is an approved TNV partner.' },
-  rejected: { label: 'Not approved', cls: 'bg-rose-50 text-rose-800 border-rose-200', text: 'This application was not approved.' }
+  pending: { label: 'Under review', cls: 'border-amber-200 bg-amber-50 text-amber-800', text: 'Our team is reviewing your application and will be in touch shortly.' },
+  approved: { label: 'Approved Partner', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800', text: 'Your organisation is an approved TNV partner.' },
+  rejected: { label: 'Not approved', cls: 'border-rose-200 bg-rose-50 text-rose-800', text: 'This application was not approved.' }
 };
 
 function formatDate(iso) {
@@ -21,18 +26,18 @@ function KpiCard({ label, value, note, accent = 'text-brand-green-dark' }) {
   return (
     <div className="rounded-2xl border border-brand-green-tint/80 bg-white p-5 shadow-sm">
       <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-500">{label}</div>
-      <div className={`mt-1.5 font-display text-2xl font-black ${accent}`}>{value}</div>
+      <div className={`mt-1.5 font-display text-2xl font-black tabular-nums ${accent}`}>{value}</div>
       {note && <div className="mt-1 text-xs text-neutral-muted">{note}</div>}
     </div>
   );
 }
 
-function InfoItem({ label, value }) {
+function InfoItem({ label, value, mono = false }) {
   if (!value) return null;
   return (
     <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 min-w-0">
       <dt className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-500">{label}</dt>
-      <dd className="mt-1 break-words text-sm font-semibold text-neutral-ink">{value}</dd>
+      <dd className={`mt-1 break-words text-sm font-semibold text-neutral-ink ${mono ? 'font-mono text-brand-green-dark' : ''}`}>{value}</dd>
     </div>
   );
 }
@@ -40,9 +45,22 @@ function InfoItem({ label, value }) {
 export default function NgoPortal() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [state, setState] = useState({ loading: true, error: '', organisation: null, members: [] });
+  const [state, setState] = useState({
+    loading: true,
+    error: '',
+    organisation: null,
+    members: [],
+    letter: null,
+    referral: null,
+    summary: null,
+    contactAccessGranted: false
+  });
   const [activeTab, setActiveTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [copiedKey, setCopiedKey] = useState('');
+  const [activitiesSummary, setActivitiesSummary] = useState(null);
+  const [requestsSummary, setRequestsSummary] = useState(null);
 
   // Roster filters
   const [search, setSearch] = useState('');
@@ -67,10 +85,23 @@ export default function NgoPortal() {
         return;
       }
       if (!res.ok) {
-        setState({ loading: false, error: res.data?.error || 'Could not load your organisation details.', organisation: null, members: [] });
+        setState(s => ({ ...s, loading: false, error: res.data?.error || 'Could not load your organisation details.' }));
         return;
       }
-      setState({ loading: false, error: '', organisation: res.data.organisation, members: res.data.members || [] });
+      const organisation = res.data.organisation;
+      const dismissedKey = organisation?.id ? `tnv_ngo_welcome_dismissed_${organisation.id}` : '';
+      const savedDismissed = dismissedKey ? localStorage.getItem(dismissedKey) === '1' : false;
+      setWelcomeDismissed(savedDismissed);
+      setState({
+        loading: false,
+        error: '',
+        organisation,
+        members: res.data.members || [],
+        letter: res.data.collaboration_letter || null,
+        referral: res.data.referral || null,
+        summary: res.data.summary || null,
+        contactAccessGranted: Boolean(res.data.contact_access_granted)
+      });
     })();
     return () => { live = false; };
   }, [navigate]);
@@ -87,21 +118,58 @@ export default function NgoPortal() {
 
   const org = state.organisation;
   const members = state.members;
+  const orgCode = org?.org_code || state.referral?.org_code || '';
+  const joinUrl = typeof window !== 'undefined' && orgCode
+    ? `${window.location.origin}/register?type=individual&org=${encodeURIComponent(orgCode)}`
+    : '';
+
+  const copyValue = async (key, value) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(''), 2000);
+    } catch (_e) {}
+  };
+
+  const dismissWelcome = () => {
+    setWelcomeDismissed(true);
+    if (org?.id) {
+      try { localStorage.setItem(`tnv_ngo_welcome_dismissed_${org.id}`, '1'); } catch (_e) {}
+    }
+  };
+
+  const showWelcomeBanner = Boolean(location.state?.ngoRegistered && !welcomeDismissed);
 
   const stats = useMemo(() => {
     const active = members.filter(m => m.status === 'approved').length;
     const pending = members.filter(m => m.status !== 'approved').length;
     const totalPoints = members.reduce((sum, m) => sum + (Number(m.points) || 0), 0);
-    return { total: members.length, active, pending, totalPoints };
-  }, [members]);
+    const upcomingEvents = activitiesSummary
+      ? activitiesSummary.filter(a => !['Completed', 'Cancelled'].includes(a.status)).length
+      : (state.summary?.upcoming_activities?.length || 0);
+    const pendingRequests = requestsSummary
+      ? requestsSummary.filter(r => r.status === 'Pending' || r.status === 'Needs Info').length
+      : (state.summary?.pending_requests_count || 0);
+    return { total: members.length, active, pending, totalPoints, upcomingEvents, pendingRequests };
+  }, [members, activitiesSummary, requestsSummary, state.summary]);
 
   const wings = useMemo(() => {
     const set = new Set(members.map(m => m.wing_name).filter(Boolean));
     return Array.from(set).sort();
   }, [members]);
 
+  const filtersActive = Boolean(search.trim() || statusFilter !== 'all' || wingFilter !== 'all');
+
+  const clearRosterFilters = () => {
+    setSearch('');
+    setStatusFilter('all');
+    setWingFilter('all');
+    setSortBy('newest');
+  };
+
   const filteredMembers = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = search.trim().slice(0, 100).toLowerCase();
     const list = members.filter(m => {
       if (statusFilter === 'active' && m.status !== 'approved') return false;
       if (statusFilter === 'pending' && m.status === 'approved') return false;
@@ -132,11 +200,14 @@ export default function NgoPortal() {
   const showMembership = org && org.participation_type !== 'volunteer';
   const portfolioUrl = org?.status === 'approved' ? institutionPortfolioPath(org.organisation_name, org.id) : null;
 
+  // Modular WORKSPACE navigation leaving a clean slot before Sign Out for Phase 4
   const navItems = [
     { id: 'overview', label: 'Overview', icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z' },
-    { id: 'volunteers', label: `Our Volunteers (${stats.total})`, icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
-    { id: 'profile', label: 'Organisation Profile', icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
-    ...(showMembership ? [{ id: 'membership', label: 'Membership & Fee', icon: 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z' }] : [])
+    { id: 'volunteers', label: `Our Volunteers (${stats.total})`, badgeCount: stats.total, icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
+    { id: 'activities', label: 'Tasks & Events', badgeCount: stats.upcomingEvents || null, icon: 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z' },
+    { id: 'requests', label: 'Requests to TNV', badgeCount: stats.pendingRequests || null, icon: 'M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z' },
+    { id: 'support', label: 'Queries & Support', icon: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z' },
+    { id: 'profile', label: 'Organisation Profile', icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' }
   ];
 
   const renderMemberRow = m => (
@@ -156,22 +227,45 @@ export default function NgoPortal() {
           <p className="truncate text-xs text-neutral-muted">
             {[m.tnv_id, m.district_name, m.wing_name, m.created_at ? `Joined ${formatDate(m.created_at)}` : ''].filter(Boolean).join(' · ')}
           </p>
+          {state.contactAccessGranted && (m.phone || m.email) && (
+            <p className="truncate text-xs font-medium text-brand-green-dark">
+              {[m.phone ? formatPhoneDisplay(m.phone) : '', m.email].filter(Boolean).join(' · ')}
+            </p>
+          )}
         </div>
       </div>
-      <div className="flex items-center gap-2 shrink-0 pl-14 sm:pl-0">
+      <div className="flex flex-wrap items-center gap-2 shrink-0 pl-14 sm:pl-0">
+        {m.is_supporting_member && (
+          <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[0.6875rem] font-bold text-amber-900">
+            Supporting Member
+          </span>
+        )}
         <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-900">
           {m.points || 0} pts
         </span>
-        <span className={`rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-bold ${m.status === 'approved' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
-          {m.status === 'approved' ? 'Active' : 'Pending'}
-        </span>
+        {(() => {
+          const vs = m.verification_status || (m.status === 'approved' ? 'verified' : (m.status === 'rejected' ? 'rejected' : 'unverified'));
+          const badge = m.verification_badge || (vs === 'verified' ? 'Verified' : vs === 'needs_info' ? 'Needs Info' : vs === 'rejected' ? 'Rejected' : 'Pending Verification');
+          const cls = vs === 'verified'
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+            : vs === 'needs_info'
+              ? 'border-orange-200 bg-orange-50 text-orange-800'
+              : vs === 'rejected'
+                ? 'border-rose-200 bg-rose-50 text-rose-700'
+                : 'border-amber-200 bg-amber-50 text-amber-700';
+          return (
+            <span className={`rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-bold ${cls}`}>
+              {badge}
+            </span>
+          );
+        })()}
       </div>
     </li>
   );
 
   return (
     <div className="flex h-screen bg-neutral-bg font-sans antialiased text-neutral-ink overflow-hidden">
-      {/* Sidebar */}
+      {/* Sidebar Drawer (<1024px) & Fixed Sidebar (>=1024px) */}
       <aside
         className={`fixed inset-y-0 left-0 z-50 flex w-72 h-full flex-col justify-between bg-brand-green-dark text-slate-200 transition-transform duration-300 lg:relative lg:translate-x-0 shrink-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
@@ -194,31 +288,40 @@ export default function NgoPortal() {
             <div className="px-3 pb-1 text-[0.6875rem] font-bold uppercase tracking-wider text-emerald-300/60 font-display">
               WORKSPACE
             </div>
-            <nav className="space-y-1">
-              {navItems.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => switchTab(item.id)}
-                  className={`flex w-full min-h-tap items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold transition-all ${
-                    activeTab === item.id
-                      ? 'bg-brand-green text-white shadow-sm font-bold'
-                      : 'text-emerald-100/75 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <span className="flex items-center gap-3 truncate">
-                    <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
-                    </svg>
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {activeTab === item.id && <span className="h-2 w-2 rounded-full bg-brand-yellow shrink-0" />}
-                </button>
-              ))}
+            <nav className="space-y-1" aria-label="Partner workspace navigation">
+              {navItems.map(item => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => switchTab(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`flex w-full min-h-tap items-center justify-between gap-2 rounded-xl px-3.5 py-3 text-sm font-semibold transition-all ${
+                      isActive
+                        ? 'bg-brand-green text-white shadow-sm font-bold ring-1 ring-white/15'
+                        : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
+                      </svg>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[0.6875rem] font-bold tabular-nums ${isActive ? 'bg-white/20 text-white' : 'bg-white/10 text-emerald-100'}`}>
+                        {item.badgeCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
               {portfolioUrl && (
                 <Link
                   to={portfolioUrl}
-                  className="flex w-full min-h-tap items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold text-emerald-100/75 hover:bg-white/10 hover:text-white transition-all"
+                  className="flex w-full min-h-tap items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold text-emerald-100/80 hover:bg-white/10 hover:text-white transition-all"
                 >
                   <span className="flex items-center gap-3">
                     <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -233,6 +336,7 @@ export default function NgoPortal() {
           </div>
         </div>
 
+        {/* Reserved clean slot for future Phase 4 partner help & sign out */}
         <div className="border-t border-emerald-950/60 p-4 space-y-2">
           <button
             type="button"
@@ -254,12 +358,12 @@ export default function NgoPortal() {
 
       {/* Main Workspace */}
       <div className="flex flex-1 flex-col h-full overflow-hidden min-w-0">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-brand-green-tint/80 bg-white px-4 sm:px-8">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-brand-green-tint/80 bg-white px-4 sm:px-8">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="min-h-tap min-w-[44px] grid place-items-center rounded-lg p-2 text-neutral-700 hover:bg-neutral-bg lg:hidden"
+              className="min-h-tap min-w-[44px] grid place-items-center rounded-lg p-2 text-neutral-700 hover:bg-neutral-bg lg:hidden shrink-0"
               aria-label="Toggle sidebar"
             >
               <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
@@ -270,10 +374,14 @@ export default function NgoPortal() {
               <h1 className="truncate font-display text-base sm:text-lg font-bold text-brand-green-dark">
                 {activeTab === 'volunteers'
                   ? 'Linked Volunteers Roster'
+                  : activeTab === 'activities'
+                  ? 'Tasks & Events'
+                  : activeTab === 'requests'
+                  ? 'Requests to TNV'
+                  : activeTab === 'support'
+                  ? 'Queries & Support'
                   : activeTab === 'profile'
                   ? 'Organisation Profile'
-                  : activeTab === 'membership'
-                  ? 'Membership & Fee'
                   : 'Institution Dashboard'}
               </h1>
               <div className="truncate text-[0.6875rem] text-neutral-muted">Tamil Nadu Volunteers / Partner Portal</div>
@@ -284,7 +392,8 @@ export default function NgoPortal() {
             <button
               type="button"
               onClick={() => switchTab('profile')}
-              className="flex min-h-tap items-center gap-2.5 rounded-xl border border-brand-green-tint/80 bg-neutral-bg/60 px-2.5 py-1 text-left hover:bg-brand-green-tint/40 transition-colors"
+              title={`${org.organisation_name}${orgCode ? ` (${orgCode})` : ''}`}
+              className="flex min-h-tap min-w-0 max-w-[190px] sm:max-w-[230px] lg:max-w-[260px] shrink-0 items-center gap-2 rounded-xl border border-brand-green-tint/80 bg-neutral-bg/60 px-2.5 py-1 text-left hover:bg-brand-green-tint/40 transition-colors"
             >
               <div className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-white ring-1 ring-brand-green/20">
                 {logoSrc ? (
@@ -293,9 +402,11 @@ export default function NgoPortal() {
                   <span className="text-xs font-bold text-brand-green-dark">{(org.organisation_name || 'O').charAt(0).toUpperCase()}</span>
                 )}
               </div>
-              <span className="hidden sm:block max-w-[160px]">
+              <span className="hidden sm:block min-w-0 flex-1">
                 <span className="block truncate text-xs font-bold text-neutral-ink">{org.organisation_name}</span>
-                <span className="block truncate text-[0.625rem] text-neutral-muted">{org.district_name || 'Partner'}</span>
+                <span className="block truncate font-mono text-[0.625rem] text-brand-green-dark">
+                  {orgCode || org.district_name || 'Partner'}
+                </span>
               </span>
             </button>
           )}
@@ -310,9 +421,20 @@ export default function NgoPortal() {
 
           {org && (
             <>
-              {location.state?.ngoRegistered && (
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50/90 p-4 text-sm font-semibold text-emerald-950">
-                  Registered successfully! Welcome to Tamil Nadu Volunteers. Your organisation portal is ready.
+              {showWelcomeBanner && (
+                <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50/90 p-4 text-sm font-semibold text-emerald-950">
+                  <span>
+                    Registered successfully! Welcome to Tamil Nadu Volunteers. Your Organisation ID is{' '}
+                    <span className="font-mono font-bold">{orgCode}</span>.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={dismissWelcome}
+                    aria-label="Dismiss welcome banner"
+                    className="rounded-lg px-2 py-0.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    ✕
+                  </button>
                 </div>
               )}
 
@@ -326,9 +448,9 @@ export default function NgoPortal() {
               {showMembership && !location.state?.paymentSubmitted && !feePaid && !feePendingVerify && (
                 <div role="status" className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <p className="font-display font-bold text-amber-900">Registration fee pending</p>
+                    <p className="font-display font-bold text-amber-900">Membership fee pending</p>
                     <p className="mt-0.5 text-sm text-amber-900/80">
-                      Pay the ₹365 registration fee to complete your organisation&apos;s registration.
+                      Complete the ₹365 Annual Supporting Membership Contribution to activate organisation member benefits.
                     </p>
                   </div>
                   <Link
@@ -364,6 +486,11 @@ export default function NgoPortal() {
                             {[org.category, org.district_name, org.city].filter(Boolean).join(' · ')}
                           </p>
                           <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {orgCode && (
+                              <span className="inline-flex items-center rounded-full border border-brand-green/30 bg-white px-3 py-0.5 font-mono text-xs font-bold text-brand-green-dark">
+                                ID: {orgCode}
+                              </span>
+                            )}
                             <span className={`inline-block rounded-full border px-3 py-0.5 text-xs font-bold ${status.cls}`}>
                               {status.label}
                             </span>
@@ -397,32 +524,87 @@ export default function NgoPortal() {
                   </section>
 
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                    <KpiCard label="Total Volunteers" value={stats.total} note="Joined via your institution" />
+                    <KpiCard label="Total Volunteers" value={stats.total} note="Linked to your organisation" />
                     <KpiCard label="Active Members" value={stats.active} note="Approved by TNV" accent="text-emerald-700" />
-                    <KpiCard label="Pending Review" value={stats.pending} note="Awaiting verification" accent="text-amber-700" />
-                    <KpiCard label="Total Points" value={stats.totalPoints} note="Earned by your volunteers" accent="text-amber-900" />
+                    <KpiCard label="Upcoming Events" value={stats.upcomingEvents} note="Tasks & Events pipeline" />
+                    <KpiCard label="Pending Requests" value={stats.pendingRequests} note="Awaiting TNV response" accent="text-amber-700" />
                   </div>
 
-                  <section className="rounded-2xl bg-white p-5 sm:p-6 shadow-sm ring-1 ring-brand-green-tint/80">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <h3 className="font-display text-base font-bold text-brand-green-dark">Recent Volunteers</h3>
-                        <p className="text-xs text-neutral-muted">Contact details remain private; click active members to view their portfolio.</p>
-                      </div>
-                      {members.length > 5 && (
-                        <button type="button" onClick={() => switchTab('volunteers')} className="text-xs font-bold text-brand-green hover:underline">
-                          View all →
+                  {/* Collaboration Letter Summary Card */}
+                  <CollaborationLetter
+                    org={org}
+                    letter={state.letter}
+                    compact
+                    onOpenFull={() => switchTab('profile')}
+                  />
+
+                  <div className="grid gap-6 lg:grid-cols-2">
+                    <section className="rounded-2xl bg-white p-5 sm:p-6 shadow-sm ring-1 ring-brand-green-tint/80">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-display text-base font-bold text-brand-green-dark">Upcoming Org Tasks &amp; Events</h3>
+                          <p className="text-xs text-neutral-muted">Activities scoped to your organisation</p>
+                        </div>
+                        <button type="button" onClick={() => switchTab('activities')} className="text-xs font-bold text-brand-green hover:underline">
+                          Manage →
                         </button>
+                      </div>
+                      {(state.summary?.upcoming_activities || []).length === 0 ? (
+                        <p className="py-8 text-center text-sm text-neutral-500">
+                          No upcoming tasks or events yet. Create one under Tasks &amp; Events.
+                        </p>
+                      ) : (
+                        <ul className="mt-3 divide-y divide-neutral-100">
+                          {(state.summary?.upcoming_activities || []).map(a => (
+                            <li key={a.id} className="py-3 flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-bold text-neutral-ink">{a.title}</p>
+                                <p className="text-xs text-neutral-muted">{a.activity_type} · {a.mode} · {formatDate(a.start_at)}</p>
+                              </div>
+                              <span className="shrink-0 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-[0.6875rem] font-bold text-neutral-700">
+                                {a.status}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
                       )}
-                    </div>
-                    {members.length === 0 ? (
-                      <p className="py-10 text-center text-sm text-neutral-500">No volunteers have joined through your organisation yet.</p>
-                    ) : (
-                      <ul className="mt-4 divide-y divide-neutral-100">
-                        {members.slice(0, 5).map(renderMemberRow)}
-                      </ul>
-                    )}
-                  </section>
+                    </section>
+
+                    <section className="rounded-2xl bg-white p-5 sm:p-6 shadow-sm ring-1 ring-brand-green-tint/80">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-display text-base font-bold text-brand-green-dark">Recent Volunteers</h3>
+                          <p className="text-xs text-neutral-muted">
+                            {state.contactAccessGranted
+                              ? 'Contact details shown per TNV approval.'
+                              : 'Contact details remain private by default.'}
+                          </p>
+                        </div>
+                        {members.length > 5 && (
+                          <button type="button" onClick={() => switchTab('volunteers')} className="text-xs font-bold text-brand-green hover:underline">
+                            View all →
+                          </button>
+                        )}
+                      </div>
+                      {members.length === 0 ? (
+                        <p className="py-8 text-center text-sm text-neutral-500">No volunteers linked to your organisation yet.</p>
+                      ) : (
+                        <ul className="mt-3 divide-y divide-neutral-100">
+                          {members.slice(0, 5).map(renderMemberRow)}
+                        </ul>
+                      )}
+                    </section>
+                  </div>
+
+                  <SupportInquiryBox
+                    variant="inline"
+                    idPrefix="ngo-overview-sup"
+                    user={{ id: org.id, org_code: orgCode, email: org.org_email || org.email, phone: org.org_phone }}
+                    referenceOptions={[
+                      ...(orgCode ? [{ value: orgCode, label: `Organisation (${orgCode})` }] : []),
+                      ...(activitiesSummary || state.summary?.upcoming_activities || []).map(a => ({ value: a.id, label: `${a.activity_type}: ${a.title}` }))
+                    ]}
+                  />
                 </div>
               )}
 
@@ -432,58 +614,142 @@ export default function NgoPortal() {
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <h2 className="font-display text-lg font-bold text-brand-green-dark">Our Volunteers ({filteredMembers.length})</h2>
-                      <p className="text-xs text-neutral-muted">Volunteers registered under {org.organisation_name}. Phone and email are kept private.</p>
+                      <p className="text-xs text-neutral-muted">
+                        Volunteers registered under {org.organisation_name}.{' '}
+                        {state.contactAccessGranted
+                          ? 'Contact access approved by TNV.'
+                          : 'Phone and email are kept private.'}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <input
-                      type="search"
-                      value={search}
-                      onChange={e => setSearch(e.target.value)}
-                      placeholder="Search name, TNV ID, district…"
-                      aria-label="Search volunteers"
-                      className="min-h-tap rounded-xl border border-neutral-300 px-3.5 text-sm focus:border-brand-green focus:outline-none"
-                    />
-                    <select
-                      value={statusFilter}
-                      onChange={e => setStatusFilter(e.target.value)}
-                      aria-label="Filter by status"
-                      className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="active">Active Only</option>
-                      <option value="pending">Pending Only</option>
-                    </select>
-                    <select
-                      value={wingFilter}
-                      onChange={e => setWingFilter(e.target.value)}
-                      aria-label="Filter by wing"
-                      className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                      <option value="all">All Wings</option>
-                      {wings.map(w => <option key={w} value={w}>{w}</option>)}
-                    </select>
-                    <select
-                      value={sortBy}
-                      onChange={e => setSortBy(e.target.value)}
-                      aria-label="Sort volunteers"
-                      className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
-                    >
-                      <option value="newest">Newest First</option>
-                      <option value="points">Highest Points</option>
-                      <option value="name">Name (A–Z)</option>
-                    </select>
-                  </div>
+                  {members.length > 0 && (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <input
+                        type="search"
+                        maxLength={100}
+                        value={search}
+                        onChange={e => setSearch(e.target.value)}
+                        placeholder="Search name, TNV ID, district…"
+                        aria-label="Search volunteers"
+                        className="min-h-tap rounded-xl border border-neutral-300 px-3.5 text-sm focus:border-brand-green focus:outline-none"
+                      />
+                      <select
+                        value={statusFilter}
+                        onChange={e => setStatusFilter(e.target.value)}
+                        aria-label="Filter by status"
+                        className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
+                      >
+                        <option value="all">All Statuses</option>
+                        <option value="active">Active Only</option>
+                        <option value="pending">Pending Only</option>
+                      </select>
+                      <select
+                        value={wingFilter}
+                        onChange={e => setWingFilter(e.target.value)}
+                        aria-label="Filter by wing"
+                        className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
+                      >
+                        <option value="all">All Wings</option>
+                        {wings.map(w => <option key={w} value={w}>{w}</option>)}
+                      </select>
+                      <select
+                        value={sortBy}
+                        onChange={e => setSortBy(e.target.value)}
+                        aria-label="Sort volunteers"
+                        className="min-h-tap rounded-xl border border-neutral-300 px-3 text-sm focus:border-brand-green focus:outline-none"
+                      >
+                        <option value="newest">Newest First</option>
+                        <option value="points">Highest Points</option>
+                        <option value="name">Name (A–Z)</option>
+                      </select>
+                    </div>
+                  )}
 
-                  {filteredMembers.length === 0 ? (
-                    <p className="py-12 text-center text-sm text-neutral-500">No volunteers match your filters.</p>
+                  {members.length === 0 && !filtersActive ? (
+                    <div className="rounded-2xl border border-dashed border-brand-green/35 bg-brand-green-tint/20 p-6 text-center space-y-4">
+                      <p className="text-sm font-bold text-neutral-ink">No volunteers linked to your organisation yet.</p>
+                      <p className="mx-auto max-w-md text-xs text-neutral-600">
+                        Share your Organisation ID or referral registration link with your students, employees, or members so they auto-link on signup.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {orgCode && (
+                          <button
+                            type="button"
+                            onClick={() => copyValue('code', orgCode)}
+                            className="btn-outline min-h-tap rounded-xl px-4 py-2 text-xs font-bold font-mono"
+                          >
+                            {copiedKey === 'code' ? 'Copied Org ID!' : `Copy Org ID: ${orgCode}`}
+                          </button>
+                        )}
+                        {joinUrl && (
+                          <button
+                            type="button"
+                            onClick={() => copyValue('link', joinUrl)}
+                            className="btn-primary min-h-tap rounded-xl px-4 py-2 text-xs font-bold"
+                          >
+                            {copiedKey === 'link' ? 'Copied Join Link!' : 'Copy Volunteer Join Link'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : filteredMembers.length === 0 ? (
+                    <div className="py-12 text-center space-y-3">
+                      <p className="text-sm text-neutral-500">No volunteers match your current filters.</p>
+                      <button
+                        type="button"
+                        onClick={clearRosterFilters}
+                        className="btn-outline min-h-tap rounded-xl px-4 py-2 text-xs font-bold"
+                      >
+                        Clear all filters
+                      </button>
+                    </div>
                   ) : (
                     <ul className="divide-y divide-neutral-100">
                       {filteredMembers.map(renderMemberRow)}
                     </ul>
                   )}
                 </section>
+              )}
+
+              {/* TASKS & EVENTS TAB */}
+              {activeTab === 'activities' && (
+                <OrgActivitiesTab members={members} onSummaryChange={setActivitiesSummary} />
+              )}
+
+              {/* REQUESTS TO TNV TAB */}
+              {activeTab === 'requests' && (
+                <OrgRequestsTab
+                  org={org}
+                  members={members}
+                  activities={activitiesSummary || state.summary?.upcoming_activities || []}
+                  onSummaryChange={setRequestsSummary}
+                />
+              )}
+
+              {/* QUERIES & SUPPORT TAB */}
+              {activeTab === 'support' && (
+                <SupportInquiryBox
+                  variant="inline"
+                  idPrefix="ngo-tab-sup"
+                  user={{ id: org.id, org_code: orgCode, email: org.org_email || org.email, phone: org.org_phone }}
+                  referenceOptions={[
+                    ...(orgCode ? [{ value: orgCode, label: `Organisation (${orgCode})` }] : []),
+                    ...(activitiesSummary || state.summary?.upcoming_activities || []).map(a => ({ value: a.id, label: `${a.activity_type}: ${a.title}` }))
+                  ]}
+                />
+              )}
+
+              {activeTab !== 'overview' && activeTab !== 'support' && (
+                <SupportInquiryBox
+                  variant="launcher"
+                  idPrefix="ngo-sub-sup"
+                  user={{ id: org.id, org_code: orgCode, email: org.org_email || org.email, phone: org.org_phone }}
+                  referenceOptions={[
+                    ...(orgCode ? [{ value: orgCode, label: `Organisation (${orgCode})` }] : []),
+                    ...(activitiesSummary || state.summary?.upcoming_activities || []).map(a => ({ value: a.id, label: `${a.activity_type}: ${a.title}` }))
+                  ]}
+                />
               )}
 
               {/* ORGANISATION PROFILE TAB */}
@@ -495,11 +761,22 @@ export default function NgoPortal() {
                         <h2 className="font-display text-lg font-bold text-brand-green-dark">Application &amp; Status</h2>
                         <p className="text-sm text-neutral-700 mt-0.5">{status.text}</p>
                       </div>
-                      {portfolioUrl && (
-                        <Link to={portfolioUrl} className="btn-outline min-h-tap px-4 text-xs font-bold">
-                          Open Public Portfolio ↗
-                        </Link>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {orgCode && (
+                          <button
+                            type="button"
+                            onClick={() => copyValue('profile_code', orgCode)}
+                            className="btn-outline min-h-tap rounded-xl px-3.5 text-xs font-bold font-mono"
+                          >
+                            {copiedKey === 'profile_code' ? 'Copied!' : orgCode}
+                          </button>
+                        )}
+                        {portfolioUrl && (
+                          <Link to={portfolioUrl} className="btn-outline min-h-tap px-4 text-xs font-bold">
+                            Open Public Portfolio ↗
+                          </Link>
+                        )}
+                      </div>
                     </div>
                     {org.remarks && (
                       <p className="rounded-xl bg-neutral-bg p-3 text-sm text-neutral-700">
@@ -508,14 +785,17 @@ export default function NgoPortal() {
                     )}
                   </section>
 
+                  <CollaborationLetter org={org} letter={state.letter} />
+
                   <div className="grid gap-6 md:grid-cols-3">
                     <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-200 space-y-3">
                       <h3 className="font-display text-base font-bold text-brand-green-dark">Organisation Details</h3>
                       <dl className="grid gap-2.5">
+                        <InfoItem label="Organisation ID (Read-Only)" value={orgCode} mono />
                         <InfoItem label="Category" value={org.category} />
                         <InfoItem label="Registration No." value={org.reg_number} />
                         <InfoItem label="Year Established" value={org.starting_year} />
-                        <InfoItem label="Volunteer Strength" value={org.volunteer_strength} />
+                        <InfoItem label="Volunteer Strength" value={org.volunteer_strength ? (Number.isFinite(Number(org.volunteer_strength)) ? Number(org.volunteer_strength).toLocaleString('en-IN') : org.volunteer_strength) : null} />
                         <InfoItem label="Website" value={org.website} />
                         <InfoItem label="Applied On" value={formatDate(org.created_at)} />
                       </dl>
@@ -536,10 +816,20 @@ export default function NgoPortal() {
                       <h3 className="font-display text-base font-bold text-brand-green-dark">Contacts &amp; Leadership</h3>
                       <dl className="grid gap-2.5">
                         <InfoItem label="Organisation Email" value={org.org_email} />
-                        <InfoItem label="Organisation Phone" value={org.org_phone} />
-                        <InfoItem label="Chairperson" value={org.chairperson_name} />
-                        <InfoItem label="Point of Contact" value={[org.poc_name, org.poc_designation, org.poc_phone].filter(Boolean).join(' · ')} />
-                        <InfoItem label="Nodal Person" value={[org.nodal_name, org.nodal_designation, org.nodal_phone].filter(Boolean).join(' · ')} />
+                        <InfoItem label="Organisation Phone" value={formatPhoneDisplay(org.org_phone)} />
+                        {Array.isArray(org.authority_persons) && org.authority_persons.length > 0 ? (
+                          org.authority_persons.map((a, idx) => (
+                            <InfoItem
+                              key={`auth-${idx}`}
+                              label={idx === 0 ? 'Authority Person' : `Authority Person #${idx + 1}`}
+                              value={[a.name, a.designation, formatPhoneDisplay(a.phone), a.email].filter(Boolean).join(' · ')}
+                            />
+                          ))
+                        ) : (
+                          <InfoItem label="Authority Person" value={[org.chairperson_name, org.chairperson_designation, formatPhoneDisplay(org.chairperson_phone)].filter(Boolean).join(' · ')} />
+                        )}
+                        <InfoItem label="Point of Contact" value={[org.poc_name, org.poc_designation, formatPhoneDisplay(org.poc_phone)].filter(Boolean).join(' · ')} />
+                        <InfoItem label="Secondary / Nodal Contact" value={[org.nodal_name, org.nodal_designation, formatPhoneDisplay(org.nodal_phone)].filter(Boolean).join(' · ')} />
                       </dl>
                     </section>
                   </div>
@@ -567,28 +857,6 @@ export default function NgoPortal() {
                     </section>
                   )}
                 </div>
-              )}
-
-              {/* MEMBERSHIP & FEE TAB */}
-              {activeTab === 'membership' && showMembership && (
-                <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-brand-green-tint/80 space-y-4 max-w-xl">
-                  <h2 className="font-display text-lg font-bold text-brand-green-dark">Organisation Membership Fee</h2>
-                  <p className="text-sm text-neutral-700">
-                    Status:{' '}
-                    <strong className={feePaid ? 'text-emerald-700' : feePendingVerify ? 'text-amber-700' : 'text-rose-700'}>
-                      {feePaid ? 'Paid & Verified' : feePendingVerify ? 'Payment Proof Pending Verification' : 'Payment Pending (₹365)'}
-                    </strong>
-                  </p>
-                  {!feePaid && !feePendingVerify && (
-                    <Link
-                      to="/register/payment"
-                      state={{ account: 'organisation', profile: getCurrentUser()?.profile }}
-                      className="btn-register min-h-tap inline-flex items-center px-5 text-sm font-bold"
-                    >
-                      Pay ₹365 Now
-                    </Link>
-                  )}
-                </section>
               )}
             </>
           )}

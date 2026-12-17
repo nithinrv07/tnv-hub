@@ -4,6 +4,8 @@ import AppShell from './components/AppShell.jsx';
 import Landing from './pages/Landing.jsx';
 
 const Register = lazy(() => import('./pages/Register.jsx'));
+const Join = lazy(() => import('./pages/Join.jsx'));
+const SupportingMember = lazy(() => import('./pages/SupportingMember.jsx'));
 const Payment = lazy(() => import('./pages/Payment.jsx'));
 const Login = lazy(() => import('./pages/Login.jsx'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword.jsx'));
@@ -45,7 +47,9 @@ export default function App() {
       {/* Public / Civic Marketing Shell with TopBar, Brand Header & Footer */}
       <Route element={<AppShell />}>
         <Route path="/" element={<Landing />} />
+        <Route path="/join" element={<Join />} />
         <Route path="/join-volunteer" element={<JoinVolunteer />} />
+        <Route path="/supporting-member" element={<SupportingMember />} />
         <Route path="/collaborate-institution" element={<CollaborateInstitution />} />
         <Route path="/register" element={<Register />} />
         <Route path="/register/payment" element={<Payment />} />

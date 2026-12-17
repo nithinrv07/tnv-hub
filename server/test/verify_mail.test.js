@@ -246,9 +246,14 @@ async function httpChecks() {
 
     const ngo = await call('POST', '/api/collab/register', {
       organisation_name: 'Blue Shore Trust', category: 'NGO / Trust',
+      is_registered: 'yes', reg_number: 'TN/2018/99', starting_year: '2018',
       logo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-      org_email: 'office@blueshore.org', org_phone: '9444011111', poc_name: 'S. Anand', poc_designation: 'Secretary', poc_phone: '9444022222',
-      district_name: 'Salem', interests: ['Environment'], proposal: 'Monthly beach and lake clean-up drives with our volunteers.',
+      org_email: 'office@blueshore.org', org_phone: '9444011111',
+      chairperson_name: 'M. Sundar', chairperson_designation: 'Trustee', chairperson_phone: '9444011112', chairperson_email: 'trustee@blueshore.org',
+      poc_name: 'S. Anand', poc_designation: 'Secretary', poc_phone: '9444022222', poc_email: 'anand@blueshore.org',
+      country: 'India', state: 'Tamil Nadu', district_name: 'Salem', city: 'Salem', pincode: '636001', address: '12 Five Roads, Salem',
+      participation_type: 'volunteer',
+      interests: ['Environment'], proposal: 'Monthly beach and lake clean-up drives with our volunteers.',
       email: 'login@blueshore.org', password: 'trust123'
     });
     ok(ngo.status === 201, 'An NGO applies');

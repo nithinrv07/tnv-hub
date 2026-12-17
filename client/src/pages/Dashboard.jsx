@@ -9,6 +9,8 @@ import FieldWorkList from '../components/FieldWorkList.jsx';
 import PortfolioCard from '../components/PortfolioCard.jsx';
 import { getPortfolio, portfolioPath } from '../lib/portfolio.js';
 import BirthdayBanner from '../components/BirthdayBanner.jsx';
+import SupportInquiryBox from '../components/SupportInquiryBox.jsx';
+import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 import {
   getEvents,
   createEvent,
@@ -4176,7 +4178,7 @@ export default function Dashboard() {
                     <strong>Total Contributions Recorded:</strong> ₹{totalAmountPaid} &bull; Next renewal due on or before <strong>{currentValidity}</strong>.
                   </div>
                   <div className="text-neutral-500 text-[0.6875rem]">
-                    All payments eligible for 80G tax exemption &bull; Official receipts verifiable statewide
+                    {ENABLE_80G_TAX_BENEFIT ? 'All payments eligible for 80G tax exemption • Official receipts verifiable statewide' : 'Official Payment Acknowledgment Receipts verifiable statewide'}
                   </div>
                 </div>
               </div>
@@ -4256,7 +4258,11 @@ export default function Dashboard() {
                     </li>
                     <li className="flex items-start gap-2">
                       <span className="text-brand-green font-bold">✓</span>
-                      <span><strong>80G Tax Exemption:</strong> Annual contributions are eligible for income tax benefits under Sec 80G.</span>
+                      <span>
+                        {ENABLE_80G_TAX_BENEFIT
+                          ? <><strong>80G Tax Exemption:</strong> Annual contributions are eligible for income tax benefits under Sec 80G.</>
+                          : <><strong>Payment Acknowledgment Receipt:</strong> Annual Supporting Membership Contributions include an official digital Payment Acknowledgment Receipt.</>}
+                      </span>
                     </li>
                   </ul>
                 </div>
@@ -4648,6 +4654,16 @@ export default function Dashboard() {
           {/* =============================================================== */}
           {activeTab === 'support' && (
             <div className="space-y-6 animate-in fade-in duration-200">
+              <SupportInquiryBox
+                variant="inline"
+                idPrefix="vol-tab-sup"
+                user={profile}
+                referenceOptions={[
+                  ...(profile.tnv_id ? [{ value: profile.tnv_id, label: `Volunteer ID (${profile.tnv_id})` }] : []),
+                  ...paymentHistory.filter(p => p.receipt_no).map(p => ({ value: p.receipt_no, label: `Receipt (${p.receipt_no})` }))
+                ]}
+                onTicketsLoaded={setSupportTickets}
+              />
               {/* Header Card */}
               <div className="rounded-2xl border border-brand-green-tint/80 bg-white p-6 sm:p-8 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-100 pb-5">
@@ -5526,7 +5542,31 @@ export default function Dashboard() {
                   </div>
                 </div>
               </div>
+
+              <SupportInquiryBox
+                variant="inline"
+                idPrefix="vol-overview-sup"
+                user={profile}
+                referenceOptions={[
+                  ...(profile.tnv_id ? [{ value: profile.tnv_id, label: `Volunteer ID (${profile.tnv_id})` }] : []),
+                  ...paymentHistory.filter(p => p.receipt_no).map(p => ({ value: p.receipt_no, label: `Receipt (${p.receipt_no})` }))
+                ]}
+                onTicketsLoaded={setSupportTickets}
+              />
             </div>
+          )}
+
+          {activeTab !== 'overview' && activeTab !== 'support' && (
+            <SupportInquiryBox
+              variant="launcher"
+              idPrefix="vol-sub-sup"
+              user={profile}
+              referenceOptions={[
+                ...(profile.tnv_id ? [{ value: profile.tnv_id, label: `Volunteer ID (${profile.tnv_id})` }] : []),
+                ...paymentHistory.filter(p => p.receipt_no).map(p => ({ value: p.receipt_no, label: `Receipt (${p.receipt_no})` }))
+              ]}
+              onTicketsLoaded={setSupportTickets}
+            />
           )}
         </main>
       </div>
@@ -5755,6 +5795,15 @@ export default function Dashboard() {
 // Payment and verification are tracked separately: verification never waits on payment.
 function VerificationProgress({ profile, isPaid, paymentPending, isApproved, onPay }) {
   const called = profile.call_status && !['Not Called', 'not_called'].includes(profile.call_status);
+  const verStatus = profile.verification_status || (isApproved ? 'verified' : (profile.status === 'rejected' ? 'rejected' : 'unverified'));
+  const payRef = profile.gateway_ref || profile.receipt_no || 'Recorded';
+  const verBadge = verStatus === 'verified'
+    ? { label: 'Verified', cls: 'bg-brand-green-tint text-brand-green-dark' }
+    : verStatus === 'needs_info'
+      ? { label: 'Needs Info', cls: 'bg-orange-100 text-orange-900' }
+      : verStatus === 'rejected'
+        ? { label: 'Rejected', cls: 'bg-rose-100 text-rose-900' }
+        : { label: 'Pending Verification', cls: 'bg-brand-yellow-tint text-amber-900' };
   const steps = [
     { label: 'Registration saved', done: true, note: formatDate(profile.created_at) },
     { label: 'Membership fee', done: isPaid, note: isPaid ? 'Paid' : paymentPending ? 'Awaiting admin approval' : 'Not paid yet', separate: true },
@@ -5766,8 +5815,8 @@ function VerificationProgress({ profile, isPaid, paymentPending, isApproved, onP
     <section className="rounded-2xl border border-brand-green-tint/80 bg-white p-5 sm:p-6 shadow-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
         <h3 className="font-display text-base font-bold text-brand-green-dark">Your verification progress</h3>
-        <span className={`w-fit rounded-full px-3 py-1 text-xs font-bold ${isApproved ? 'bg-brand-green-tint text-brand-green-dark' : 'bg-brand-yellow-tint text-amber-900'}`}>
-          {isApproved ? 'Verified' : 'Under verification'}
+        <span className={`w-fit rounded-full px-3 py-1 text-xs font-bold ${verBadge.cls}`}>
+          {verBadge.label}
         </span>
       </div>
       <ol className="grid gap-3 sm:grid-cols-5">
@@ -5783,9 +5832,21 @@ function VerificationProgress({ profile, isPaid, paymentPending, isApproved, onP
           </li>
         ))}
       </ol>
-      {!isApproved && (
+      {verStatus === 'needs_info' && (
+        <p className="mt-4 rounded-xl border border-orange-200 bg-orange-50 p-3 text-xs text-orange-950">
+          <strong>Action Needed:</strong> {profile.verification_note || 'Our verification team requested additional details. Please contact support or reply via Queries & Support.'}
+        </p>
+      )}
+      {verStatus === 'rejected' && (
+        <p className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-950">
+          <strong>Application Not Approved:</strong> {profile.rejection_reason || profile.verification_note || 'Please reach out via Queries & Support if you need clarification.'}
+        </p>
+      )}
+      {verStatus === 'unverified' && (
         <p className="mt-4 rounded-xl bg-brand-yellow-tint/60 p-3 text-xs text-neutral-800">
-          Our admin team will verify your registration within 72 hours{isPaid ? '' : ', whether or not you have paid'}. Payment and verification are separate steps.
+          {isPaid
+            ? `Payment received (Ref #${payRef}). Verification is in progress and is typically completed the same day.`
+            : 'Our admin team will verify your registration within 48 hours. Payment and verification are separate steps.'}
         </p>
       )}
       {!isPaid && !paymentPending && (

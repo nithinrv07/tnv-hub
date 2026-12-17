@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Spinner from '../Spinner.jsx';
+import { ENABLE_80G_TAX_BENEFIT } from '../../lib/membershipConfig.js';
 import { getRecurringPledges, createRecurringPledge, recordPledgePayment, setPledgeStatus, errorText } from '../../lib/donationService.js';
 import {
   inr, formatDate, todayISO, btn, inputCls, PageHeader, StatGrid, Badge, Notice, Card, Loading, Empty,
@@ -230,7 +231,7 @@ function PaymentForm({ pledge, onClose, onDone }) {
         {error.text && !error.field && <Notice notice={{ tone: 'error', text: error.text }} />}
         <Field label="Amount received (₹)" error={err('amount')}>{id => <input id={id} className={inputCls} inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))} />}</Field>
         <Field label="UTR / bank reference" error={err('reference')} hint="From the trust’s bank statement. Each reference can be used once.">{id => <input id={id} className={`${inputCls} font-mono`} value={reference} maxLength={40} onChange={e => setReference(e.target.value.replace(/\s/g, ''))} />}</Field>
-        <p className="text-xs text-neutral-muted">For an 80G receipt, also record this payment on the Visitor donations page with the same reference.</p>
+        <p className="text-xs text-neutral-muted">For {ENABLE_80G_TAX_BENEFIT ? 'an 80G receipt' : 'a Payment Acknowledgment Receipt'}, also record this payment on the Visitor donations page with the same reference.</p>
       </form>
     </Modal>
   );

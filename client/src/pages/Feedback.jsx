@@ -19,6 +19,7 @@ export default function Feedback() {
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [submittedTicket, setSubmittedTicket] = useState(null);
 
   // Lookup Form State
@@ -29,23 +30,57 @@ export default function Feedback() {
   const [lookupError, setLookupError] = useState('');
   const [lookupResults, setLookupResults] = useState(null);
 
+  const validateFbField = (key, val) => {
+    const clean = String(val || '').trim();
+    if (key === 'name') {
+      if (clean.length < 2 || clean.length > 100) return 'Enter your full name (2–100 characters).';
+      if (!/^[\p{L}.\-' ]+$/u.test(clean) || !/\p{L}/u.test(clean)) return 'Name may only contain letters, spaces, dots, hyphens, and apostrophes.';
+      return '';
+    }
+    if (key === 'mobile') {
+      const digits = clean.replace(/\D/g, '').slice(-10);
+      return /^[6-9]\d{9}$/.test(digits) ? '' : 'Enter a valid 10-digit Indian mobile number starting with 6–9.';
+    }
+    if (key === 'email') {
+      return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean.toLowerCase()) ? '' : 'Enter a valid email address.';
+    }
+    if (key === 'subject') {
+      return clean.length >= 3 && clean.length <= 150 ? '' : 'Subject must be 3–150 characters.';
+    }
+    if (key === 'message') {
+      return clean.length >= 10 && clean.length <= 2000 ? '' : 'Message must be 10–2000 characters.';
+    }
+    return '';
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitError('');
     setSubmittedTicket(null);
 
-    const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
-    if (cleanMobile.length !== 10) {
-      setSubmitError('Please enter a valid 10-digit mobile number.');
+    const nextErrors = {
+      name: validateFbField('name', name),
+      mobile: validateFbField('mobile', mobile),
+      email: validateFbField('email', email),
+      subject: validateFbField('subject', subject),
+      message: validateFbField('message', message)
+    };
+    setFieldErrors(nextErrors);
+    const firstErr = ['name', 'mobile', 'email', 'subject', 'message'].find(k => nextErrors[k]);
+    if (firstErr) {
+      setSubmitError(nextErrors[firstErr]);
+      document.getElementById(`fb-${firstErr}`)?.focus();
       return;
     }
 
+    const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
+
     setSubmitting(true);
     const res = await submitVisitorQuery({
-      name: name.trim(),
+      name: name.trim().replace(/\s+/g, ' '),
       mobile: cleanMobile,
-      email: email.trim(),
-      subject: subject.trim(),
+      email: email.trim().toLowerCase(),
+      subject: subject.trim().replace(/\s+/g, ' '),
       message: message.trim()
     });
     setSubmitting(false);
@@ -62,6 +97,7 @@ export default function Feedback() {
     setEmail('');
     setSubject('');
     setMessage('');
+    setFieldErrors({});
   };
 
   const handleLookup = async (e) => {
@@ -70,8 +106,8 @@ export default function Feedback() {
     setLookupResults(null);
 
     const cleanMobile = lookupMobile.replace(/\D/g, '').slice(-10);
-    if (!lookupTicket.trim() && (!lookupName.trim() || cleanMobile.length !== 10)) {
-      setLookupError('Please enter both your Name and 10-digit Mobile Number, or enter your Reference Ticket Code.');
+    if (!lookupTicket.trim() && (!lookupName.trim() || !/^[6-9]\d{9}$/.test(cleanMobile))) {
+      setLookupError('Please enter both your Name and valid 10-digit Mobile Number, or enter your Reference Ticket Code.');
       return;
     }
 
@@ -176,7 +212,7 @@ export default function Feedback() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} noValidate className="space-y-5">
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <label htmlFor="fb-name" className="block text-sm font-semibold text-neutral-800">
@@ -187,10 +223,14 @@ export default function Feedback() {
                     type="text"
                     required
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => { setName(e.target.value); if (fieldErrors.name) setFieldErrors(p => ({ ...p, name: '' })); }}
+                    onBlur={() => setFieldErrors(p => ({ ...p, name: validateFbField('name', name) }))}
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    aria-describedby={fieldErrors.name ? 'fb-name-error' : undefined}
                     placeholder="e.g. S. Karthikeyan"
-                    className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:border-brand-green focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-green"
+                    className={`mt-1.5 w-full rounded-xl border bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:bg-white focus:outline-none focus:ring-1 ${fieldErrors.name ? 'border-status-no-answer focus:ring-status-no-answer' : 'border-neutral-300 focus:border-brand-green focus:ring-brand-green'}`}
                   />
+                  {fieldErrors.name && <p id="fb-name-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldErrors.name}</p>}
                 </div>
 
                 <div>
@@ -200,13 +240,18 @@ export default function Feedback() {
                   <input
                     id="fb-mobile"
                     type="tel"
+                    inputMode="numeric"
                     required
                     maxLength={10}
                     value={mobile}
-                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, ''))}
+                    onChange={(e) => { setMobile(e.target.value.replace(/\D/g, '')); if (fieldErrors.mobile) setFieldErrors(p => ({ ...p, mobile: '' })); }}
+                    onBlur={() => setFieldErrors(p => ({ ...p, mobile: validateFbField('mobile', mobile) }))}
+                    aria-invalid={Boolean(fieldErrors.mobile)}
+                    aria-describedby={fieldErrors.mobile ? 'fb-mobile-error' : undefined}
                     placeholder="10-digit mobile number"
-                    className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:border-brand-green focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-green"
+                    className={`mt-1.5 w-full rounded-xl border bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:bg-white focus:outline-none focus:ring-1 ${fieldErrors.mobile ? 'border-status-no-answer focus:ring-status-no-answer' : 'border-neutral-300 focus:border-brand-green focus:ring-brand-green'}`}
                   />
+                  {fieldErrors.mobile && <p id="fb-mobile-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldErrors.mobile}</p>}
                 </div>
               </div>
 
@@ -220,10 +265,14 @@ export default function Feedback() {
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => { setEmail(e.target.value); if (fieldErrors.email) setFieldErrors(p => ({ ...p, email: '' })); }}
+                    onBlur={() => setFieldErrors(p => ({ ...p, email: validateFbField('email', email) }))}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'fb-email-error' : undefined}
                     placeholder="you@example.com"
-                    className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:border-brand-green focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-green"
+                    className={`mt-1.5 w-full rounded-xl border bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:bg-white focus:outline-none focus:ring-1 ${fieldErrors.email ? 'border-status-no-answer focus:ring-status-no-answer' : 'border-neutral-300 focus:border-brand-green focus:ring-brand-green'}`}
                   />
+                  {fieldErrors.email && <p id="fb-email-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldErrors.email}</p>}
                 </div>
 
                 <div>
@@ -234,11 +283,16 @@ export default function Feedback() {
                     id="fb-subject"
                     type="text"
                     required
+                    maxLength={150}
                     value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
+                    onChange={(e) => { setSubject(e.target.value); if (fieldErrors.subject) setFieldErrors(p => ({ ...p, subject: '' })); }}
+                    onBlur={() => setFieldErrors(p => ({ ...p, subject: validateFbField('subject', subject) }))}
+                    aria-invalid={Boolean(fieldErrors.subject)}
+                    aria-describedby={fieldErrors.subject ? 'fb-subject-error' : undefined}
                     placeholder="e.g. Question about volunteering drives"
-                    className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:border-brand-green focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-green"
+                    className={`mt-1.5 w-full rounded-xl border bg-neutral-50/50 px-4 py-2.5 text-sm text-neutral-900 transition-colors focus:bg-white focus:outline-none focus:ring-1 ${fieldErrors.subject ? 'border-status-no-answer focus:ring-status-no-answer' : 'border-neutral-300 focus:border-brand-green focus:ring-brand-green'}`}
                   />
+                  {fieldErrors.subject && <p id="fb-subject-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldErrors.subject}</p>}
                 </div>
               </div>
 
@@ -250,11 +304,16 @@ export default function Feedback() {
                   id="fb-message"
                   required
                   rows={4}
+                  maxLength={2000}
                   value={message}
-                  onChange={(e) => setMessage(e.target.value)}
+                  onChange={(e) => { setMessage(e.target.value); if (fieldErrors.message) setFieldErrors(p => ({ ...p, message: '' })); }}
+                  onBlur={() => setFieldErrors(p => ({ ...p, message: validateFbField('message', message) }))}
+                  aria-invalid={Boolean(fieldErrors.message)}
+                  aria-describedby={fieldErrors.message ? 'fb-message-error' : undefined}
                   placeholder="Please describe your enquiry in detail so our team can provide a precise response..."
-                  className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-neutral-50/50 p-4 text-sm text-neutral-900 transition-colors focus:border-brand-green focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-green"
+                  className={`mt-1.5 w-full rounded-xl border bg-neutral-50/50 p-4 text-sm text-neutral-900 transition-colors focus:bg-white focus:outline-none focus:ring-1 ${fieldErrors.message ? 'border-status-no-answer focus:ring-status-no-answer' : 'border-neutral-300 focus:border-brand-green focus:ring-brand-green'}`}
                 />
+                {fieldErrors.message && <p id="fb-message-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldErrors.message}</p>}
               </div>
 
               <div className="flex items-center justify-end pt-2">

@@ -4,6 +4,7 @@
 
 const { fillCard } = require('./birthdayCards');
 const { qrDataUri, qrPngBuffer } = require('../lib/qr');
+const ORG = require('../data/org');
 
 const BRAND = { green: '#14532D', greenMid: '#166534', yellow: '#FACC15', tint: '#ECFDF5', ink: '#1F2937', muted: '#6B7280' };
 
@@ -85,68 +86,103 @@ ${portfolio_path ? `<p style="margin:0;font-size:14px">Your portfolio: <a href="
   return { subject, html, text };
 }
 
-// ---- Donation verified: 80G receipt ----
+// ---- Donation verified: receipt ----
 function donationReceipt({ donor_name, amount, receipt_no, campaign_title, receipt_url, verify_url }) {
   const amt = Number(amount || 0).toLocaleString('en-IN');
-  const subject = `Your 80G receipt ${receipt_no} – thank you for your gift`;
+  const has80G = Boolean(ORG.ENABLE_80G_TAX_BENEFIT);
+  const subject = has80G
+    ? `Your 80G receipt ${receipt_no} – thank you for your gift`
+    : `Your payment acknowledgment receipt ${receipt_no} – thank you for your gift`;
   const html = layout({
-    preheader: `We have received your donation of ₹${amt}. Your 80G receipt is ready.`,
+    preheader: `We have received your contribution of ₹${amt}. Your ${has80G ? '80G receipt' : 'payment acknowledgment receipt'} is ready.`,
     body: `<h1 style="margin:0 0 12px;font-size:22px;color:${BRAND.green}">Thank you, ${esc(firstName(donor_name))}</h1>
-<p style="margin:0 0 12px">We have received your donation of <strong>₹${esc(amt)}</strong>${campaign_title ? ` for <strong>${esc(campaign_title)}</strong>` : ''}. Your receipt number is <strong>${esc(receipt_no)}</strong>.</p>
-<p style="margin:0 0 12px">The receipt can be used to claim a deduction under Section 80G of the Income Tax Act. Keep it with your tax records.</p>
-${button(receipt_url, 'Download 80G receipt')}
+<p style="margin:0 0 12px">We have received your contribution of <strong>₹${esc(amt)}</strong>${campaign_title ? ` for <strong>${esc(campaign_title)}</strong>` : ''}. Your receipt number is <strong>${esc(receipt_no)}</strong>.</p>
+${has80G ? '<p style="margin:0 0 12px">The receipt can be used to claim a deduction under Section 80G of the Income Tax Act. Keep it with your tax records.</p>' : '<p style="margin:0 0 12px">Please keep this Payment Acknowledgment Receipt for your records.</p>'}
+${button(receipt_url, has80G ? 'Download 80G receipt' : 'Download Payment Acknowledgment Receipt')}
 <p style="margin:0;font-size:13px;color:${BRAND.muted}">Anyone can check this receipt is genuine at <a href="${esc(verify_url)}" style="color:${BRAND.green}">${esc(verify_url)}</a>.</p>`,
     footerNote: 'Please keep this email: the download link above is personal to you.'
   });
   const text = `Thank you, ${firstName(donor_name)}.
 
-We have received your donation of ₹${amt}${campaign_title ? ` for ${campaign_title}` : ''}. Receipt number: ${receipt_no}.
+We have received your contribution of ₹${amt}${campaign_title ? ` for ${campaign_title}` : ''}. Receipt number: ${receipt_no}.
 
-Download your 80G receipt: ${receipt_url}
+Download your ${has80G ? '80G receipt' : 'Payment Acknowledgment Receipt'}: ${receipt_url}
 Check the receipt: ${verify_url}`;
   return { subject, html, text };
 }
 
 // ---- Membership payment verified ----
-function paymentVerified({ full_name, receipt_no, amount = 365 }) {
+function paymentVerified({ full_name, receipt_no, amount = 365, tree_dedication = null }) {
   const subject = `Payment received – receipt ${receipt_no || ''}`.trim();
   const receiptUrl = receipt_no ? portalUrl(`/api/receipts/${encodeURIComponent(receipt_no)}.pdf`) : portalUrl('/dashboard');
+  const honoree = tree_dedication && tree_dedication.honoree_name
+    ? tree_dedication.honoree_name
+    : full_name;
+  const treeLine = tree_dedication
+    ? `A tree will be planted in their name (${honoree}).`
+    : 'A tree will be planted in your name.';
   const html = layout({
-    preheader: `We have verified your ₹${amount} membership payment.`,
+    preheader: `We have verified your ₹${amount} Annual Supporting Membership Contribution.`,
     body: `<h1 style="margin:0 0 12px;font-size:22px;color:${BRAND.green}">Thank you, ${esc(firstName(full_name))}</h1>
-<p style="margin:0 0 12px">We have verified your <strong>₹${esc(amount)}</strong> membership payment.${receipt_no ? ` Your receipt number is <strong>${esc(receipt_no)}</strong>.` : ''}</p>
-${button(receiptUrl, 'Download receipt')}`
+<p style="margin:0 0 12px">We have verified your <strong>₹${esc(amount)}</strong> Annual Supporting Membership Contribution.${receipt_no ? ` Your Payment Acknowledgment Receipt number is <strong>${esc(receipt_no)}</strong>.` : ''}</p>
+<p style="margin:0 0 12px">${esc(treeLine)} Membership terms and payment acknowledgment details are included with your portal record.</p>
+${button(receiptUrl, 'Download Payment Acknowledgment Receipt')}`
   });
-  const text = `Thank you, ${firstName(full_name)}.\n\nWe have verified your ₹${amount} membership payment.${receipt_no ? ` Receipt: ${receipt_no}` : ''}\n\nDownload: ${receiptUrl}`;
+  const text = `Thank you, ${firstName(full_name)}.\n\nWe have verified your ₹${amount} Annual Supporting Membership Contribution.${receipt_no ? ` Payment Acknowledgment Receipt: ${receipt_no}` : ''}\n${treeLine}\n\nDownload: ${receiptUrl}`;
   return { subject, html, text };
 }
 
 // ---- Organisation application received / decided ----
-function ngoReceived({ organisation_name, poc_name }) {
-  const subject = `Application received – ${organisation_name}`;
+function ngoReceived({ organisation_name, poc_name, org_code }) {
+  const subject = `Application received – ${organisation_name}${org_code ? ` (${org_code})` : ''}`;
   const html = layout({
     preheader: 'We have received your collaboration application.',
     body: `<h1 style="margin:0 0 12px;font-size:22px;color:${BRAND.green}">Thank you, ${esc(organisation_name)}</h1>
-<p style="margin:0 0 12px">We have received your application to partner with Tamil Nadu Volunteers. Our team reviews every application within 72 hours and will call ${esc(poc_name || 'your point of contact')}.</p>
+${org_code ? `<p style="margin:0 0 12px;font-size:13px;color:#374151">Organisation ID: <strong>${esc(org_code)}</strong></p>` : ''}
+<p style="margin:0 0 12px">We have received your application to partner with Tamil Nadu Volunteers. Our team reviews every application within 72 hours and will contact ${esc(poc_name || 'your point of contact')}.</p>
 ${button(portalUrl('/ngo'), 'Open your organisation portal')}`
   });
-  const text = `Thank you, ${organisation_name}.\n\nWe have received your application. Our team reviews every application within 72 hours and will call ${poc_name || 'your point of contact'}.\n\nPortal: ${portalUrl('/ngo')}`;
+  const text = `Thank you, ${organisation_name}.${org_code ? `\nOrganisation ID: ${org_code}` : ''}\n\nWe have received your application. Our team reviews every application within 72 hours and will contact ${poc_name || 'your point of contact'}.\n\nPortal: ${portalUrl('/ngo')}`;
   return { subject, html, text };
 }
 
-function ngoDecision({ organisation_name, decision, remarks }) {
+function ngoDecision({ organisation_name, org_code, decision, remarks }) {
   const ok = decision === 'approved';
   const subject = ok ? `Welcome aboard, ${organisation_name}!` : `Update on your application – ${organisation_name}`;
   const html = layout({
     preheader: ok ? 'Your organisation is now a TNV collaboration partner.' : 'An update on your collaboration application.',
     body: `<h1 style="margin:0 0 12px;font-size:22px;color:${BRAND.green}">${ok ? 'Your application is approved' : 'Your application was not approved'}</h1>
+${org_code ? `<p style="margin:0 0 10px;font-size:13px;color:#374151">Organisation ID: <strong>${esc(org_code)}</strong></p>` : ''}
 <p style="margin:0 0 12px">${ok
-  ? `${esc(organisation_name)} is now a Tamil Nadu Volunteers collaboration partner. Volunteers can choose your organisation when they register, and you can see them in your portal.`
+  ? `${esc(organisation_name)} is now a Tamil Nadu Volunteers collaboration partner. Your official Collaboration Letter is ready in the Partner Portal.`
   : `Thank you for your interest in partnering with Tamil Nadu Volunteers. We are unable to approve the application for ${esc(organisation_name)} at this time.`}</p>
 ${remarks ? `<p style="margin:0 0 12px;padding:12px;background:#F9FAFB;border-radius:6px"><strong>Note from TNV:</strong> ${esc(remarks)}</p>` : ''}
 ${button(portalUrl('/ngo'), 'Open your organisation portal')}`
   });
-  const text = `${ok ? 'Your application is approved' : 'Your application was not approved'}\n\n${organisation_name}${remarks ? `\n\nNote from TNV: ${remarks}` : ''}\n\nPortal: ${portalUrl('/ngo')}`;
+  const text = `${ok ? 'Your application is approved' : 'Your application was not approved'}\n\n${organisation_name}${org_code ? ` (${org_code})` : ''}${remarks ? `\n\nNote from TNV: ${remarks}` : ''}\n\nPortal: ${portalUrl('/ngo')}`;
+  return { subject, html, text };
+}
+
+function collaborationLetter({ organisation_name, org_code, reference_id, status_label, location, is_verified, issued_at }) {
+  const subject = is_verified
+    ? `Partner of Tamil Nadu Volunteers — Collaboration Letter (${org_code})`
+    : `Provisional Collaboration Acknowledgment — ${organisation_name} (${org_code})`;
+  const html = layout({
+    preheader: `Collaboration Letter for ${organisation_name} (${org_code}).`,
+    body: `<h1 style="margin:0 0 12px;font-size:22px;color:${BRAND.green}">Partner of Tamil Nadu Volunteers</h1>
+<p style="margin:0 0 14px">${is_verified
+  ? `Your official Collaboration Letter recognising <strong>${esc(organisation_name)}</strong> as a Verified Partner is enclosed below.`
+  : `This is a provisional acknowledgment for <strong>${esc(organisation_name)}</strong> while TNV completes partner verification.`}</p>
+<table role="presentation" width="100%" style="background:#F8FAF9;border:1px solid #D1FAE5;border-radius:8px;padding:12px;margin:0 0 16px;font-size:13px">
+<tr><td style="padding:4px 8px;color:#6B7280">Organisation ID</td><td style="padding:4px 8px;font-weight:700">${esc(org_code)}</td></tr>
+<tr><td style="padding:4px 8px;color:#6B7280">Verification Status</td><td style="padding:4px 8px;font-weight:700">${esc(status_label)}</td></tr>
+<tr><td style="padding:4px 8px;color:#6B7280">Reference ID</td><td style="padding:4px 8px">${esc(reference_id)}</td></tr>
+${location ? `<tr><td style="padding:4px 8px;color:#6B7280">Location</td><td style="padding:4px 8px">${esc(location)}</td></tr>` : ''}
+${issued_at ? `<tr><td style="padding:4px 8px;color:#6B7280">Issued On</td><td style="padding:4px 8px">${esc(new Date(issued_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }))}</td></tr>` : ''}
+</table>
+${button(portalUrl('/ngo'), 'Open Collaboration Letter in Portal')}`
+  });
+  const text = `Partner of Tamil Nadu Volunteers\n\nOrganisation: ${organisation_name}\nOrganisation ID: ${org_code}\nStatus: ${status_label}\nReference: ${reference_id}\n${location ? `Location: ${location}\n` : ''}\nPortal: ${portalUrl('/ngo')}`;
   return { subject, html, text };
 }
 
@@ -524,6 +560,7 @@ module.exports = {
   donationReceipt,
   ngoReceived,
   ngoDecision,
+  collaborationLetter,
   broadcast,
   birthday,
   visitorQueryConfirmation,

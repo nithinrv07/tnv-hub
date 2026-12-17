@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getMyDonations, getCampaigns } from '../lib/donationService.js';
 import { TRUST } from '../data/site.js';
+import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 
 // Member dashboard > Donations: the member's own donations as the trust has
 // recorded them. Receipts appear once a donation is confirmed with the bank.
@@ -43,7 +44,7 @@ export default function VolunteerDonationLedger() {
           <div>
             <h2 className="font-display text-lg font-bold text-neutral-ink">Your donations</h2>
             <p className="mt-1 max-w-xl text-sm leading-relaxed text-neutral-600">
-              Donations made with your registered phone number or email. Each one is confirmed with the bank before the 80G receipt is issued.
+              Donations made with your registered phone number or email. Each one is confirmed with the bank before the {ENABLE_80G_TAX_BENEFIT ? '80G receipt' : 'payment acknowledgment receipt'} is issued.
             </p>
           </div>
           <Link to="/donate" className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg bg-brand-green px-4 text-sm font-semibold text-white transition-colors hover:bg-brand-green-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2">
@@ -55,11 +56,13 @@ export default function VolunteerDonationLedger() {
             <dt className="text-[0.8125rem] font-semibold text-neutral-600">Given (confirmed)</dt>
             <dd className="mt-2 font-display text-2xl font-bold tabular-nums text-neutral-ink">{inr(total)}</dd>
           </div>
-          <div className="rounded-lg border border-neutral-200 p-3.5">
-            <dt className="text-[0.8125rem] font-semibold text-neutral-600">Deductible under 80G</dt>
-            <dd className="mt-2 font-display text-2xl font-bold tabular-nums text-neutral-ink">{inr(patron?.tax_exempt_amount || 0)}</dd>
-            <dd className="mt-1 text-xs text-neutral-500">50% of confirmed donations</dd>
-          </div>
+          {ENABLE_80G_TAX_BENEFIT && (
+            <div className="rounded-lg border border-neutral-200 p-3.5">
+              <dt className="text-[0.8125rem] font-semibold text-neutral-600">Deductible under 80G</dt>
+              <dd className="mt-2 font-display text-2xl font-bold tabular-nums text-neutral-ink">{inr(patron?.tax_exempt_amount || 0)}</dd>
+              <dd className="mt-1 text-xs text-neutral-500">50% of confirmed donations</dd>
+            </div>
+          )}
           <div className="col-span-2 rounded-lg border border-neutral-200 p-3.5 sm:col-span-1">
             <dt className="text-[0.8125rem] font-semibold text-neutral-600">Being confirmed</dt>
             <dd className="mt-2 font-display text-2xl font-bold tabular-nums text-neutral-ink">{pending.length}</dd>
@@ -71,7 +74,10 @@ export default function VolunteerDonationLedger() {
       <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
         <div className="flex flex-col gap-1 border-b border-neutral-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="font-display text-base font-bold text-neutral-ink">Receipts</h3>
-          <p className="text-xs text-neutral-500">{TRUST.name} · 80G registration <span className="font-mono">{TRUST.reg80G}</span></p>
+          <p className="text-xs text-neutral-500">
+            {TRUST.name}
+            {ENABLE_80G_TAX_BENEFIT && TRUST.reg80G ? <> · 80G registration <span className="font-mono">{TRUST.reg80G}</span></> : null}
+          </p>
         </div>
         {state.loading ? (
           <div className="flex items-center justify-center gap-2 py-12 text-sm text-neutral-500" aria-busy="true">

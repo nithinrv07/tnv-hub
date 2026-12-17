@@ -7,10 +7,28 @@ export default function ForgotPassword() {
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const [fieldError, setFieldError] = useState('');
+
+  const validateIdentifier = val => {
+    const trimmed = val.trim();
+    if (!trimmed) return 'Enter your registered username or email address.';
+    if (trimmed.includes('@') && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+      return 'Enter a valid email address.';
+    }
+    if (!trimmed.includes('@') && trimmed.length < 3) {
+      return 'Username must be at least 3 characters.';
+    }
+    return '';
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!identifier.trim()) return;
+    const msg = validateIdentifier(identifier);
+    setFieldError(msg);
+    if (msg) {
+      document.getElementById('identifier')?.focus();
+      return;
+    }
 
     setLoading(true);
     setError('');
@@ -64,9 +82,9 @@ export default function ForgotPassword() {
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} noValidate className="space-y-5">
               {error && (
-                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">
+                <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">
                   {error}
                 </div>
               )}
@@ -80,9 +98,16 @@ export default function ForgotPassword() {
                   type="text"
                   required
                   value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 focus:ring-2 focus:ring-brand-green focus:border-brand-green text-sm"
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    if (fieldError) setFieldError('');
+                  }}
+                  onBlur={() => setFieldError(validateIdentifier(identifier))}
+                  aria-invalid={Boolean(fieldError)}
+                  aria-describedby={fieldError ? 'identifier-error' : undefined}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border focus:ring-2 text-sm ${fieldError ? 'border-status-no-answer focus:ring-status-no-answer/40' : 'border-neutral-300 focus:ring-brand-green focus:border-brand-green'}`}
                 />
+                {fieldError && <p id="identifier-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldError}</p>}
               </div>
 
               <button

@@ -17,25 +17,37 @@ const crypto = require('crypto');
 const { membershipPeriod } = require('../lib/membership');
 const mailTemplates = require('../mail/templates');
 const { CHENNAI_DISTRICT_ID, CHENNAI_ZONES, validateZoneWard } = require('../data/chennaiZones');
+const { EMAIL_RE, validateCollabRegistration } = require('../lib/collabValidation');
+const { normalizeVerificationStatus } = require('../lib/verificationQueue');
+const ORG = require('../data/org');
+const {
+  nextOrgCode,
+  ensureOrgCodes,
+  collaborationLetterMeta,
+  validateRosterQuery,
+  validatePartnerActivity,
+  validatePartnerRequest
+} = require('../lib/partnerValidation');
 
 const KEYS = {
   collab: 'sync_collab',
   extras: 'sync_member_extras',
   access: 'sync_admin_access',
   messages: 'sync_messages',
-  attendance: 'sync_event_attendance'
+  attendance: 'sync_event_attendance',
+  orgActivities: 'sync_org_activities',
+  orgRequests: 'sync_org_requests'
 };
 
 const ADMIN_ROLES = ['master_admin', 'dept_admin'];
 // Admin modules the Master Admin can hand out
 const ADMIN_MODULES = ['members', 'collab', 'payments', 'birthdays', 'messages', 'calls', 'events', 'tasks', 'certificates', 'donations', 'questions'];
 const PROGRAMMES = ['food', 'tree'];
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^[6-9]\d{9}$/;
 const NGO_TOKEN_PREFIX = 'tnvngo.';
 const NGO_TOKEN_TTL_MS = 7 * 24 * 3600 * 1000;
 
-function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles, secretKey, events, tasks, certificates, districts = [], notify = async () => {}, latestPaidAt = async () => null }) {
+function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles, secretKey, events, tasks, certificates, districts = [], notify = async () => {}, latestPaidAt = async () => null, generateCollaborationLetterPdf = null }) {
   // ---------------------------------------------------------------------------
   // Storage helpers
   // ---------------------------------------------------------------------------
@@ -129,24 +141,46 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
 
   const isNgoToken = token => typeof token === 'string' && token.startsWith(NGO_TOKEN_PREFIX);
 
+  async function loadCollabList() {
+    const list = await loadList(KEYS.collab);
+    if (ensureOrgCodes(list)) {
+      try { await saveList(KEYS.collab, list); } catch (_e) {}
+    }
+    return list;
+  }
+
   // What an NGO (or an admin) may see of an application: never the password hash
   function publicOrg(item) {
     if (!item) return null;
     const { password_hash: _, ...rest } = item;
-    return rest;
+    const verified = Boolean(rest.status === 'approved' && rest.is_verified !== false);
+    return {
+      ...rest,
+      org_code: rest.org_code || '',
+      referral_code: rest.referral_code || rest.org_code || '',
+      is_verified: verified,
+      collaboration_letter_status: verified ? 'verified' : 'pending_verification',
+      contact_access_granted: Boolean(rest.contact_access_granted)
+    };
   }
 
   function ngoProfile(item) {
+    const verified = Boolean(item.status === 'approved' && item.is_verified !== false);
     return {
       id: item.id,
+      org_code: item.org_code || '',
+      referral_code: item.referral_code || item.org_code || '',
       role: 'ngo',
       username: item.email,
       email: item.email,
       full_name: item.organisation_name,
       organisation_name: item.organisation_name,
       status: item.status || 'pending',
+      is_verified: verified,
+      collaboration_letter_status: verified ? 'verified' : 'pending_verification',
       district_name: item.district_name,
       participation_type: item.participation_type || 'membership',
+      contact_access_granted: Boolean(item.contact_access_granted),
       logo: item.logo || null,
       created_at: item.created_at
     };
@@ -155,7 +189,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
   async function ngoUserFromToken(token) {
     const data = readNgoToken(token);
     if (!data) return null;
-    const list = await loadList(KEYS.collab);
+    const list = await loadCollabList();
     const item = list.find(x => x.id === data.id);
     return item ? ngoProfile(item) : null;
   }
@@ -176,7 +210,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
   async function tryNgoLogin(identifier, password) {
     const email = str(identifier).toLowerCase();
     if (!EMAIL_RE.test(email)) return null;
-    const list = await loadList(KEYS.collab);
+    const list = await loadCollabList();
     const item = list.find(x => (x.email || '').toLowerCase() === email);
     if (!item) return null;
     if (!verifyPassword(password, item.password_hash)) return { error: 'Invalid email or password.', status: 401 };
@@ -204,8 +238,9 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       if (problem) return problem;
     }
     if (body.ngo_id) {
-      const list = await loadList(KEYS.collab);
-      const ngo = list.find(x => x.id === body.ngo_id && x.status !== 'rejected');
+      const list = await loadCollabList();
+      const key = String(body.ngo_id).trim();
+      const ngo = list.find(x => (x.id === key || (x.org_code && x.org_code.toUpperCase() === key.toUpperCase())) && x.status !== 'rejected');
       if (!ngo) return { field: 'organization_name', error: 'That organisation is no longer registered. Type its name instead.' };
     }
     return null;
@@ -262,8 +297,9 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       record.ward = Number(body.ward) || null;
     }
     if (body.ngo_id) {
-      const list = await loadList(KEYS.collab);
-      const ngo = list.find(x => x.id === body.ngo_id);
+      const list = await loadCollabList();
+      const key = String(body.ngo_id).trim();
+      const ngo = list.find(x => x.id === key || (x.org_code && x.org_code.toUpperCase() === key.toUpperCase()));
       if (ngo) {
         record.ngo_id = ngo.id;
         record.ngo_name = ngo.organisation_name;
@@ -720,138 +756,36 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     try {
       // ---- Public: Institution / NGO / Organisation registration ----
       if (method === 'POST' && pathname === '/api/collab/register') {
-        const body = await readJson(req);
-        const cleanContact = (c = {}) => ({
-          name: str(c.name),
-          designation: str(c.designation),
-          phone: str(c.phone).replace(/[\s-()]/g, ''),
-          email: str(c.email).toLowerCase()
-        });
-        const cleanContactList = arr => (Array.isArray(arr) ? arr : [])
-          .map(cleanContact)
-          .filter(c => c.name || c.designation || c.phone || c.email)
-          .slice(0, 5);
+        const body = await readJson(req, 7 * 1024 * 1024);
+        const result = validateCollabRegistration(body, districts);
+        if (!result.ok) return fail(400, result.error, { field: result.field });
 
-        const isRegistered = str(body.is_registered).toLowerCase();
-        const startYearNum = body.starting_year ? parseInt(body.starting_year, 10) : null;
-        const currentYear = new Date().getFullYear();
-        const validStartYear = Number.isInteger(startYearNum) && startYearNum >= 1800 && startYearNum <= currentYear ? startYearNum : null;
-        const yearsRunning = validStartYear !== null
-          ? (body.years_running !== undefined && body.years_running !== '' ? Number(body.years_running) : Math.max(0, currentYear - validStartYear))
-          : null;
-
-        const residency = ['tamil_nadu', 'india', 'abroad'].includes(body.residency) ? body.residency : 'tamil_nadu';
-        const districtIdNum = body.district_id ? parseInt(body.district_id, 10) : null;
-        const matchedDistrict = districtIdNum ? districts.find(d => d.id === districtIdNum) : null;
-        const resolvedDistrictName = str(body.district_name) || (matchedDistrict ? matchedDistrict.name : '');
-
-        const nodalSource = (body.nodal_person && typeof body.nodal_person === 'object')
-          ? body.nodal_person
-          : {
-              name: body.nodal_name,
-              designation: body.nodal_designation,
-              phone: body.nodal_phone,
-              email: body.nodal_email
-            };
-        const nodalPerson = cleanContact(nodalSource);
-        const additionalPocs = cleanContactList(body.additional_pocs);
-        const additionalNodalPersons = cleanContactList(body.additional_nodal_persons);
-
-        const org = {
-          organisation_name: str(body.organisation_name),
-          category: str(body.category),
-          is_registered: isRegistered || '',
-          reg_number: isRegistered === 'no' ? '' : str(body.reg_number),
-          starting_year: validStartYear,
-          years_running: yearsRunning,
-          website: str(body.website),
-          org_email: str(body.org_email).toLowerCase(),
-          org_phone: str(body.org_phone).replace(/[\s-()]/g, ''),
-          chairperson_name: str(body.chairperson_name),
-          chairperson_phone: str(body.chairperson_phone).replace(/[\s-()]/g, ''),
-          chairperson_email: str(body.chairperson_email).toLowerCase(),
-          poc_name: str(body.poc_name),
-          poc_designation: str(body.poc_designation),
-          poc_phone: str(body.poc_phone).replace(/[\s-()]/g, ''),
-          poc_email: str(body.poc_email).toLowerCase(),
-          additional_pocs: additionalPocs,
-          nodal_person: (nodalPerson.name || nodalPerson.designation || nodalPerson.phone || nodalPerson.email) ? nodalPerson : null,
-          nodal_name: nodalPerson.name,
-          nodal_designation: nodalPerson.designation,
-          nodal_phone: nodalPerson.phone,
-          nodal_email: nodalPerson.email,
-          additional_nodal_persons: additionalNodalPersons,
-          residency,
-          country: str(body.country) || 'India',
-          nationality: str(body.nationality),
-          state: str(body.state),
-          home_district: str(body.home_district),
-          district_id: districtIdNum,
-          district_name: resolvedDistrictName,
-          assembly_constituency: residency === 'tamil_nadu' ? str(body.assembly_constituency) : '',
-          panchayat: residency === 'tamil_nadu' ? str(body.panchayat) : '',
-          city: str(body.city),
-          pincode: str(body.pincode),
-          address: str(body.address),
-          volunteer_strength: str(body.volunteer_strength),
-          participation_type: body.participation_type === 'volunteer' ? 'volunteer' : 'membership',
-          interests: Array.isArray(body.interests) ? body.interests.map(str).filter(Boolean).slice(0, 30) : [],
-          proposal: str(body.proposal),
-          // The organisation email is the sign-in email, and it cannot be changed later
-          email: str(body.org_email).toLowerCase()
-        };
-        const logo = typeof body.logo === 'string' ? body.logo : '';
-
-        const checks = [
-          [!org.organisation_name, 'organisation_name', 'Enter the organisation name.'],
-          [!/^data:image\/(png|jpe?g|webp);base64,/.test(logo), 'logo', 'Upload your organisation logo.'],
-          [logo.length > 400 * 1024, 'logo', 'The logo is too large. Use an image under 300 KB.'],
-          [isRegistered === 'yes' && !org.reg_number, 'reg_number', 'Enter the registration number.'],
-          [!EMAIL_RE.test(org.org_email), 'org_email', 'Enter the organisation email address.'],
-          [!PHONE_RE.test(org.org_phone), 'org_phone', 'Enter the organisation phone number (10 digits).'],
-          [org.chairperson_phone && !PHONE_RE.test(org.chairperson_phone), 'chairperson_phone', 'Enter a 10-digit chairperson mobile number.'],
-          [org.chairperson_email && !EMAIL_RE.test(org.chairperson_email), 'chairperson_email', 'Enter a valid chairperson email address.'],
-          [!org.poc_name, 'poc_name', 'Enter the point of contact’s name.'],
-          [!org.poc_designation, 'poc_designation', 'Enter the point of contact’s designation.'],
-          [!PHONE_RE.test(org.poc_phone), 'poc_phone', 'Enter the point of contact’s mobile number (10 digits).'],
-          [org.poc_email && !EMAIL_RE.test(org.poc_email), 'poc_email', 'Enter a valid email for the point of contact.'],
-          [nodalPerson.phone && !PHONE_RE.test(nodalPerson.phone), 'nodal_phone', 'Enter a 10-digit mobile number for the nodal person.'],
-          [nodalPerson.email && !EMAIL_RE.test(nodalPerson.email), 'nodal_email', 'Enter a valid email for the nodal person.'],
-          [!org.district_name, 'district_name', 'Choose a district.'],
-          [org.interests.length === 0, 'interests', 'Choose at least one area of collaboration.'],
-          [org.proposal.length < 20, 'proposal', 'Describe your proposed initiative in a few sentences.'],
-          [!EMAIL_RE.test(org.email), 'org_email', 'Enter the organisation email address.'],
-          [typeof body.password !== 'string' || body.password.length < 6, 'password', 'Password must be at least 6 characters.']
-        ];
-        const bad = checks.find(([cond]) => cond);
-        if (bad) return fail(400, bad[2], { field: bad[1] });
-
-        if (org.district_name.toLowerCase() === 'chennai' && (!body.residency || residency === 'tamil_nadu')) {
-          const problem = validateZoneWard(body.zone, body.ward);
-          if (problem) return fail(400, problem.error, { field: problem.field });
-          const zone = CHENNAI_ZONES.find(z => z.no === Number(body.zone));
-          org.zone = zone.no;
-          org.zone_name = zone.name;
-          org.ward = Number(body.ward);
-        }
-
-        const list = await loadList(KEYS.collab);
+        const { org, logo } = result;
+        const list = await loadCollabList();
         if (list.some(x => (x.email || '').toLowerCase() === org.email) || (await emailTakenByMember(org.email))) {
           return fail(409, 'An account already uses this organisation email. Sign in instead, or contact us.', { field: 'org_email' });
         }
 
+        const createdAt = new Date().toISOString();
+        const orgCode = nextOrgCode(list, createdAt);
         const item = {
           id: `org_${crypto.randomUUID().slice(0, 12)}`,
+          org_code: orgCode,
+          referral_code: orgCode,
           ...org,
           logo,
           password_hash: hashPassword(body.password),
           status: 'pending',
+          is_verified: false,
+          collaboration_letter_status: 'pending_verification',
+          collaboration_letter_issued_at: null,
+          contact_access_granted: false,
           remarks: '',
-          created_at: new Date().toISOString()
+          created_at: createdAt
         };
         list.unshift(item);
         await saveList(KEYS.collab, list);
-        await notify({ to: org.email, toName: org.poc_name, ...mailTemplates.ngoReceived(org), kind: 'ngo', meta: { org_id: item.id } });
+        await notify({ to: org.email, toName: org.poc_name, ...mailTemplates.ngoReceived({ ...org, org_code: orgCode }), kind: 'ngo', meta: { org_id: item.id, org_code: orgCode } });
 
         return sendJson(res, 201, {
           ok: true,
@@ -864,14 +798,16 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       // ---- Public: search registered organisations (individual registration dropdown) ----
       if (method === 'GET' && pathname === '/api/collab/search') {
         const q = str(query.q).toLowerCase();
-        const list = await loadList(KEYS.collab);
+        const list = await loadCollabList();
         const results = list
           .filter(x => x.status !== 'rejected')
-          .filter(x => !q || (x.organisation_name || '').toLowerCase().includes(q))
+          .filter(x => !q || (x.organisation_name || '').toLowerCase().includes(q) || (x.org_code || '').toLowerCase().includes(q))
           .sort((a, b) => (a.organisation_name || '').localeCompare(b.organisation_name || ''))
           .slice(0, 15)
           .map(x => ({
             id: x.id,
+            org_code: x.org_code || '',
+            is_verified: Boolean(x.status === 'approved' && x.is_verified !== false),
             organisation_name: x.organisation_name,
             district_id: x.district_id || null,
             district_name: x.district_name || '',
@@ -940,8 +876,13 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       // ---- Public: an approved institution/NGO portfolio ----
       if (method === 'GET' && pathname.startsWith('/api/ngo-portfolio/')) {
         const key = decodeURIComponent(pathname.slice('/api/ngo-portfolio/'.length)).trim();
-        const list = await loadList(KEYS.collab);
-        const item = list.find(x => x.id === key || key.endsWith(`-${x.id}`) || key.endsWith(x.id));
+        const list = await loadCollabList();
+        const item = list.find(x =>
+          x.id === key ||
+          (x.org_code && key.toUpperCase() === x.org_code.toUpperCase()) ||
+          key.endsWith(`-${x.id}`) ||
+          key.endsWith(x.id)
+        );
         if (!item || item.status !== 'approved') {
           return fail(404, 'No public portfolio was found for this institution.'), true;
         }
@@ -971,6 +912,8 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
           ok: true,
           portfolio: {
             id: org.id,
+            org_code: org.org_code,
+            is_verified: Boolean(org.is_verified),
             organisation_name: org.organisation_name,
             org_type: org.category || org.org_type || 'Institution / NGO',
             is_registered: org.is_registered || null,
@@ -980,6 +923,10 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
             website: org.website || null,
             logo: org.logo || org.logo_path || null,
             chairperson_name: org.chairperson_name || null,
+            chairperson_designation: org.chairperson_designation || null,
+            authority_persons: Array.isArray(org.authority_persons)
+              ? org.authority_persons.map(a => ({ name: a.name, designation: a.designation }))
+              : [],
             poc_name: org.poc_name || null,
             poc_designation: org.poc_designation || null,
             nodal_name: org.nodal_name || null,
@@ -1038,17 +985,19 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
         }
       }
 
-      // ---- NGO portal: the organisation's own application and its linked members ----
-      if (method === 'GET' && pathname === '/api/ngo/me') {
+      async function requirePartnerAuth() {
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
         const data = readNgoToken(token);
-        if (!data) return fail(401, 'Please sign in again.'), true;
-        const list = await loadList(KEYS.collab);
+        if (!data) return { ok: false, status: 401, error: 'Please sign in again.' };
+        const list = await loadCollabList();
         const item = list.find(x => x.id === data.id);
-        if (!item) return fail(404, 'Organisation not found.'), true;
+        if (!item) return { ok: false, status: 404, error: 'Organisation not found.' };
+        return { ok: true, org: item, list };
+      }
 
+      async function loadOrgVolunteerData(org) {
         const extras = await loadMap(KEYS.extras);
-        const memberIds = Object.keys(extras).filter(id => extras[id] && extras[id].ngo_id === item.id);
+        const memberIds = Object.keys(extras).filter(id => extras[id] && extras[id].ngo_id === org.id);
         let profiles = [];
         if (memberIds.length) {
           if (supabaseBridge.isConfigured()) {
@@ -1062,7 +1011,8 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
         const allTasks = tasks ? tasks.list() : [];
         const allEvents = events ? events.list() : [];
         const allRegs = events ? events.registrations() : [];
-        const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        const todayIst = todayIST();
+        const contactAccessGranted = Boolean(org.contact_access_granted);
 
         const members = profiles.map(p => {
           const taskPts = allTasks
@@ -1082,6 +1032,14 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
             const attended = Boolean(r.checked_in || r.status === 'ATTENDED' || (Array.isArray(r.attendees) && r.attendees.some(a => a && (a.checked_in || a.checked_out))));
             return sum + (isCompleted && attended ? (e.points !== undefined ? Math.max(0, Number(e.points) || 0) : 50) : 0);
           }, 0);
+          // Strict allowlist serializer: strips phone, email, and all payment/ID fields unless admin explicitly granted contact access
+          const verStatus = normalizeVerificationStatus(p);
+          const badgeMap = {
+            verified: 'Verified',
+            needs_info: 'Needs Info',
+            rejected: 'Rejected',
+            unverified: 'Pending Verification'
+          };
           return {
             id: p.id,
             full_name: p.full_name,
@@ -1089,13 +1047,250 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
             wing_name: p.wing_to_join || p.wing_name || null,
             department: p.department || null,
             status: p.status || 'pending',
+            verification_status: verStatus,
+            verification_badge: badgeMap[verStatus] || 'Pending Verification',
+            is_supporting_member: Boolean(p.membership_paid || p.payment_status === 'paid' || p.membership_tier === 'supporting_member'),
             tnv_id: p.tnv_id || null,
             photo_path: p.photo_path || null,
             points: taskPts + evtPts,
-            created_at: p.created_at || null
+            created_at: p.created_at || null,
+            ...(contactAccessGranted ? { phone: p.phone || null, email: p.email || null } : {})
           };
         });
-        return sendJson(res, 200, { ok: true, organisation: publicOrg(item), members }), true;
+        return { members, memberIds: new Set(profiles.map(p => p.id)), contactAccessGranted };
+      }
+
+      // ---- NGO portal: the organisation's own application and its linked members ----
+      if (method === 'GET' && (pathname === '/api/ngo/me' || pathname === '/api/ngo/volunteers')) {
+        const auth = await requirePartnerAuth();
+        if (!auth.ok) return fail(auth.status, auth.error), true;
+        const item = auth.org;
+
+        const rosterFilter = validateRosterQuery(query);
+        if (!rosterFilter.ok) return fail(400, rosterFilter.error, { field: rosterFilter.field }), true;
+
+        const [{ members, contactAccessGranted }, allActivities, allRequests] = await Promise.all([
+          loadOrgVolunteerData(item),
+          loadList(KEYS.orgActivities),
+          loadList(KEYS.orgRequests)
+        ]);
+
+        const q = rosterFilter.search.toLowerCase();
+        const filteredMembers = members.filter(m => {
+          if (rosterFilter.status === 'active' && m.status !== 'approved') return false;
+          if (rosterFilter.status === 'pending' && m.status === 'approved') return false;
+          if (rosterFilter.wing !== 'all' && m.wing_name !== rosterFilter.wing) return false;
+          if (!q) return true;
+          return [m.full_name, m.tnv_id, m.district_name, m.wing_name, m.department]
+            .some(v => v && String(v).toLowerCase().includes(q));
+        }).sort((a, b) => {
+          if (rosterFilter.sort === 'points') return (Number(b.points) || 0) - (Number(a.points) || 0);
+          if (rosterFilter.sort === 'name') return String(a.full_name || '').localeCompare(String(b.full_name || ''));
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+        });
+
+        const orgActivities = allActivities.filter(a => a && a.org_id === item.id);
+        const orgRequests = allRequests.filter(r => r && r.org_id === item.id);
+        const letter = collaborationLetterMeta(item, { enable80g: ORG.ENABLE_80G_TAX_BENEFIT });
+
+        return sendJson(res, 200, {
+          ok: true,
+          organisation: publicOrg(item),
+          members: filteredMembers,
+          total_members: members.length,
+          contact_access_granted: contactAccessGranted,
+          collaboration_letter: letter,
+          referral: {
+            org_code: item.org_code,
+            join_path: `/register?type=individual&org=${encodeURIComponent(item.org_code || item.id)}`
+          },
+          summary: {
+            total_volunteers: members.length,
+            active_volunteers: members.filter(m => m.status === 'approved').length,
+            upcoming_activities: orgActivities.filter(a => !['Completed', 'Cancelled'].includes(a.status)).slice(0, 5),
+            pending_requests_count: orgRequests.filter(r => r.status === 'Pending' || r.status === 'Needs Info').length
+          }
+        }), true;
+      }
+
+      // ---- NGO portal: Collaboration Letter JSON, PDF & Email dispatch ----
+      if (method === 'GET' && pathname === '/api/ngo/collaboration-letter') {
+        const auth = await requirePartnerAuth();
+        if (!auth.ok) return fail(auth.status, auth.error), true;
+        return sendJson(res, 200, {
+          ok: true,
+          letter: collaborationLetterMeta(auth.org, { enable80g: ORG.ENABLE_80G_TAX_BENEFIT })
+        }), true;
+      }
+
+      if (method === 'GET' && pathname === '/api/ngo/collaboration-letter/pdf') {
+        const auth = await requirePartnerAuth();
+        if (!auth.ok) return fail(auth.status, auth.error), true;
+        if (!generateCollaborationLetterPdf) return fail(501, 'PDF generator unavailable.'), true;
+        const letter = collaborationLetterMeta(auth.org, { enable80g: ORG.ENABLE_80G_TAX_BENEFIT });
+        const pdfBuf = generateCollaborationLetterPdf(letter);
+        res.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="TNV-Collaboration-Letter-${(auth.org.org_code || auth.org.id).replace(/[^A-Za-z0-9_-]/g, '')}.pdf"`,
+          'Content-Length': pdfBuf.length
+        });
+        res.end(pdfBuf);
+        return true;
+      }
+
+      if (method === 'POST' && pathname === '/api/ngo/collaboration-letter/email') {
+        const auth = await requirePartnerAuth();
+        if (!auth.ok) return fail(auth.status, auth.error), true;
+        const item = auth.org;
+        const to = item.org_email || item.email;
+        if (!to) return fail(400, 'No organisation email on file.'), true;
+        const letter = collaborationLetterMeta(item, { enable80g: ORG.ENABLE_80G_TAX_BENEFIT });
+        await notify({
+          to,
+          toName: item.poc_name || item.organisation_name,
+          ...mailTemplates.collaborationLetter(letter),
+          kind: 'ngo_letter',
+          meta: { org_id: item.id, org_code: item.org_code }
+        });
+        return sendJson(res, 200, { ok: true, message: `Collaboration letter emailed to ${to}.` }), true;
+      }
+
+      // ---- NGO portal: Org-scoped Tasks & Events ----
+      if (pathname === '/api/ngo/activities' || pathname.startsWith('/api/ngo/activities/')) {
+        const auth = await requirePartnerAuth();
+        if (!auth.ok) return fail(auth.status, auth.error), true;
+        const org = auth.org;
+        const activityId = pathname.startsWith('/api/ngo/activities/') ? decodeURIComponent(pathname.slice('/api/ngo/activities/'.length)).trim() : null;
+        const list = await loadList(KEYS.orgActivities);
+
+        if (method === 'GET' && !activityId) {
+          const mine = list
+            .filter(a => a && a.org_id === org.id)
+            .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+          return sendJson(res, 200, { ok: true, activities: mine }), true;
+        }
+
+        if (method === 'POST' && !activityId) {
+          const body = await readJson(req);
+          const { memberIds } = await loadOrgVolunteerData(org);
+          const check = validatePartnerActivity(body, { isNew: true, linkedMemberIds: memberIds, districts });
+          if (!check.ok) return fail(400, check.error, { field: check.field }), true;
+
+          const now = new Date().toISOString();
+          const record = {
+            id: `orgact_${crypto.randomUUID().slice(0, 12)}`,
+            org_id: org.id,
+            org_code: org.org_code,
+            organisation_name: org.organisation_name,
+            ...check.activity,
+            moderation_notes: '',
+            created_at: now,
+            updated_at: now
+          };
+          list.unshift(record);
+          await saveList(KEYS.orgActivities, list);
+          return sendJson(res, 201, { ok: true, activity: record }), true;
+        }
+
+        if ((method === 'PATCH' || method === 'PUT') && activityId) {
+          const idx = list.findIndex(a => a && a.id === activityId);
+          if (idx === -1) return fail(404, 'Activity not found.'), true;
+          const existing = list[idx];
+          if (existing.org_id !== org.id) {
+            return fail(403, 'You do not have permission to modify another organisation’s activity.'), true;
+          }
+          const body = await readJson(req);
+          // Quick status-only cancel/complete transition if requested without full form resend
+          if (body.status && Object.keys(body).every(k => k === 'status' || k === 'org_id')) {
+            if (!['Draft', 'Pending Review', 'Cancelled', 'Completed'].includes(body.status)) {
+              return fail(400, 'Invalid status transition for partner.', { field: 'status' }), true;
+            }
+            const updated = { ...existing, status: body.status, updated_at: new Date().toISOString() };
+            list[idx] = updated;
+            await saveList(KEYS.orgActivities, list);
+            return sendJson(res, 200, { ok: true, activity: updated }), true;
+          }
+
+          const { memberIds } = await loadOrgVolunteerData(org);
+          const check = validatePartnerActivity(body, {
+            isNew: false,
+            linkedMemberIds: memberIds,
+            districts,
+            existingStatus: existing.status
+          });
+          if (!check.ok) return fail(400, check.error, { field: check.field }), true;
+
+          const updated = {
+            ...existing,
+            ...check.activity,
+            id: existing.id,
+            org_id: existing.org_id,
+            org_code: existing.org_code,
+            organisation_name: existing.organisation_name,
+            updated_at: new Date().toISOString()
+          };
+          list[idx] = updated;
+          await saveList(KEYS.orgActivities, list);
+          return sendJson(res, 200, { ok: true, activity: updated }), true;
+        }
+
+        if (method === 'DELETE' && activityId) {
+          const existing = list.find(a => a && a.id === activityId);
+          if (!existing) return fail(404, 'Activity not found.'), true;
+          if (existing.org_id !== org.id) {
+            return fail(403, 'You do not have permission to delete another organisation’s activity.'), true;
+          }
+          const next = list.filter(a => a.id !== activityId);
+          await saveList(KEYS.orgActivities, next);
+          return sendJson(res, 200, { ok: true }), true;
+        }
+      }
+
+      // ---- NGO portal: Requests to TNV ----
+      if (pathname === '/api/ngo/requests') {
+        const auth = await requirePartnerAuth();
+        if (!auth.ok) return fail(auth.status, auth.error), true;
+        const org = auth.org;
+        const list = await loadList(KEYS.orgRequests);
+
+        if (method === 'GET') {
+          const mine = list
+            .filter(r => r && r.org_id === org.id)
+            .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+          return sendJson(res, 200, { ok: true, requests: mine }), true;
+        }
+
+        if (method === 'POST') {
+          const body = await readJson(req, 7 * 1024 * 1024);
+          const [{ memberIds }, allActivities] = await Promise.all([
+            loadOrgVolunteerData(org),
+            loadList(KEYS.orgActivities)
+          ]);
+          const ownedRefIds = new Set([org.id, org.org_code].filter(Boolean));
+          memberIds.forEach(id => ownedRefIds.add(id));
+          allActivities.filter(a => a && a.org_id === org.id).forEach(a => ownedRefIds.add(a.id));
+
+          const check = validatePartnerRequest(body, { ownedRefIds });
+          if (!check.ok) return fail(check.status || 400, check.error, { field: check.field }), true;
+
+          const now = new Date().toISOString();
+          const record = {
+            id: `orgreq_${crypto.randomUUID().slice(0, 12)}`,
+            org_id: org.id,
+            org_code: org.org_code,
+            organisation_name: org.organisation_name,
+            ...check.request,
+            status: 'Pending',
+            admin_notes: '',
+            reviewed_by: null,
+            reviewed_at: null,
+            created_at: now,
+            updated_at: now
+          };
+          list.unshift(record);
+          await saveList(KEYS.orgRequests, list);
+          return sendJson(res, 201, { ok: true, request: record }), true;
+        }
       }
 
       // Everything below needs a signed-in admin
@@ -1108,7 +1303,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
 
         // ---- Collaboration applications ----
         if (method === 'GET' && pathname === '/api/admin/collab') {
-          const [list, extras] = await Promise.all([loadList(KEYS.collab), loadMap(KEYS.extras)]);
+          const [list, extras] = await Promise.all([loadCollabList(), loadMap(KEYS.extras)]);
           const counts = {};
           Object.values(extras).forEach(e => { if (e && e.ngo_id) counts[e.ngo_id] = (counts[e.ngo_id] || 0) + 1; });
           return sendJson(res, 200, { ok: true, applications: list.map(x => ({ ...publicOrg(x), member_count: counts[x.id] || 0 })) }), true;
@@ -1119,18 +1314,104 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
           if (!['approved', 'rejected', 'pending'].includes(body.decision)) return fail(400, 'Choose approve or reject.'), true;
           const remarks = str(body.remarks);
           if (body.decision === 'rejected' && !remarks) return fail(400, 'Add a remark explaining why the application is rejected.'), true;
-          const list = await loadList(KEYS.collab);
+          const list = await loadCollabList();
           const item = list.find(x => x.id === body.id);
           if (!item) return fail(404, 'Application not found.'), true;
+          const now = new Date().toISOString();
           item.status = body.decision;
           item.remarks = remarks;
-          item.decided_at = new Date().toISOString();
+          item.decided_at = now;
           item.decided_by = user.full_name || user.username || 'Admin';
+          if (body.decision === 'approved') {
+            item.is_verified = true;
+            item.collaboration_letter_status = 'verified';
+            item.collaboration_letter_issued_at = item.collaboration_letter_issued_at || now;
+          } else {
+            item.is_verified = false;
+            item.collaboration_letter_status = 'pending_verification';
+          }
           await saveList(KEYS.collab, list);
           if (body.decision !== 'pending') {
-            await notify({ to: item.email || item.org_email, toName: item.poc_name, ...mailTemplates.ngoDecision({ organisation_name: item.organisation_name, decision: item.status, remarks }), kind: 'ngo', meta: { org_id: item.id, decision: item.status } });
+            await notify({ to: item.email || item.org_email, toName: item.poc_name, ...mailTemplates.ngoDecision({ organisation_name: item.organisation_name, org_code: item.org_code, decision: item.status, remarks }), kind: 'ngo', meta: { org_id: item.id, org_code: item.org_code, decision: item.status } });
           }
           return sendJson(res, 200, { ok: true, application: publicOrg(item) }), true;
+        }
+
+        // ---- Admin: explicitly verify/unverify Partner & Collaboration Letter ----
+        if (method === 'POST' && pathname === '/api/admin/collab/verify') {
+          const body = await readJson(req);
+          const list = await loadCollabList();
+          const item = list.find(x => x.id === body.id);
+          if (!item) return fail(404, 'Organisation not found.'), true;
+          const verified = Boolean(body.is_verified);
+          if (verified && item.status !== 'approved') {
+            return fail(400, 'Approve the organisation application before verifying the Collaboration Letter.'), true;
+          }
+          const now = new Date().toISOString();
+          item.is_verified = verified;
+          item.collaboration_letter_status = verified ? 'verified' : 'pending_verification';
+          if (verified) item.collaboration_letter_issued_at = item.collaboration_letter_issued_at || now;
+          await saveList(KEYS.collab, list);
+          return sendJson(res, 200, { ok: true, application: publicOrg(item) }), true;
+        }
+
+        // ---- Admin: Partner Requests to TNV review & Contact Access grants ----
+        if (method === 'GET' && pathname === '/api/admin/collab-requests') {
+          const requests = await loadList(KEYS.orgRequests);
+          return sendJson(res, 200, { ok: true, requests }), true;
+        }
+
+        if (method === 'POST' && pathname === '/api/admin/collab-requests/decision') {
+          const body = await readJson(req);
+          if (!['Pending', 'Approved', 'Rejected', 'Needs Info'].includes(body.status)) {
+            return fail(400, 'Invalid request status.'), true;
+          }
+          const adminNotes = str(body.admin_notes).slice(0, 1000);
+          if (['Rejected', 'Needs Info'].includes(body.status) && !adminNotes) {
+            return fail(400, 'Add an admin note explaining what is needed or why it was rejected.'), true;
+          }
+          const list = await loadList(KEYS.orgRequests);
+          const item = list.find(r => r && r.id === body.id);
+          if (!item) return fail(404, 'Partner request not found.'), true;
+          const now = new Date().toISOString();
+          item.status = body.status;
+          item.admin_notes = adminNotes;
+          item.reviewed_by = user.full_name || user.username || 'Admin';
+          item.reviewed_at = now;
+          item.updated_at = now;
+          await saveList(KEYS.orgRequests, list);
+
+          if (item.request_type === 'Volunteer Contact Access') {
+            const collabs = await loadCollabList();
+            const org = collabs.find(c => c.id === item.org_id);
+            if (org) {
+              org.contact_access_granted = body.status === 'Approved';
+              await saveList(KEYS.collab, collabs);
+            }
+          }
+          return sendJson(res, 200, { ok: true, request: item }), true;
+        }
+
+        // ---- Admin: Partner Tasks & Events moderation ----
+        if (method === 'GET' && pathname === '/api/admin/collab-activities') {
+          const activities = await loadList(KEYS.orgActivities);
+          return sendJson(res, 200, { ok: true, activities }), true;
+        }
+
+        if (method === 'POST' && pathname === '/api/admin/collab-activities/decision') {
+          const body = await readJson(req);
+          if (!['Draft', 'Pending Review', 'Published', 'Completed', 'Cancelled'].includes(body.status)) {
+            return fail(400, 'Invalid activity status.'), true;
+          }
+          const list = await loadList(KEYS.orgActivities);
+          const item = list.find(a => a && a.id === body.id);
+          if (!item) return fail(404, 'Partner activity not found.'), true;
+          item.status = body.status;
+          item.moderation_notes = str(body.moderation_notes).slice(0, 500);
+          item.reviewed_by = user.full_name || user.username || 'Admin';
+          item.updated_at = new Date().toISOString();
+          await saveList(KEYS.orgActivities, list);
+          return sendJson(res, 200, { ok: true, activity: item }), true;
         }
 
         // ---- What the signed-in admin may see ----

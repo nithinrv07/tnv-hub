@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import Logo from './Logo.jsx';
 import { CONTACT, POLICY_LINKS } from '../data/site.js';
+import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 import { formatPhone } from '../lib/format.js';
 
 const linkClass = 'flex min-h-tap items-center hover:text-white';
@@ -13,7 +14,7 @@ export default function Footer() {
           <Logo inverted />
           <p className="mt-4 max-w-sm text-sm leading-relaxed">
             A government-recognised, registered social welfare organisation with 10,000+ volunteers
-            across all 38 districts of Tamil Nadu. 80G and CSR approved (CSR00064088).
+            across all 38 districts of Tamil Nadu. {ENABLE_80G_TAX_BENEFIT ? '80G and ' : ''}CSR approved (CSR00064088).
           </p>
         </div>
         <nav aria-label="Footer">
@@ -22,7 +23,7 @@ export default function Footer() {
             <li><Link className={linkClass} to="/register">Register as Volunteer</Link></li>
             <li><Link className={linkClass} to="/campaigns">Crowdfunding Campaigns</Link></li>
             <li><Link className={linkClass} to="/donate">Donate</Link></li>
-            <li><Link className={linkClass} to="/verify/donation">Verify 80G Receipt</Link></li>
+            <li><Link className={linkClass} to="/verify/donation">{ENABLE_80G_TAX_BENEFIT ? 'Verify 80G Receipt' : 'Verify Receipt'}</Link></li>
             <li><Link className={linkClass} to="/login">Log in</Link></li>
             <li><Link className={linkClass} to="/#join">How joining works</Link></li>
           </ul>

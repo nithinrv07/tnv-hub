@@ -86,10 +86,21 @@ export default function InstitutionPortfolio() {
 
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
-                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
-                  Verified TNV Partner
-                </span>
+                {org.is_verified ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
+                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                    Verified TNV Partner
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-bold text-neutral-700 ring-1 ring-neutral-200">
+                    TNV Partner
+                  </span>
+                )}
+                {org.org_code && (
+                  <span className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-brand-green-dark ring-1 ring-brand-green/25">
+                    {org.org_code}
+                  </span>
+                )}
                 {org.org_type && (
                   <span className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-neutral-700 ring-1 ring-neutral-200">
                     {org.org_type}
@@ -142,7 +153,7 @@ export default function InstitutionPortfolio() {
               </div>
               {org.volunteer_strength && (
                 <div className="rounded-xl bg-white px-4 py-2.5 text-center ring-1 ring-neutral-200">
-                  <div className="font-display text-lg font-extrabold text-neutral-ink">{org.volunteer_strength}</div>
+                  <div className="font-display text-lg font-extrabold text-neutral-ink">{Number.isFinite(Number(org.volunteer_strength)) ? Number(org.volunteer_strength).toLocaleString('en-IN') : org.volunteer_strength}</div>
                   <div className="text-[0.625rem] font-bold uppercase tracking-wider text-neutral-500">Org Strength</div>
                 </div>
               )}
@@ -181,11 +192,12 @@ export default function InstitutionPortfolio() {
           <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-200 space-y-3">
             <h2 className="font-display text-base font-bold text-brand-green-dark">Organisation &amp; Registration</h2>
             <dl className="grid gap-2.5">
+              <DetailRow label="Organisation ID" value={org.org_code} />
               <DetailRow label="Category" value={org.org_type} />
               <DetailRow label="Registered Body" value={org.is_registered === 'yes' ? 'Yes' : org.is_registered === 'no' ? 'No' : null} />
               <DetailRow label="Registration Number" value={org.reg_number} />
               <DetailRow label="Year Established" value={org.starting_year} />
-              <DetailRow label="Volunteer Strength" value={org.volunteer_strength} />
+              <DetailRow label="Volunteer Strength" value={Number.isFinite(Number(org.volunteer_strength)) ? Number(org.volunteer_strength).toLocaleString('en-IN') : org.volunteer_strength} />
             </dl>
           </section>
 
@@ -204,9 +216,19 @@ export default function InstitutionPortfolio() {
           <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-200 space-y-3">
             <h2 className="font-display text-base font-bold text-brand-green-dark">Leadership &amp; Contacts</h2>
             <dl className="grid gap-2.5">
-              <DetailRow label="Chairperson" value={org.chairperson_name} />
+              {Array.isArray(org.authority_persons) && org.authority_persons.length > 0 ? (
+                org.authority_persons.map((a, idx) => (
+                  <DetailRow
+                    key={`auth-${idx}`}
+                    label={idx === 0 ? 'Authority Person' : `Authority Person #${idx + 1}`}
+                    value={[a.name, a.designation].filter(Boolean).join(' · ')}
+                  />
+                ))
+              ) : (
+                <DetailRow label="Authority Person" value={[org.chairperson_name, org.chairperson_designation].filter(Boolean).join(' · ')} />
+              )}
               <DetailRow label="Point of Contact" value={[org.poc_name, org.poc_designation].filter(Boolean).join(' · ')} />
-              <DetailRow label="Nodal Person" value={[org.nodal_name, org.nodal_designation].filter(Boolean).join(' · ')} />
+              <DetailRow label="Secondary / Nodal Contact" value={[org.nodal_name, org.nodal_designation].filter(Boolean).join(' · ')} />
             </dl>
           </section>
         </div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Spinner from '../Spinner.jsx';
 import { getInKindDonations, createInKindDonation, updateInKindDonation, errorText } from '../../lib/donationService.js';
 import { TRUST } from '../../data/site.js';
+import { ENABLE_80G_TAX_BENEFIT } from '../../lib/membershipConfig.js';
 import {
   inr, formatDate, formatDateTime, todayISO, btn, inputCls, PageHeader, StatGrid, Badge, Notice, Card, Loading, Empty,
   Tabs, SearchBox, Field, Modal, SubmitButton, downloadCsv, TABLE
@@ -61,7 +62,7 @@ export default function AdminInKindDonations() {
     <section className="space-y-5">
       <PageHeader
         title="In-kind and material gifts"
-        description="Goods given instead of money. Record each gift when it arrives, give the donor the acknowledgement, and mark where it went. Gifts in kind are not eligible for 80G, so the acknowledgement is not a tax receipt."
+        description={`Goods given instead of money. Record each gift when it arrives, give the donor the acknowledgement, and mark where it went.${ENABLE_80G_TAX_BENEFIT ? ' Gifts in kind are not eligible for 80G, so the acknowledgement is not a tax receipt.' : ''}`}
         actions={(
           <>
             <button type="button" className={btn.primary} onClick={() => setModal({ kind: 'new' })}>Record a gift</button>
@@ -259,7 +260,7 @@ ${d.estimated_valuation ? `<tr><td>Value stated by the donor</td><td>${esc(inr(d
 </table>
 <p>Thank you for your generosity.</p>
 <div class="sign"><div>Authorised signatory<br>${esc(TRUST.name)}</div></div>
-<div class="note">This acknowledges a gift of goods. Under the Income Tax Act, only donations of money qualify for deduction under Section 80G, so this document is not a tax receipt.</div>
+<div class="note">${ENABLE_80G_TAX_BENEFIT ? 'This acknowledges a gift of goods. Under the Income Tax Act, only donations of money qualify for deduction under Section 80G, so this document is not a tax receipt.' : 'This acknowledges a gift of goods received by Tamil Nadu Volunteers. It is a material contribution acknowledgment and not a tax-exemption receipt.'}</div>
 </div><script>window.onload = () => setTimeout(() => window.print(), 300);<\/script></body></html>`);
   w.document.close();
 }

@@ -1,23 +1,36 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import Spinner from '../Spinner.jsx';
-import { getAdminSupportTickets, replyAdminSupportTicket } from '../../lib/supportService.js';
+import SupportInquiryBox from '../SupportInquiryBox.jsx';
+import { getCurrentUser } from '../../lib/authService.js';
+import {
+  downloadSupportAttachment,
+  getAdminSupportTickets,
+  replyAdminSupportTicket,
+  replyUnifiedSupportTicket
+} from '../../lib/supportService.js';
+import { INQUIRY_TYPES, TICKET_STATUSES, normalizeTicketStatus } from '../../lib/supportValidation.js';
+import { sanitizeMultiLine } from '../../lib/collabValidation.js';
 import { portfolioPath } from '../../lib/portfolio.js';
 
 export default function AdminSupportDesk() {
+  const currentUser = getCurrentUser();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tickets, setTickets] = useState([]);
-  const [metrics, setMetrics] = useState({ total: 0, new: 0, in_progress: 0, resolved: 0 });
+  const [metrics, setMetrics] = useState({ total: 0, new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 });
   const [toastNotice, setToastNotice] = useState('');
+  const [showInternalBox, setShowInternalBox] = useState(false);
 
-  // Segregated Views: 'visitors' | 'members'
-  const [activeTab, setActiveTab] = useState('visitors');
+  // Segregated + Unified Views: 'all' | 'visitors' | 'members'
+  const [activeTab, setActiveTab] = useState('all');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [roleFilter, setRoleFilter] = useState('all');
 
   // Review & Reply Modal State
   const [activeTicket, setActiveTicket] = useState(null);
-  const [modalStatus, setModalStatus] = useState('resolved');
+  const [modalStatus, setModalStatus] = useState('Resolved');
   const [adminReplyText, setAdminReplyText] = useState('');
   const [sendEmailCheckbox, setSendEmailCheckbox] = useState(true);
   const [savingReply, setSavingReply] = useState(false);
@@ -43,7 +56,8 @@ export default function AdminSupportDesk() {
 
   const openReviewModal = (ticket) => {
     setActiveTicket(ticket);
-    setModalStatus(ticket.status === 'new' ? 'resolved' : ticket.status);
+    const currentDisp = ticket.display_status || normalizeTicketStatus(ticket.status);
+    setModalStatus(currentDisp === 'Open' ? 'Resolved' : currentDisp);
     setAdminReplyText(ticket.admin_reply || '');
     setSendEmailCheckbox(true);
     setReplySuccessMsg('');
@@ -58,16 +72,28 @@ export default function AdminSupportDesk() {
 
   const handleSaveReply = async (sendEmail = false) => {
     if (!activeTicket) return;
+    const cleanReply = sanitizeMultiLine(adminReplyText);
+    if ((modalStatus === 'Resolved' || modalStatus === 'Closed') && (cleanReply.length < 5 || cleanReply.length > 1000)) {
+      setReplyErrorMsg('Enter an official resolution note (5–1,000 characters) when marking a ticket Resolved or Closed.');
+      return;
+    }
+
     setSavingReply(true);
     setReplyErrorMsg('');
 
-    const res = await replyAdminSupportTicket({
-      id: activeTicket.id,
-      ticket_number: activeTicket.ticket_number,
-      status: modalStatus,
-      admin_reply: adminReplyText.trim(),
-      send_email: sendEmail
-    });
+    const res = activeTicket.type === 'support_inquiry'
+      ? await replyUnifiedSupportTicket(activeTicket.id || activeTicket.ticket_number, {
+          status: modalStatus,
+          admin_reply: cleanReply,
+          send_email: sendEmail
+        })
+      : await replyAdminSupportTicket({
+          id: activeTicket.id,
+          ticket_number: activeTicket.ticket_number,
+          status: modalStatus === 'Open' ? 'new' : modalStatus === 'In Progress' ? 'in_progress' : modalStatus === 'Resolved' ? 'resolved' : modalStatus,
+          admin_reply: cleanReply,
+          send_email: sendEmail
+        });
     setSavingReply(false);
 
     if (!res.ok) {
@@ -78,7 +104,6 @@ export default function AdminSupportDesk() {
     const ticketCode = activeTicket.ticket_number;
     const isVisitor = activeTicket.type === 'visitor_query';
 
-    // Requirement: clicking submit on any panel should close that panel immediately
     closeReviewModal();
 
     setToastNotice(
@@ -87,35 +112,34 @@ export default function AdminSupportDesk() {
         : `Ticket ${ticketCode} updated to ${modalStatus}.`
     );
 
-    // Refresh tickets in background
     loadData();
     setTimeout(() => {
       setToastNotice('');
     }, 4500);
   };
 
-  // Segregated list filtering
   const visitorTickets = useMemo(() => tickets.filter(t => t.type === 'visitor_query'), [tickets]);
-  const memberComplaints = useMemo(() => tickets.filter(t => t.type === 'member_complaint'), [tickets]);
+  const memberComplaints = useMemo(() => tickets.filter(t => t.type !== 'visitor_query'), [tickets]);
 
   const displayedTickets = useMemo(() => {
-    const baseList = activeTab === 'visitors' ? visitorTickets : memberComplaints;
+    const baseList = activeTab === 'visitors' ? visitorTickets : activeTab === 'members' ? memberComplaints : tickets;
     return baseList.filter(t => {
-      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      const dispStatus = t.display_status || normalizeTicketStatus(t.status);
+      const dispType = t.inquiry_type || (t.type === 'visitor_query' ? 'Enquiry' : 'Complaint');
+      const dispRole = t.owner_role || (t.type === 'visitor_query' ? 'visitor' : 'volunteer');
+      if (statusFilter !== 'all' && dispStatus !== statusFilter) return false;
+      if (typeFilter !== 'all' && dispType !== typeFilter) return false;
+      if (roleFilter !== 'all' && dispRole !== roleFilter) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        const matchName = (t.name || '').toLowerCase().includes(q);
-        const matchCode = (t.ticket_number || '').toLowerCase().includes(q);
-        const matchPhone = (t.mobile || '').includes(q);
-        const matchSubj = (t.subject || '').toLowerCase().includes(q);
-        const matchDistrict = (t.member_district || '').toLowerCase().includes(q);
-        return matchName || matchCode || matchPhone || matchSubj || matchDistrict;
+        return [t.name, t.ticket_number, t.mobile, t.subject, t.member_district, t.reference_id, t.org_code, t.member_reg_id]
+          .some(v => v && String(v).toLowerCase().includes(q));
       }
       return true;
     });
-  }, [activeTab, visitorTickets, memberComplaints, statusFilter, search]);
+  }, [activeTab, tickets, visitorTickets, memberComplaints, statusFilter, typeFilter, roleFilter, search]);
 
-  const unresolvedCount = metrics.new + metrics.in_progress;
+  const unresolvedCount = (metrics.open ?? metrics.new ?? 0) + (metrics.in_progress || 0);
 
   return (
     <div className="space-y-6">
@@ -133,18 +157,37 @@ export default function AdminSupportDesk() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={loadData}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-full border border-neutral-300 bg-white px-4 py-2 text-xs font-bold text-neutral-700 shadow-xs hover:bg-neutral-50 disabled:opacity-50"
-        >
-          <svg className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          <span>Refresh Desk</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowInternalBox(v => !v)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-brand-green/40 bg-brand-green-tint/40 px-4 py-2 text-xs font-bold text-brand-green-dark hover:bg-brand-green-tint"
+          >
+            {showInternalBox ? 'Hide Internal Ticket Box' : '+ Raise / Track Internal Ticket'}
+          </button>
+          <button
+            type="button"
+            onClick={loadData}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-full border border-neutral-300 bg-white px-4 py-2 text-xs font-bold text-neutral-700 shadow-xs hover:bg-neutral-50 disabled:opacity-50"
+          >
+            <svg className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span>Refresh Desk</span>
+          </button>
+        </div>
       </div>
+
+      {showInternalBox && (
+        <SupportInquiryBox
+          variant="inline"
+          idPrefix="admin-sup"
+          user={currentUser?.profile || currentUser}
+          title="Internal Coordinator / Admin Queries"
+          subtitle="Log or track internal escalations with a Ticket ID (TNV-SUP-YYYY-XXXX)."
+        />
+      )}
 
       {error && (
         <div className="rounded-xl bg-rose-50 p-4 text-xs font-semibold text-rose-800 ring-1 ring-rose-200">
@@ -248,80 +291,84 @@ export default function AdminSupportDesk() {
       {/* 2. SEGREGATED VIEWS & SEARCH FILTERS (Visitor Queries vs Member Complaints) */}
       <div className="rounded-2xl border border-neutral-200/80 bg-white shadow-xs">
         {/* Tab Switcher & Search Bar */}
-        <div className="flex flex-col gap-4 border-b border-neutral-200/80 p-5 lg:flex-row lg:items-center lg:justify-between">
-          {/* Segregated Category Tabs */}
-          <div className="flex rounded-xl bg-neutral-100 p-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('visitors')}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all ${
-                activeTab === 'visitors'
-                  ? 'bg-white text-brand-green-dark shadow-xs'
-                  : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              <span>Visitor Queries</span>
-              <span className={`rounded-full px-2 py-0.5 text-[0.6875rem] ${
-                activeTab === 'visitors' ? 'bg-brand-green-tint text-brand-green-dark font-extrabold' : 'bg-neutral-200 text-neutral-600'
-              }`}>
-                {visitorTickets.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('members')}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all ${
-                activeTab === 'members'
-                  ? 'bg-white text-brand-green-dark shadow-xs'
-                  : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              <span>Member Complaints</span>
-              <span className={`rounded-full px-2 py-0.5 text-[0.6875rem] ${
-                activeTab === 'members' ? 'bg-brand-green-tint text-brand-green-dark font-extrabold' : 'bg-neutral-200 text-neutral-600'
-              }`}>
-                {memberComplaints.length}
-              </span>
-            </button>
-          </div>
-
-          {/* Search & Status Filters */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative min-w-[220px] flex-1 sm:w-64">
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={activeTab === 'visitors' ? 'Search by name, phone, code...' : 'Search by name, TNV ID, district...'}
-                className="w-full rounded-xl border border-neutral-300 bg-neutral-50/60 py-2 pl-9 pr-3 text-xs text-neutral-900 focus:border-brand-green focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-green"
-              />
-              <svg className="absolute left-3 top-2.5 h-3.5 w-3.5 text-neutral-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-            </div>
-
-            {/* Status Filter Buttons */}
-            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-neutral-100 p-1">
+        <div className="flex flex-col gap-4 border-b border-neutral-200/80 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Segregated Category Tabs */}
+            <div className="flex flex-wrap rounded-xl bg-neutral-100 p-1">
               {[
-                { id: 'all', label: 'All' },
-                { id: 'new', label: 'Pending' },
-                { id: 'in_progress', label: 'In Progress' },
-                { id: 'resolved', label: 'Resolved' }
-              ].map((f) => (
+                { id: 'all', label: 'All Tickets', count: tickets.length },
+                { id: 'visitors', label: 'Visitor Queries', count: visitorTickets.length },
+                { id: 'members', label: 'Member & Partner', count: memberComplaints.length }
+              ].map(tb => (
                 <button
-                  key={f.id}
+                  key={tb.id}
                   type="button"
-                  onClick={() => setStatusFilter(f.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-                    statusFilter === f.id
+                  onClick={() => setActiveTab(tb.id)}
+                  className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all ${
+                    activeTab === tb.id
                       ? 'bg-white text-brand-green-dark shadow-xs'
                       : 'text-neutral-600 hover:text-neutral-900'
                   }`}
                 >
-                  {f.label}
+                  <span>{tb.label}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[0.6875rem] ${
+                    activeTab === tb.id ? 'bg-brand-green-tint text-brand-green-dark font-extrabold' : 'bg-neutral-200 text-neutral-600'
+                  }`}>
+                    {tb.count}
+                  </span>
                 </button>
               ))}
+            </div>
+
+            {/* Search & Dropdown Filters */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] sm:w-56">
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search Ticket ID, subject, ref…"
+                  className="w-full rounded-xl border border-neutral-300 bg-neutral-50/60 py-2 pl-9 pr-3 text-xs text-neutral-900 focus:border-brand-green focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-green"
+                />
+                <svg className="absolute left-3 top-2.5 h-3.5 w-3.5 text-neutral-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+              </div>
+
+              <select
+                value={typeFilter}
+                onChange={e => setTypeFilter(e.target.value)}
+                aria-label="Filter by inquiry type"
+                className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700"
+              >
+                <option value="all">All Types</option>
+                {INQUIRY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
+
+              <select
+                value={roleFilter}
+                onChange={e => setRoleFilter(e.target.value)}
+                aria-label="Filter by role"
+                className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700"
+              >
+                <option value="all">All Roles</option>
+                <option value="volunteer">Volunteer</option>
+                <option value="supporting_member">Supporting Member</option>
+                <option value="ngo">Organisation / NGO</option>
+                <option value="coordinator">Coordinator</option>
+                <option value="admin">Admin</option>
+                <option value="visitor">Visitor</option>
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={e => setStatusFilter(e.target.value)}
+                aria-label="Filter by status"
+                className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700"
+              >
+                <option value="all">All Statuses</option>
+                {TICKET_STATUSES.map(st => <option key={st} value={st}>{st}</option>)}
+              </select>
             </div>
           </div>
         </div>
@@ -357,8 +404,9 @@ export default function AdminSupportDesk() {
               </thead>
               <tbody className="divide-y divide-neutral-100">
                 {displayedTickets.map((t) => {
-                  const isResolved = t.status === 'resolved';
-                  const isInProgress = t.status === 'in_progress';
+                  const dispStatus = t.display_status || normalizeTicketStatus(t.status);
+                  const dispType = t.inquiry_type || (t.type === 'visitor_query' ? 'Enquiry' : 'Complaint');
+                  const dispRole = t.owner_role || (t.type === 'visitor_query' ? 'visitor' : 'volunteer');
                   const dateStr = t.created_at
                     ? new Date(t.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
                     : '';
@@ -371,6 +419,10 @@ export default function AdminSupportDesk() {
                           {t.ticket_number}
                         </span>
                         <div className="mt-0.5 text-[0.6875rem] text-neutral-400">{dateStr}</div>
+                        <div className="mt-1 flex flex-wrap gap-1 text-[0.625rem]">
+                          <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-bold text-neutral-700">{dispType}</span>
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800">{dispRole}</span>
+                        </div>
                       </td>
 
                       {/* Contact / Identity */}
@@ -425,13 +477,15 @@ export default function AdminSupportDesk() {
                       {/* Status */}
                       <td className="px-5 py-4 align-top">
                         <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-bold ${
-                          isResolved
+                          dispStatus === 'Resolved'
                             ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                            : isInProgress
+                            : dispStatus === 'In Progress'
                             ? 'bg-sky-50 text-sky-800 border-sky-200'
+                            : dispStatus === 'Closed'
+                            ? 'bg-neutral-100 text-neutral-700 border-neutral-300'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}>
-                          {isResolved ? 'Resolved' : isInProgress ? 'In Progress' : 'Pending'}
+                          {dispStatus}
                         </span>
                       </td>
 
@@ -563,12 +617,26 @@ export default function AdminSupportDesk() {
 
             {/* Original Query Message */}
             <div className="mt-5 rounded-xl border border-neutral-200 p-4">
-              <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-400">Subject</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-400">Subject</span>
+                {activeTicket.reference_id && (
+                  <span className="font-mono text-xs font-bold text-brand-green-dark">Ref: {activeTicket.reference_id}</span>
+                )}
+              </div>
               <h4 className="font-display text-base font-bold text-neutral-900">{activeTicket.subject}</h4>
               <span className="mt-3 block text-[0.6875rem] font-bold uppercase tracking-wider text-neutral-400">Message</span>
               <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-neutral-800">
                 {activeTicket.message}
               </p>
+              {activeTicket.attachment?.download_path && (
+                <button
+                  type="button"
+                  onClick={() => downloadSupportAttachment(activeTicket.attachment.download_path, activeTicket.attachment.name)}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-brand-green/30 bg-brand-green-tint/30 px-3 py-1.5 text-xs font-bold text-brand-green-dark hover:bg-brand-green-tint/60"
+                >
+                  Download Attachment ({activeTicket.attachment.name})
+                </button>
+              )}
             </div>
 
             {/* Status Selector & Admin Reply Composition */}
@@ -577,23 +645,25 @@ export default function AdminSupportDesk() {
                 <label className="block text-xs font-bold uppercase tracking-wider text-neutral-700 mb-1.5">
                   Update Status
                 </label>
-                <div className="flex gap-2">
-                  {['new', 'in_progress', 'resolved'].map((st) => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {TICKET_STATUSES.map((st) => (
                     <button
                       key={st}
                       type="button"
                       onClick={() => setModalStatus(st)}
-                      className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold capitalize transition-all ${
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
                         modalStatus === st
-                          ? st === 'resolved'
+                          ? st === 'Resolved'
                             ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500'
-                            : st === 'in_progress'
+                            : st === 'In Progress'
                             ? 'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500'
+                            : st === 'Closed'
+                            ? 'border-neutral-500 bg-neutral-100 text-neutral-900 ring-1 ring-neutral-500'
                             : 'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-500'
                           : 'border-neutral-200 hover:bg-neutral-50 text-neutral-600'
                       }`}
                     >
-                      {st === 'in_progress' ? 'In Progress' : st}
+                      {st}
                     </button>
                   ))}
                 </div>
@@ -601,7 +671,7 @@ export default function AdminSupportDesk() {
 
               <div>
                 <label htmlFor="admin-reply-box" className="block text-xs font-bold uppercase tracking-wider text-neutral-700 mb-1.5">
-                  Official Admin Reply / Resolution
+                  Official Admin Reply / Resolution {(modalStatus === 'Resolved' || modalStatus === 'Closed') && <span className="text-rose-600">* (5–1,000 chars)</span>}
                 </label>
                 <textarea
                   id="admin-reply-box"

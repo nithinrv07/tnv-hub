@@ -10,7 +10,14 @@ export default function ResetPassword() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [success, setSuccess] = useState(false);
+
+  const validateField = (name, p = password, cp = confirmPassword) => {
+    if (name === 'password') return p.length < 8 ? 'Password must be at least 8 characters long.' : '';
+    if (name === 'confirmPassword') return cp !== p ? 'New password and confirm password do not match.' : '';
+    return '';
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -21,13 +28,11 @@ export default function ResetPassword() {
       return;
     }
 
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters long.');
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setError('New password and confirm password do not match.');
+    const pErr = validateField('password', password, confirmPassword);
+    const cpErr = validateField('confirmPassword', password, confirmPassword);
+    setFieldErrors({ password: pErr, confirmPassword: cpErr });
+    if (pErr || cpErr) {
+      document.getElementById(pErr ? 'reset-password' : 'reset-confirm-password')?.focus();
       return;
     }
 
@@ -74,37 +79,53 @@ export default function ResetPassword() {
               </p>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
               {error && (
-                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">
+                <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">
                   {error}
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1">
+                <label htmlFor="reset-password" className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1">
                   New Password (min 8 chars)
                 </label>
                 <input
+                  id="reset-password"
                   type="password"
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 focus:ring-2 focus:ring-brand-green text-sm"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors(p => ({ ...p, password: '' }));
+                  }}
+                  onBlur={() => setFieldErrors(p => ({ ...p, password: validateField('password') }))}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={fieldErrors.password ? 'reset-password-error' : undefined}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border focus:ring-2 text-sm ${fieldErrors.password ? 'border-status-no-answer focus:ring-status-no-answer/40' : 'border-neutral-300 focus:ring-brand-green'}`}
                 />
+                {fieldErrors.password && <p id="reset-password-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldErrors.password}</p>}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1">
+                <label htmlFor="reset-confirm-password" className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1">
                   Confirm New Password
                 </label>
                 <input
+                  id="reset-confirm-password"
                   type="password"
                   required
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 focus:ring-2 focus:ring-brand-green text-sm"
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (fieldErrors.confirmPassword) setFieldErrors(p => ({ ...p, confirmPassword: '' }));
+                  }}
+                  onBlur={() => setFieldErrors(p => ({ ...p, confirmPassword: validateField('confirmPassword') }))}
+                  aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                  aria-describedby={fieldErrors.confirmPassword ? 'reset-confirm-error' : undefined}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border focus:ring-2 text-sm ${fieldErrors.confirmPassword ? 'border-status-no-answer focus:ring-status-no-answer/40' : 'border-neutral-300 focus:ring-brand-green'}`}
                 />
+                {fieldErrors.confirmPassword && <p id="reset-confirm-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{fieldErrors.confirmPassword}</p>}
               </div>
 
               <button

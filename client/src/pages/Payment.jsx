@@ -5,6 +5,7 @@ import { recordPayment, getMyProfile } from '../lib/volunteerService.js';
 import { getToken } from '../lib/session.js';
 import Spinner from '../components/Spinner.jsx';
 import { TRUST } from '../data/site.js';
+import { ENABLE_80G_TAX_BENEFIT, SUPPORTING_MEMBERSHIP_PLAN } from '../lib/membershipConfig.js';
 
 // Verification notice
 const VERIFICATION_NOTICE =
@@ -142,8 +143,8 @@ export default function Payment() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      setError('Please select an image file (PNG, JPG, or WebP).');
+    if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) {
+      setError('Please select a PNG, JPG, or WEBP image file.');
       return;
     }
 
@@ -177,7 +178,12 @@ export default function Payment() {
       setError('Please upload your payment screenshot from your UPI app (Google Pay, PhonePe, Paytm, etc.).');
       return;
     }
+    if (utr.trim() && !/^\d{6,12}$/.test(utr.trim())) {
+      setError('UTR number must be 6–12 digits.');
+      return;
+    }
 
+    if (loading) return;
     setLoading(true);
     setError('');
 
@@ -185,7 +191,9 @@ export default function Payment() {
       profile_id: profile.id,
       utr: utr.trim() || undefined,
       screenshot: screenshotData,
-      payment_mode: 'UPI_QR'
+      payment_mode: 'UPI_QR',
+      plan_id: SUPPORTING_MEMBERSHIP_PLAN.id,
+      idempotency_key: location.state?.idempotencyKey || undefined
     });
     setLoading(false);
 
@@ -346,7 +354,7 @@ export default function Payment() {
             <div className="mb-6 flex flex-col items-start justify-between gap-2 border-b border-neutral-100 pb-5 sm:flex-row sm:items-center">
               <div>
                 <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-[0.6875rem] font-black uppercase tracking-wider text-emerald-800">
-                  Annual Civic Contribution
+                  {SUPPORTING_MEMBERSHIP_PLAN.label}
                 </span>
                 <h2 className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-neutral-900">Direct UPI Portal</h2>
               </div>
@@ -354,7 +362,9 @@ export default function Payment() {
                 <div className="font-display text-2xl sm:text-3xl font-extrabold text-brand-green">
                   ₹{MEMBERSHIP_FEE}<span className="text-xs font-normal text-neutral-500"> / year</span>
                 </div>
-                <div className="text-[0.6875rem] text-neutral-500 font-medium">80G Tax-Deductible · ₹1/day</div>
+                <div className="text-[0.6875rem] text-neutral-500 font-medium">
+                  {ENABLE_80G_TAX_BENEFIT ? '80G Tax-Deductible · ₹1/day' : '₹1/day · Payment Acknowledgment Receipt'}
+                </div>
                 {/* Active Session Countdown Indicator */}
                 <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold border border-neutral-200 bg-neutral-50">
                   <span className={`w-2 h-2 rounded-full ${sessionExpired ? 'bg-rose-500' : 'bg-emerald-500 animate-pulse'}`}></span>
@@ -485,7 +495,7 @@ export default function Payment() {
                   </p>
                 </div>
 
-                <form onSubmit={handleVerifyPayment} className="space-y-4">
+                <form onSubmit={handleVerifyPayment} noValidate className="space-y-4">
                   {/* File Upload Dropzone / Thumbnail Box */}
                   <div className="rounded-xl border-2 border-dashed border-neutral-300 hover:border-emerald-500 bg-neutral-50/60 p-5 text-center transition-colors">
                     {screenshotPreview ? (
@@ -510,7 +520,7 @@ export default function Payment() {
                         <input
                           id={fileInputId}
                           type="file"
-                          accept="image/*"
+                          accept="image/png,image/jpeg,image/webp"
                           onChange={handleFileChange}
                           className="hidden"
                         />
@@ -570,8 +580,9 @@ export default function Payment() {
                     <span>{loading ? 'Submitting Proof...' : 'Submit Payment Proof & Claim Membership'}</span>
                   </button>
 
-                  <div className="rounded-xl bg-amber-50/80 border border-amber-200/60 p-3 text-[0.6875rem] text-amber-900 leading-relaxed">
-                    {VERIFICATION_NOTICE}
+                  <div className="rounded-xl bg-amber-50/80 border border-amber-200/60 p-3 text-[0.6875rem] text-amber-900 leading-relaxed space-y-1">
+                    <p>{VERIFICATION_NOTICE}</p>
+                    <p className="font-semibold">Membership terms and payment acknowledgment details are sent to your registered email.</p>
                   </div>
                 </form>
               </div>

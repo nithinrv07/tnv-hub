@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Spinner from '../Spinner.jsx';
+import { ENABLE_80G_TAX_BENEFIT } from '../../lib/membershipConfig.js';
 import {
   getDonationsList, getDonationProof, verifyDonationCredit, createDonation, getAdminCampaigns, adminReceiptUrl, errorText
 } from '../../lib/donationService.js';
@@ -73,21 +74,21 @@ export default function AdminVisitorDonations({ mode = 'donations', onCountChang
   const stats = receipts
     ? [
       { label: 'Receipts issued', value: verified.length, note: `${inr(sum(verified))} in total` },
-      { label: 'With donor PAN', value: verified.filter(d => panOf(d)).length, note: 'Can be reported in Form 10BD' },
-      { label: 'Without PAN', value: verified.filter(d => !panOf(d)).length, note: 'Donor cannot claim 80G without PAN', attention: verified.some(d => !panOf(d)) ? 'amber' : null },
+      { label: 'With donor PAN', value: verified.filter(d => panOf(d)).length, note: ENABLE_80G_TAX_BENEFIT ? 'Can be reported in Form 10BD' : 'Donor PAN recorded' },
+      { label: 'Without PAN', value: verified.filter(d => !panOf(d)).length, note: ENABLE_80G_TAX_BENEFIT ? 'Donor cannot claim 80G without PAN' : 'Optional when PAN is not provided', attention: (ENABLE_80G_TAX_BENEFIT && verified.some(d => !panOf(d))) ? 'amber' : null },
       { label: 'Awaiting verification', value: pending.length, note: 'No receipt until verified', attention: pending.length ? 'amber' : null }
     ]
     : [
       { label: 'Verified donations', value: inr(sum(verified)), note: `${verified.length} donation${verified.length === 1 ? '' : 's'}` },
       { label: 'Awaiting verification', value: pending.length, note: pending.length ? `${inr(sum(pending))} to check against the bank` : 'Nothing waiting', attention: pending.length ? 'amber' : null },
-      { label: 'Receipts issued', value: verified.filter(d => d.receipt_no).length, note: '80G receipts emailed to donors' },
+      { label: 'Receipts issued', value: verified.filter(d => d.receipt_no).length, note: ENABLE_80G_TAX_BENEFIT ? '80G receipts emailed to donors' : 'Payment acknowledgment receipts emailed' },
       { label: 'Rejected', value: rejected.length, note: 'No matching bank credit or duplicate' }
     ];
 
   const exportCsv = () => {
     const stamp = new Date().toISOString().slice(0, 10);
     if (receipts) {
-      downloadCsv(`TNV_80G_receipts_${fy ? fyLabel(Number(fy)).replace(/\s|–/g, '_') : 'all'}_${stamp}.csv`,
+      downloadCsv(`TNV_${ENABLE_80G_TAX_BENEFIT ? '80G_' : ''}receipts_${fy ? fyLabel(Number(fy)).replace(/\s|–/g, '_') : 'all'}_${stamp}.csv`,
         ['Receipt no', 'Receipt date', 'Donor name', 'PAN', 'Phone', 'Email', 'Amount (INR)', 'Mode', 'Reference', 'Purpose'],
         shown.map(d => [d.receipt_no, formatDate(d.verified_at || d.created_at), d.donor_name, panOf(d), d.donor_phone, d.donor_email, d.amount, d.payment_channel, d.utr, d.campaign_title || d.tier_label]));
     } else {
@@ -123,10 +124,14 @@ export default function AdminVisitorDonations({ mode = 'donations', onCountChang
   return (
     <section className="space-y-5">
       <PageHeader
-        title={receipts ? '80G tax receipts' : 'Visitor donations'}
+        title={receipts ? (ENABLE_80G_TAX_BENEFIT ? '80G tax receipts' : 'Donation receipts') : 'Visitor donations'}
         description={receipts
-          ? 'Every receipt issued for a verified donation. Open or resend a receipt, and export a financial year for Form 10BD. Receipts without the donor’s PAN cannot be claimed under Section 80G.'
-          : 'Donations made on the public Donate page and at the office. Check each one against the bank statement before verifying it: verifying issues the 80G receipt and emails it to the donor.'}
+          ? (ENABLE_80G_TAX_BENEFIT
+            ? 'Every receipt issued for a verified donation. Open or resend a receipt, and export a financial year for Form 10BD. Receipts without the donor’s PAN cannot be claimed under Section 80G.'
+            : 'Every Payment Acknowledgment Receipt issued for a verified donation. Open, resend, or export receipts by financial year.')
+          : (ENABLE_80G_TAX_BENEFIT
+            ? 'Donations made on the public Donate page and at the office. Check each one against the bank statement before verifying it: verifying issues the 80G receipt and emails it to the donor.'
+            : 'Donations made on the public Donate page and at the office. Check each one against the bank statement before verifying it: verifying issues the Payment Acknowledgment Receipt and emails it to the donor.')}
         actions={(
           <>
             {!receipts && <button type="button" className={btn.primary} onClick={() => setShowDesk(true)}>Record a donation</button>}
@@ -376,7 +381,7 @@ function ReviewModal({ donation: d, onClose, onDone }) {
           </p>
         )}
         {step === 'confirm' && (
-          <Notice notice={{ tone: 'warn', text: `This issues the next 80G receipt number${d.donor_email ? ` and emails it to ${d.donor_email}` : ''}. A receipt cannot be withdrawn here once issued.` }} />
+          <Notice notice={{ tone: 'warn', text: `This issues the next ${ENABLE_80G_TAX_BENEFIT ? '80G ' : ''}receipt number${d.donor_email ? ` and emails it to ${d.donor_email}` : ''}. A receipt cannot be withdrawn here once issued.` }} />
         )}
         {step === 'reject' && (
           <Field label="Reason for rejecting" hint="Kept with the record, for example: no matching credit in the bank statement.">
@@ -436,7 +441,7 @@ function DeskModal({ onClose, onSaved }) {
         <Field label="Donor name" error={err('donor_name')}>{id => <input id={id} className={inputCls} value={form.donor_name} onChange={e => set('donor_name', e.target.value)} autoComplete="off" required />}</Field>
         <Field label="Mobile number" error={err('donor_phone')}>{id => <input id={id} className={inputCls} value={form.donor_phone} onChange={e => set('donor_phone', e.target.value.replace(/\D/g, '').slice(0, 10))} inputMode="numeric" required />}</Field>
         <Field label="Email" hint="The receipt is emailed here." error={err('donor_email')}>{id => <input id={id} type="email" className={inputCls} value={form.donor_email} onChange={e => set('donor_email', e.target.value)} />}</Field>
-        <Field label="PAN" hint="Needed for the donor to claim 80G." error={err('pan_number')}>{id => <input id={id} className={`${inputCls} font-mono uppercase`} value={form.pan_number} onChange={e => set('pan_number', e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))} placeholder="ABCDE1234F" />}</Field>
+        <Field label="PAN" hint={ENABLE_80G_TAX_BENEFIT ? 'Needed for the donor to claim 80G.' : 'Optional donor PAN.'} error={err('pan_number')}>{id => <input id={id} className={`${inputCls} font-mono uppercase`} value={form.pan_number} onChange={e => set('pan_number', e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))} placeholder="ABCDE1234F" />}</Field>
         <Field label="Amount (₹)" error={err('amount')}>{id => <input id={id} className={inputCls} value={form.amount} onChange={e => set('amount', e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" required />}</Field>
         <Field label="Paid by">
           {id => (
@@ -462,7 +467,7 @@ function DeskModal({ onClose, onSaved }) {
           <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-green" checked={form.confirm_received} onChange={e => set('confirm_received', e.target.checked)} />
           <span>
             <span className="font-semibold text-neutral-900">{cashOrCheque ? 'I have the money in hand' : 'I have seen this credit in the bank statement'}</span>
-            <span className="block text-xs text-neutral-muted">Issues the 80G receipt now. Untick to leave it for verification later{form.payment_channel === 'Cheque' ? ', for example until the cheque clears' : ''}.</span>
+            <span className="block text-xs text-neutral-muted">Issues the {ENABLE_80G_TAX_BENEFIT ? '80G receipt' : 'Payment Acknowledgment Receipt'} now. Untick to leave it for verification later{form.payment_channel === 'Cheque' ? ', for example until the cheque clears' : ''}.</span>
           </span>
         </label>
       </form>

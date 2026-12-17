@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { verifyDonationReceipt } from '../lib/donationService.js';
 import { TRUST } from '../data/site.js';
+import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 
 // Public check for an 80G donation receipt (linked from the receipt and its email).
 // Shows only what the trust's records say; anything not on record is "not found".
@@ -22,6 +23,7 @@ export default function VerifyDonationReceipt() {
   const { receiptNo } = useParams();
   const navigate = useNavigate();
   const [input, setInput] = useState(receiptNo || '');
+  const [inputError, setInputError] = useState('');
   const [state, setState] = useState({ status: receiptNo ? 'loading' : 'idle', receipt: null, error: '' });
 
   useEffect(() => {
@@ -41,7 +43,13 @@ export default function VerifyDonationReceipt() {
   const submit = e => {
     e.preventDefault();
     const no = input.trim().toUpperCase();
-    if (no) navigate(`/verify/donation/${encodeURIComponent(no)}`);
+    if (!no) {
+      setInputError('Enter a receipt number (e.g. TNV-DON-2026-0001).');
+      document.getElementById('receipt-no')?.focus();
+      return;
+    }
+    setInputError('');
+    navigate(`/verify/donation/${encodeURIComponent(no)}`);
   };
 
   const r = state.receipt;
@@ -62,23 +70,31 @@ export default function VerifyDonationReceipt() {
       </header>
 
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-8">
-        <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row">
-          <label htmlFor="receipt-no" className="sr-only">Receipt number</label>
-          <input
-            id="receipt-no"
-            value={input}
-            onChange={e => setInput(e.target.value.toUpperCase())}
-            placeholder="Receipt number, e.g. TNV-DON-2026-0001"
-            className="min-h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-sm focus:border-brand-green focus:outline-none focus:ring-2 focus:ring-brand-green/20"
-          />
-          <button type="submit" className="min-h-11 shrink-0 rounded-lg bg-brand-green px-5 text-sm font-semibold text-white transition-colors hover:bg-brand-green-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2">
+        <form onSubmit={submit} noValidate className="flex flex-col gap-2 sm:flex-row">
+          <div className="w-full">
+            <label htmlFor="receipt-no" className="sr-only">Receipt number</label>
+            <input
+              id="receipt-no"
+              value={input}
+              onChange={e => {
+                setInput(e.target.value.toUpperCase());
+                if (inputError) setInputError('');
+              }}
+              aria-invalid={Boolean(inputError)}
+              aria-describedby={inputError ? 'receipt-no-error' : undefined}
+              placeholder="Receipt number, e.g. TNV-DON-2026-0001"
+              className={`min-h-11 w-full rounded-lg border bg-white px-3 font-mono text-sm focus:outline-none focus:ring-2 ${inputError ? 'border-status-no-answer focus:ring-status-no-answer/40' : 'border-neutral-300 focus:border-brand-green focus:ring-brand-green/20'}`}
+            />
+            {inputError && <p id="receipt-no-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{inputError}</p>}
+          </div>
+          <button type="submit" className="min-h-11 shrink-0 self-start rounded-lg bg-brand-green px-5 text-sm font-semibold text-white transition-colors hover:bg-brand-green-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2">
             Check receipt
           </button>
         </form>
 
         <div className="mt-6" aria-live="polite">
           {state.status === 'idle' && (
-            <p className="text-sm leading-relaxed text-neutral-600">Enter the receipt number printed on your 80G receipt to confirm it was issued by {TRUST.name}.</p>
+            <p className="text-sm leading-relaxed text-neutral-600">Enter the receipt number printed on your receipt to confirm it was issued by {TRUST.name}.</p>
           )}
 
           {state.status === 'loading' && (
@@ -116,10 +132,12 @@ export default function VerifyDonationReceipt() {
                 {r.pan_number && <Row label="Donor PAN" mono>{r.pan_number}</Row>}
                 <Row label="Towards">{r.campaign_title || r.tier_label || 'General donation'}</Row>
                 <Row label="Trust PAN" mono>{r.pan_trust || TRUST.pan}</Row>
-                <Row label="80G registration" mono>{r.reg_80g || TRUST.reg80G}</Row>
+                {(ENABLE_80G_TAX_BENEFIT || r.reg_80g) && (
+                  <Row label="80G registration" mono>{r.reg_80g || TRUST.reg80G}</Row>
+                )}
               </dl>
               <p className="border-t border-neutral-100 bg-neutral-50 px-5 py-3 text-xs leading-relaxed text-neutral-600">
-                {r.tax_benefit || TRUST.taxBenefit} The donor’s PAN and phone are partly hidden on this page. The full receipt PDF is in the email sent to the donor.
+                {(ENABLE_80G_TAX_BENEFIT || r.reg_80g) ? (r.tax_benefit || TRUST.taxBenefit) : 'Official Payment Acknowledgment Receipt.'} The donor’s PAN and phone are partly hidden on this page. The full receipt PDF is in the email sent to the donor.
               </p>
             </article>
           )}

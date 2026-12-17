@@ -96,35 +96,28 @@ async function run() {
     );
     assert(optRes.data.modes_of_work.includes('Both'), 'club modes_of_work stays unchanged');
 
-    // 2. Collab register with full new NGO fields (chairperson, nodal, additional contacts, starting_year, location)
+    // 2. Collab register with full new NGO fields (authority_persons, pocs, starting_year, numeric count, location)
     const collabRes = await call('POST', '/api/collab/register', {
       organisation_name: 'Sunrise Engineering College',
       category: 'College',
       is_registered: 'yes',
       reg_number: 'REG-TN-2010-4455',
       starting_year: '2010',
-      volunteer_strength: '5,000 - 10,000',
+      volunteer_strength: 5000,
+      participation_type: 'membership',
       logo: LOGO,
       org_email: 'office@sunrise.edu',
       org_phone: '9444011122',
       chairperson_name: 'Dr. Ramesh Babu',
+      chairperson_designation: 'Principal',
       chairperson_phone: '9444011120',
       chairperson_email: 'chair@sunrise.edu',
       poc_name: 'Dr. Kavitha',
-      poc_designation: 'Principal',
+      poc_designation: 'Vice Principal',
       poc_phone: '9444011123',
       poc_email: 'poc@sunrise.edu',
       additional_pocs: [
-        { name: 'Prof. Senthil', designation: 'Vice Principal', phone: '9444011124', email: 'vp@sunrise.edu' }
-      ],
-      nodal_person: {
-        name: 'Ms. Anitha',
-        designation: 'NSS Coordinator',
-        phone: '9444011125',
-        email: 'nss@sunrise.edu'
-      },
-      additional_nodal_persons: [
-        { name: 'Mr. Vignesh', designation: 'Co-Coordinator', phone: '9444011126', email: 'co@sunrise.edu' }
+        { name: 'Prof. Senthil', designation: 'NSS Coordinator', phone: '9444011124', email: 'vp@sunrise.edu' }
       ],
       residency: 'tamil_nadu',
       country: 'India',
@@ -156,8 +149,7 @@ async function run() {
     assert.strictEqual(ngoMe.data.organisation.years_running, new Date().getFullYear() - 2010);
     assert.strictEqual(ngoMe.data.organisation.chairperson_name, 'Dr. Ramesh Babu');
     assert.strictEqual(ngoMe.data.organisation.additional_pocs.length, 1);
-    assert.strictEqual(ngoMe.data.organisation.nodal_person.name, 'Ms. Anitha');
-    assert.strictEqual(ngoMe.data.organisation.additional_nodal_persons.length, 1);
+    assert.strictEqual(ngoMe.data.organisation.nodal_person.name, 'Prof. Senthil');
     assert.strictEqual(ngoMe.data.organisation.pincode, '600032');
     assert.strictEqual(ngoMe.data.organisation.participation_type, 'membership');
 
@@ -169,24 +161,25 @@ async function run() {
     assert.strictEqual(searchRes.data.results[0].pincode, '600032');
     assert.strictEqual(searchRes.data.results[0].state, 'Tamil Nadu');
 
-    // 2b. NGO registration with volunteer participation_type and 500-gap strength
+    // 2b. NGO registration with volunteer participation_type and numeric volunteer_strength
     const ngoVolRes = await call('POST', '/api/collab/register', {
       organisation_name: 'Green Valley Club',
       category: 'University',
       is_registered: 'no',
       starting_year: '2018',
-      volunteer_strength: '1,500 - 2,000',
+      volunteer_strength: 1750,
       participation_type: 'volunteer',
       logo: LOGO,
       org_email: 'hello@greenvalley.edu',
       org_phone: '9444022211',
       chairperson_name: 'Dr. Anand',
+      chairperson_designation: 'Dean',
       chairperson_phone: '9444022212',
       chairperson_email: 'anand@greenvalley.edu',
       poc_name: 'S. Priya',
       poc_designation: 'Coordinator',
       poc_phone: '9444022213',
-      nodal_person: { name: 'R. Kumar', designation: 'Nodal Officer', phone: '9444022214', email: 'nodal@greenvalley.edu' },
+      poc_email: 'priya@greenvalley.edu',
       residency: 'tamil_nadu',
       country: 'India',
       state: 'Tamil Nadu',
@@ -194,7 +187,7 @@ async function run() {
       district_name: 'Coimbatore',
       city: 'Coimbatore',
       pincode: '641001',
-      address: '100 Avinashi Road',
+      address: '100 Avinashi Road, Coimbatore',
       interests: ['Mega Tree Plantation (1 Crore Palm Mission)'],
       proposal: 'Coordinating university students for plantation and blood camps.',
       password: 'password123'
