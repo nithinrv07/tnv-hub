@@ -28,6 +28,7 @@ import REGISTRATION from '../data/registrationOptions.json';
 import { CHENNAI_ZONES, zoneLabel } from '../data/chennaiZones.js';
 import { formatPhoneDisplay } from '../lib/phone.js';
 import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
+import { sanitizeMultiLine } from '../lib/collabValidation.js';
 import AdminCollabOps from '../components/admin/AdminCollabOps.jsx';
 import SupportInquiryBox from '../components/SupportInquiryBox.jsx';
 import BirthdayWishes from '../components/admin/BirthdayWishes.jsx';
@@ -571,6 +572,8 @@ export default function Admin() {
   const [newQuestionEn, setNewQuestionEn] = useState('');
   const [newQuestionTa, setNewQuestionTa] = useState('');
   const [newQuestionHint, setNewQuestionHint] = useState('');
+  const [questionModalError, setQuestionModalError] = useState('');
+  const [questionEnError, setQuestionEnError] = useState('');
   const [savingQuestionSet, setSavingQuestionSet] = useState(false);
   const [questionSetFeedback, setQuestionSetFeedback] = useState('');
   const [questionFilterTab, setQuestionFilterTab] = useState('all'); // 'all' | 'active' | 'inactive'
@@ -733,6 +736,18 @@ export default function Admin() {
     if (e) e.preventDefault();
     if (!callModalApplicant) return;
 
+    const cleanNote = sanitizeMultiLine(callNotes);
+    if (cleanNote.length > 1000) {
+      setCallErrorMessage('Remarks cannot exceed 1,000 characters.');
+      document.getElementById('callNotes')?.focus();
+      return;
+    }
+    if (callStatus === 'No Answer' && callFollowUp && isNaN(new Date(callFollowUp).getTime())) {
+      setCallErrorMessage('Enter a valid follow-up date and time.');
+      document.getElementById('callFollowUp')?.focus();
+      return;
+    }
+
     setSubmittingCall(true);
     setCallErrorMessage('');
     setCallSuccessMessage('');
@@ -740,8 +755,8 @@ export default function Admin() {
     try {
       const needsFollowUp = callStatus === 'No Answer';
       const noteText = callStatus === 'No Answer'
-        ? [`No answer: ${noAnswerReason}`, callNotes.trim()].filter(Boolean).join('. ')
-        : callNotes.trim();
+        ? [`No answer: ${noAnswerReason}`, cleanNote].filter(Boolean).join('. ')
+        : cleanNote;
       const res = await logCall({
         profile_id: callModalApplicant.id,
         status: callStatus,
@@ -959,7 +974,12 @@ export default function Admin() {
 
   const handleRevealAadhaar = async (e) => {
     e.preventDefault();
-    if (!masterPasskey.trim() || !selectedApplicant) return;
+    if (!selectedApplicant) return;
+    if (!masterPasskey.trim()) {
+      setAadhaarError('Enter admin password to unlock.');
+      document.getElementById('admin-unlock-password')?.focus();
+      return;
+    }
     setRevealingAadhaar(true);
     setAadhaarError('');
 
@@ -1121,13 +1141,28 @@ export default function Admin() {
 
   const handleCreateNewQuestion = async (e) => {
     e.preventDefault();
-    if (!newQuestionEn.trim()) return;
+    const cleanEn = sanitizeMultiLine(newQuestionEn);
+    const cleanTa = sanitizeMultiLine(newQuestionTa);
+    const cleanHint = sanitizeMultiLine(newQuestionHint);
+    if (!cleanEn || cleanEn.length < 5 || cleanEn.length > 500) {
+      const msg = 'English question text must be between 5 and 500 characters.';
+      setQuestionEnError(msg);
+      setQuestionModalError(msg);
+      document.getElementById('add-question-en')?.focus();
+      return;
+    }
+    if (cleanTa.length > 500 || cleanHint.length > 400) {
+      setQuestionModalError('Tamil question (max 500 chars) or hint (max 400 chars) exceeds maximum length.');
+      return;
+    }
+    setQuestionModalError('');
+    setQuestionEnError('');
 
     try {
       const res = await saveQuestion({
-        question_en: newQuestionEn.trim(),
-        question_ta: newQuestionTa.trim(),
-        hint: newQuestionHint.trim()
+        question_en: cleanEn,
+        question_ta: cleanTa,
+        hint: cleanHint
       });
 
       if (res.ok) {
@@ -1143,10 +1178,10 @@ export default function Admin() {
           setQuestions(qs);
         }
       } else {
-        alert(res.data?.error || 'Failed to add question');
+        setQuestionModalError(res.data?.error || 'Failed to add question');
       }
     } catch (err) {
-      alert('Network error adding question');
+      setQuestionModalError('Network error adding question');
     }
   };
 
@@ -4618,8 +4653,13 @@ export default function Admin() {
                   <textarea
                     id="callNotes"
                     rows="3"
+                    maxLength={1000}
+                    aria-invalid={callNotes.length > 1000 ? 'true' : 'false'}
                     value={callNotes}
                     onChange={(e) => setCallNotes(e.target.value)}
+                    onBlur={() => {
+                      if (callNotes.trim().length > 1000) setCallErrorMessage('Remarks cannot exceed 1,000 characters.');
+                    }}
                     className="w-full p-3 rounded-xl border border-neutral-300 text-xs focus:ring-2 focus:ring-brand-green focus:border-brand-green"
                   />
                 </div>
@@ -5140,10 +5180,12 @@ export default function Admin() {
                               type="password"
                               autoFocus
                               required
+                              aria-invalid={aadhaarError ? 'true' : 'false'}
                               placeholder="Enter admin password"
                               value={masterPasskey}
-                              onChange={(e) => setMasterPasskey(e.target.value)}
-                              className="w-full p-2.5 rounded-xl border border-neutral-300 text-sm focus:ring-2 focus:ring-brand-green focus:border-brand-green"
+                              onChange={(e) => { setMasterPasskey(e.target.value); if (aadhaarError) setAadhaarError(''); }}
+                              onBlur={() => { if (!masterPasskey.trim()) setAadhaarError('Enter admin password to unlock.'); }}
+                              className={`w-full p-2.5 rounded-xl border text-sm focus:ring-2 focus:ring-brand-green focus:border-brand-green ${aadhaarError ? 'border-rose-500' : 'border-neutral-300'}`}
                             />
                           </div>
                           <div className="flex items-center justify-end gap-2 pt-1">
@@ -5369,24 +5411,41 @@ export default function Admin() {
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleCreateNewQuestion} className="p-6 sm:p-8 space-y-6">
+            <form onSubmit={handleCreateNewQuestion} noValidate className="p-6 sm:p-8 space-y-6">
+              {questionModalError && (
+                <div role="alert" className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold">
+                  {questionModalError}
+                </div>
+              )}
               {/* Bilingual Inputs Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* English Question */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-bold text-neutral-800 uppercase tracking-wider font-display">
+                    <label htmlFor="add-question-en" className="block text-xs font-bold text-neutral-800 uppercase tracking-wider font-display">
                       Question in English *
                     </label>
                     <span className="text-[0.6875rem] text-neutral-400">Primary</span>
                   </div>
                   <textarea
+                    id="add-question-en"
                     required
                     rows="4"
+                    maxLength={500}
+                    aria-invalid={questionEnError ? 'true' : 'false'}
                     value={newQuestionEn}
-                    onChange={(e) => setNewQuestionEn(e.target.value)}
-                    className="w-full p-3.5 rounded-2xl border border-neutral-300 text-sm focus:ring-2 focus:ring-brand-green focus:border-brand-green leading-relaxed transition-all"
+                    onChange={(e) => {
+                      setNewQuestionEn(e.target.value);
+                      if (questionEnError) setQuestionEnError('');
+                      if (questionModalError) setQuestionModalError('');
+                    }}
+                    onBlur={() => {
+                      const c = sanitizeMultiLine(newQuestionEn);
+                      if (!c || c.length < 5) setQuestionEnError('English question text must be at least 5 characters.');
+                    }}
+                    className={`w-full p-3.5 rounded-2xl border text-sm focus:ring-2 focus:ring-brand-green leading-relaxed transition-all ${questionEnError ? 'border-rose-500' : 'border-neutral-300 focus:border-brand-green'}`}
                   />
+                  {questionEnError && <p className="text-xs font-semibold text-rose-600">{questionEnError}</p>}
                   <p className="text-[0.6875rem] text-neutral-400">Clear and concise phrasing for telephone interviewers.</p>
                 </div>
 
@@ -5523,6 +5582,7 @@ export default function Admin() {
                 id="confirm-delete-input"
                 type="text"
                 autoFocus
+                aria-invalid={Boolean(deleteConfirmText && deleteConfirmText.trim().toLowerCase() !== 'delete')}
                 value={deleteConfirmText}
                 onChange={e => setDeleteConfirmText(e.target.value)}
                 placeholder="delete"

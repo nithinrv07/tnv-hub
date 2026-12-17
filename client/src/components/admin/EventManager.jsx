@@ -514,7 +514,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
     if (!validation.valid) {
       setFieldErrors(validation.errors);
       setModalError(validation.firstError || 'Please fix the highlighted validation errors.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTimeout(() => {
+        const el = document.querySelector('[data-event-form] [aria-invalid="true"]');
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.focus();
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }, 20);
       return;
     }
 
@@ -1384,7 +1392,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
           </div>
         </div>
 
-        <form onSubmit={handleSubmitForm} noValidate className="space-y-6">
+        <form data-event-form onSubmit={handleSubmitForm} noValidate className="space-y-6">
           {modalError && (
             <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-xs sm:text-sm font-semibold text-red-800">
               {modalError}
@@ -1414,6 +1422,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       setFormData({ ...formData, title: e.target.value });
                     }}
                     onBlur={() => validateSingleField('title')}
+                    aria-invalid={fieldErrors.title ? 'true' : 'false'}
                     className={`w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-1 ${errCls('title')}`}
                   />
                   {errText('title')}
@@ -1473,6 +1482,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       setFormData({ ...formData, description: e.target.value });
                     }}
                     onBlur={() => validateSingleField('description')}
+                    aria-invalid={fieldErrors.description ? 'true' : 'false'}
                     className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-1 ${errCls('description')}`}
                   />
                   {errText('description')}
@@ -1585,6 +1595,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                               setFormData({ ...formData, organisers: updated });
                             }}
                             onBlur={() => validateSingleField(`organisers.${index}.phone`)}
+                            aria-invalid={fieldErrors[`organisers.${index}.phone`] ? 'true' : 'false'}
                             className={`w-full rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${errRowCls(`organisers.${index}.phone`)}`}
                           />
                           {errText(`organisers.${index}.phone`)}
@@ -1602,6 +1613,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                               setFormData({ ...formData, organisers: updated });
                             }}
                             onBlur={() => validateSingleField(`organisers.${index}.email`)}
+                            aria-invalid={fieldErrors[`organisers.${index}.email`] ? 'true' : 'false'}
                             className={`w-full rounded-lg border px-2.5 py-1.5 text-xs bg-white focus:outline-none ${errRowCls(`organisers.${index}.email`)}`}
                           />
                           {errText(`organisers.${index}.email`)}
@@ -1632,6 +1644,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       setFormData({ ...formData, district: e.target.value });
                     }}
                     onBlur={() => validateSingleField('district')}
+                    aria-invalid={fieldErrors.district ? 'true' : 'false'}
                     className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('district')}`}
                   >
                     <option value="">-- Select District --</option>
@@ -1657,6 +1670,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       setFormData({ ...formData, venue: e.target.value });
                     }}
                     onBlur={() => validateSingleField('venue')}
+                    aria-invalid={fieldErrors.venue ? 'true' : 'false'}
                     className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('venue')}`}
                   />
                   {errText('venue')}
@@ -1675,6 +1689,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                       setFormData({ ...formData, location_url: e.target.value });
                     }}
                     onBlur={() => validateSingleField('location_url')}
+                    aria-invalid={fieldErrors.location_url ? 'true' : 'false'}
                     className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('location_url')}`}
                   />
                   {errText('location_url')}
@@ -1696,6 +1711,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         setFormData({ ...formData, start_date: e.target.value });
                       }}
                       onBlur={() => validateSingleField('start_date')}
+                      aria-invalid={fieldErrors.start_date ? 'true' : 'false'}
                       className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('start_date')}`}
                     />
                     {errText('start_date')}
@@ -1714,6 +1730,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         setFormData({ ...formData, end_date: e.target.value });
                       }}
                       onBlur={() => validateSingleField('end_date')}
+                      aria-invalid={fieldErrors.end_date ? 'true' : 'false'}
                       className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('end_date')}`}
                     />
                     {errText('end_date')}
@@ -1732,6 +1749,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         setFormData({ ...formData, start_time: e.target.value });
                       }}
                       onBlur={() => validateSingleField('start_time')}
+                      aria-invalid={fieldErrors.start_time ? 'true' : 'false'}
                       className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('start_time')}`}
                     />
                     {errText('start_time')}
@@ -1749,6 +1767,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         setFormData({ ...formData, end_time: e.target.value });
                       }}
                       onBlur={() => validateSingleField('end_time')}
+                      aria-invalid={fieldErrors.end_time ? 'true' : 'false'}
                       className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${errCls('end_time')}`}
                     />
                     {errText('end_time')}
@@ -1777,6 +1796,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         setFormData({ ...formData, capacity: e.target.value });
                       }}
                       onBlur={() => validateSingleField('capacity')}
+                      aria-invalid={fieldErrors.capacity ? 'true' : 'false'}
                       className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('capacity')}`}
                     />
                     {errText('capacity')}
@@ -1797,6 +1817,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
                         setFormData({ ...formData, points: e.target.value });
                       }}
                       onBlur={() => validateSingleField('points')}
+                      aria-invalid={fieldErrors.points ? 'true' : 'false'}
                       className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${errCls('points')}`}
                     />
                     {errText('points')}

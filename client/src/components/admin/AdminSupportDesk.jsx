@@ -75,6 +75,7 @@ export default function AdminSupportDesk() {
     const cleanReply = sanitizeMultiLine(adminReplyText);
     if ((modalStatus === 'Resolved' || modalStatus === 'Closed') && (cleanReply.length < 5 || cleanReply.length > 1000)) {
       setReplyErrorMsg('Enter an official resolution note (5–1,000 characters) when marking a ticket Resolved or Closed.');
+      document.getElementById('admin-reply-box')?.focus();
       return;
     }
 
@@ -676,11 +677,20 @@ export default function AdminSupportDesk() {
                 <textarea
                   id="admin-reply-box"
                   rows={4}
+                  maxLength={1000}
+                  aria-invalid={Boolean(replyErrorMsg)}
                   value={adminReplyText}
-                  onChange={(e) => setAdminReplyText(e.target.value)}
+                  onChange={(e) => { setAdminReplyText(e.target.value); if (replyErrorMsg) setReplyErrorMsg(''); }}
+                  onBlur={() => {
+                    const clean = sanitizeMultiLine(adminReplyText);
+                    if ((modalStatus === 'Resolved' || modalStatus === 'Closed') && clean.length < 5) {
+                      setReplyErrorMsg('Enter an official resolution note (5–1,000 characters) when marking a ticket Resolved or Closed.');
+                    }
+                  }}
                   placeholder="Type your official answer or resolution here. This will be published to the submitter..."
-                  className="w-full rounded-xl border border-neutral-300 p-3.5 text-sm text-neutral-900 focus:border-brand-green focus:outline-none focus:ring-1 focus:ring-brand-green"
+                  className={`w-full rounded-xl border p-3.5 text-sm text-neutral-900 focus:outline-none focus:ring-1 ${replyErrorMsg ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-200' : 'border-neutral-300 focus:border-brand-green focus:ring-brand-green'}`}
                 />
+                {replyErrorMsg && <p className="mt-1 text-xs font-semibold text-rose-600">{replyErrorMsg}</p>}
               </div>
 
               {/* Visitor Email Checkbox if applicable */}

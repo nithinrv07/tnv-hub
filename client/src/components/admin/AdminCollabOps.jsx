@@ -5,6 +5,7 @@ import {
   getCollabActivities,
   decideCollabActivity
 } from '../../lib/adminService.js';
+import { sanitizeMultiLine } from '../../lib/collabValidation.js';
 import Spinner from '../Spinner.jsx';
 
 export default function AdminCollabOps({ mode = 'requests' }) {
@@ -12,6 +13,7 @@ export default function AdminCollabOps({ mode = 'requests' }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notes, setNotes] = useState({});
+  const [itemErrors, setItemErrors] = useState({});
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
 
@@ -33,9 +35,16 @@ export default function AdminCollabOps({ mode = 'requests' }) {
   }, [mode]);
 
   const handleRequestDecision = async (item, status) => {
+    const cleanNote = sanitizeMultiLine(notes[item.id] ?? item.admin_notes ?? '');
+    if ((status === 'Rejected' || status === 'Needs Info') && cleanNote.length < 5) {
+      setItemErrors(prev => ({ ...prev, [item.id]: 'Please enter a response note (at least 5 characters) before rejecting or requesting info.' }));
+      document.getElementById(`collab-note-${item.id}`)?.focus();
+      return;
+    }
+    setItemErrors(prev => ({ ...prev, [item.id]: '' }));
     setBusyId(item.id);
     setError('');
-    const res = await decideCollabRequest({ id: item.id, status, admin_notes: notes[item.id] ?? item.admin_notes ?? '' });
+    const res = await decideCollabRequest({ id: item.id, status, admin_notes: cleanNote });
     setBusyId(null);
     if (!res.ok) {
       setError(res.data?.error || 'Could not update request.');
@@ -45,9 +54,16 @@ export default function AdminCollabOps({ mode = 'requests' }) {
   };
 
   const handleActivityDecision = async (item, status) => {
+    const cleanNote = sanitizeMultiLine(notes[item.id] ?? item.moderation_notes ?? '');
+    if (status === 'Cancelled' && cleanNote.length < 5) {
+      setItemErrors(prev => ({ ...prev, [item.id]: 'Please enter a moderation note (at least 5 characters) when declining/cancelling.' }));
+      document.getElementById(`collab-note-${item.id}`)?.focus();
+      return;
+    }
+    setItemErrors(prev => ({ ...prev, [item.id]: '' }));
     setBusyId(item.id);
     setError('');
-    const res = await decideCollabActivity({ id: item.id, status, moderation_notes: notes[item.id] ?? item.moderation_notes ?? '' });
+    const res = await decideCollabActivity({ id: item.id, status, moderation_notes: cleanNote });
     setBusyId(null);
     if (!res.ok) {
       setError(res.data?.error || 'Could not update activity.');
@@ -113,12 +129,23 @@ export default function AdminCollabOps({ mode = 'requests' }) {
 
               <div className="space-y-2 border-t border-neutral-100 pt-3">
                 <input
+                  id={`collab-note-${item.id}`}
                   type="text"
+                  maxLength={500}
+                  aria-invalid={Boolean(itemErrors[item.id])}
                   value={notes[item.id] ?? (isRequests ? item.admin_notes : item.moderation_notes) ?? ''}
-                  onChange={e => setNotes(prev => ({ ...prev, [item.id]: e.target.value }))}
+                  onChange={e => {
+                    setNotes(prev => ({ ...prev, [item.id]: e.target.value }));
+                    if (itemErrors[item.id]) setItemErrors(prev => ({ ...prev, [item.id]: '' }));
+                  }}
+                  onBlur={() => {
+                    const v = String(notes[item.id] ?? '').trim();
+                    if (v.length > 500) setItemErrors(prev => ({ ...prev, [item.id]: 'Note cannot exceed 500 characters.' }));
+                  }}
                   placeholder={isRequests ? 'Admin response note (required to Reject or Needs Info)…' : 'Moderation note (optional)…'}
-                  className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs"
+                  className={`w-full rounded-lg border px-3 py-2 text-xs ${itemErrors[item.id] ? 'border-rose-500' : 'border-neutral-300'}`}
                 />
+                {itemErrors[item.id] && <p className="text-[0.6875rem] font-semibold text-rose-600">{itemErrors[item.id]}</p>}
                 <div className="flex flex-wrap gap-2">
                   {isRequests ? (
                     <>

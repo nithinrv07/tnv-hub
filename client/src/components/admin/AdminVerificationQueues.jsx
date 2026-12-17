@@ -573,11 +573,11 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-[0.6875rem] text-neutral-600">
               From{' '}
-              <input type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => { setDateFrom(e.target.value); setOffset(0); }} className="rounded-lg border border-neutral-300 px-2 py-1 text-xs" />
+              <input type="date" aria-invalid={Boolean(dateFrom && dateTo && dateFrom > dateTo)} value={dateFrom} max={dateTo || undefined} onChange={(e) => { setDateFrom(e.target.value); setOffset(0); }} className="rounded-lg border border-neutral-300 px-2 py-1 text-xs" />
             </label>
             <label className="text-[0.6875rem] text-neutral-600">
               To{' '}
-              <input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => { setDateTo(e.target.value); setOffset(0); }} className="rounded-lg border border-neutral-300 px-2 py-1 text-xs" />
+              <input type="date" aria-invalid={Boolean(dateFrom && dateTo && dateFrom > dateTo)} value={dateTo} min={dateFrom || undefined} onChange={(e) => { setDateTo(e.target.value); setOffset(0); }} className="rounded-lg border border-neutral-300 px-2 py-1 text-xs" />
             </label>
             {(search || district || wing || slaState || dateFrom || dateTo || paymentIssueFilter || sort) && (
               <button
@@ -849,6 +849,10 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
                 value={reasonText}
                 aria-invalid={reasonError ? 'true' : 'false'}
                 onChange={(e) => { setReasonText(e.target.value); if (reasonError) setReasonError(''); }}
+                onBlur={() => {
+                  const err = validateTransitionReason(reasonText, true);
+                  if (err) setReasonError(err);
+                }}
                 placeholder="Enter clear verification note or reason (10–500 characters)..."
                 className={`w-full rounded-xl border px-3 py-2 text-xs focus:outline-none focus:ring-2 ${reasonError ? 'border-rose-500 focus:ring-rose-200' : 'border-neutral-300 focus:ring-brand-green/30'}`}
               />

@@ -1,5 +1,7 @@
 // Country dial codes and E.164 phone parsing/formatting utilities (zero-dependency).
-// Keep core normalization/validation rules in sync with server/lib/collabValidation.js.
+// Uses built-in E.164 rules (7–15 digits total; +91 requires 10 digits starting with 6–9)
+// instead of `libphonenumber-js` so client & server share identical validation with zero
+// server-side npm dependencies (see vercel.json `installCommand: npm ci --prefix client`).
 
 // [ISO2, dialDigits] — ordered India first, common diaspora/partner countries next, then A-Z.
 const COUNTRY_DIAL_ENTRIES = [

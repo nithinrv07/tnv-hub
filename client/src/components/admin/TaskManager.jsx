@@ -20,6 +20,7 @@ import { EVENT_DEPARTMENTS } from '../../lib/eventCategories.js';
 import MemberSearchPicker from '../MemberSearchPicker.jsx';
 import Spinner from '../Spinner.jsx';
 import usePolling from '../../lib/usePolling.js';
+import { sanitizeSingleLine, sanitizeMultiLine } from '../../lib/collabValidation.js';
 
 const DEPARTMENTS_LIST = EVENT_DEPARTMENTS.filter(d => d !== 'All Departments');
 
@@ -69,6 +70,58 @@ export default function TaskManager() {
 
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const clearTaskFieldError = (k) => {
+    setFieldErrors(prev => {
+      if (!prev[k]) return prev;
+      const next = { ...prev };
+      delete next[k];
+      return next;
+    });
+  };
+
+  const validateTaskField = (field, overrides = {}) => {
+    const title = sanitizeSingleLine(overrides.title !== undefined ? overrides.title : taskTitle);
+    const cat = sanitizeSingleLine(overrides.category !== undefined ? overrides.category : taskCategory);
+    const desc = sanitizeMultiLine(overrides.description !== undefined ? overrides.description : taskDesc);
+    const deadline = overrides.deadline !== undefined ? overrides.deadline : taskDeadline;
+    const preDeadline = overrides.pre_deadline !== undefined ? overrides.pre_deadline : taskPreDeadline;
+    const pts = overrides.points !== undefined ? overrides.points : taskPoints;
+    const hrs = overrides.hours !== undefined ? overrides.hours : taskHours;
+
+    let msg = '';
+    if (field === 'title') {
+      if (!title) msg = 'Task title is required.';
+      else if (title.length < 3 || title.length > 160) msg = 'Task title must be between 3 and 160 characters.';
+    } else if (field === 'category') {
+      if (!cat) msg = 'Category is required.';
+      else if (cat.length > 80) msg = 'Category cannot exceed 80 characters.';
+    } else if (field === 'description') {
+      if (!desc) msg = 'Detailed instructions are required.';
+      else if (desc.length < 5 || desc.length > 4000) msg = 'Instructions must be between 5 and 4,000 characters.';
+    } else if (field === 'deadline') {
+      if (!deadline || isNaN(new Date(deadline).getTime())) msg = 'Select a valid final target deadline.';
+    } else if (field === 'pre_deadline' && preDeadline) {
+      const pre = new Date(preDeadline).getTime();
+      const dead = new Date(deadline).getTime();
+      if (isNaN(pre)) msg = 'Invalid pre-deadline date.';
+      else if (deadline && !isNaN(dead) && pre >= dead) msg = 'Pre-deadline must be earlier than the final deadline.';
+    } else if (field === 'hours' && hrs !== '') {
+      const n = Number(hrs);
+      if (!Number.isFinite(n) || n < 0 || n > 1000) msg = 'Work hours must be between 0 and 1,000.';
+    } else if (field === 'points') {
+      const n = Number(pts);
+      if (!Number.isFinite(n) || n < 0 || n > 100000) msg = 'Task points must be between 0 and 100,000.';
+    }
+    setFieldErrors(prev => {
+      const next = { ...prev };
+      if (msg) next[field] = msg;
+      else delete next[field];
+      return next;
+    });
+    return msg;
+  };
 
   // Delete State
   const [deleteId, setDeleteId] = useState(null);
@@ -200,16 +253,27 @@ export default function TaskManager() {
 
   // Handle link attachments
   const handleAddLink = () => {
-    if (!newLinkUrl.trim()) return;
+    if (!newLinkUrl.trim()) {
+      setFieldErrors(prev => ({ ...prev, link_url: 'Enter a link URL before attaching.' }));
+      return;
+    }
     let url = newLinkUrl.trim();
     if (!/^https?:\/\//i.test(url)) {
       url = 'https://' + url;
     }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('protocol');
+    } catch {
+      setFieldErrors(prev => ({ ...prev, link_url: 'Enter a valid http:// or https:// URL.' }));
+      return;
+    }
+    clearTaskFieldError('link_url');
     setTaskLinks(prev => [
       ...prev,
       {
         id: `link-${Date.now()}`,
-        title: (newLinkTitle.trim() || url),
+        title: (sanitizeSingleLine(newLinkTitle) || url).slice(0, 120),
         url
       }
     ]);
@@ -224,32 +288,42 @@ export default function TaskManager() {
   // Handle Create Task
   const handleCreateTask = async (e) => {
     e.preventDefault();
-    if (!taskTitle.trim() || !taskDesc.trim() || !taskDeadline) {
-      setModalError('Please fill in task title, description, and target deadline.');
-      return;
+    const nextErrs = {};
+    const checkList = [
+      ['title', validateTaskField('title')],
+      ['category', validateTaskField('category')],
+      ['description', validateTaskField('description')],
+      ['deadline', validateTaskField('deadline')],
+      ['pre_deadline', validateTaskField('pre_deadline')],
+      ['hours', validateTaskField('hours')],
+      ['points', validateTaskField('points')]
+    ];
+    for (const [k, msg] of checkList) {
+      if (msg) nextErrs[k] = msg;
     }
-
-    if (taskPreDeadline) {
-      const pre = new Date(taskPreDeadline).getTime();
-      const dead = new Date(taskDeadline).getTime();
-      if (pre >= dead) {
-        setModalError('Pre-deadline must be set earlier than the final deadline.');
-        return;
-      }
-    }
-
     if (taskDepartments.length === 0 && taskLeads.length === 0 && taskAssignees.length === 0) {
-      setModalError('Please assign this task to at least one Department, Task Lead, or Member.');
+      nextErrs.assignment = 'Assign this task to at least one Department, Task Lead, or Member.';
+    }
+
+    if (Object.keys(nextErrs).length > 0) {
+      setFieldErrors(nextErrs);
+      const firstMsg = Object.values(nextErrs)[0];
+      setModalError(firstMsg);
+      setTimeout(() => {
+        const el = document.querySelector('[data-task-form] [aria-invalid="true"]');
+        if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus(); }
+      }, 20);
       return;
     }
 
     setSubmitting(true);
     setModalError('');
+    setFieldErrors({});
 
     const payload = {
-      title: taskTitle.trim(),
-      category: taskCategory.trim() || 'General Operations',
-      description: taskDesc.trim(),
+      title: sanitizeSingleLine(taskTitle),
+      category: sanitizeSingleLine(taskCategory) || 'General Operations',
+      description: sanitizeMultiLine(taskDesc),
       departments: taskDepartments,
       leads: taskLeads,
       assignees: taskAssignees,
@@ -934,10 +1008,10 @@ export default function TaskManager() {
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleCreateTask} className="flex flex-col flex-1 overflow-hidden">
+            <form data-task-form onSubmit={handleCreateTask} noValidate className="flex flex-col flex-1 overflow-hidden">
               <div className="px-6 py-5 overflow-y-auto space-y-4 flex-1">
                 {modalError && (
-                  <div className="rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-800">
+                  <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-800">
                     {modalError}
                   </div>
                 )}
@@ -950,11 +1024,14 @@ export default function TaskManager() {
                   <input
                     type="text"
                     required
+                    aria-invalid={fieldErrors.title ? 'true' : 'false'}
                     placeholder="e.g. Distribute Emergency Ration Kits in Cuddalore Buffer"
                     value={taskTitle}
-                    onChange={e => setTaskTitle(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => { setTaskTitle(e.target.value); clearTaskFieldError('title'); }}
+                    onBlur={() => validateTaskField('title')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${fieldErrors.title ? 'border-red-500 focus:border-red-600' : 'border-neutral-300 focus:border-brand-green'}`}
                   />
+                  {fieldErrors.title && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.title}</p>}
                 </div>
 
                 {/* 2. Category Field (Master Admin types in details) */}
@@ -965,11 +1042,14 @@ export default function TaskManager() {
                   <input
                     type="text"
                     required
+                    aria-invalid={fieldErrors.category ? 'true' : 'false'}
                     placeholder="e.g. Coastal Cyclone Relief, Tree Plantation, Medical Outreach..."
                     value={taskCategory}
-                    onChange={e => setTaskCategory(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => { setTaskCategory(e.target.value); clearTaskFieldError('category'); }}
+                    onBlur={() => validateTaskField('category')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${fieldErrors.category ? 'border-red-500 focus:border-red-600' : 'border-neutral-300 focus:border-brand-green'}`}
                   />
+                  {fieldErrors.category && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.category}</p>}
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {CATEGORY_SUGGESTIONS.map((cat, idx) => (
                       <button
@@ -1039,6 +1119,8 @@ export default function TaskManager() {
                   helpText="Specific volunteers assigned to carry out operations."
                 />
 
+                {fieldErrors.assignment && <p className="text-[0.6875rem] font-medium text-red-600">{fieldErrors.assignment}</p>}
+
                 {/* 6. Detailed Instructions */}
                 <div>
                   <label className="block text-xs font-bold text-neutral-ink mb-1">
@@ -1047,11 +1129,14 @@ export default function TaskManager() {
                   <textarea
                     required
                     rows={3}
+                    aria-invalid={fieldErrors.description ? 'true' : 'false'}
                     placeholder="Detail the operational tasks, reporting protocols, supply collection points, and safety rules..."
                     value={taskDesc}
-                    onChange={e => setTaskDesc(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                    onChange={e => { setTaskDesc(e.target.value); clearTaskFieldError('description'); }}
+                    onBlur={() => validateTaskField('description')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${fieldErrors.description ? 'border-red-500 focus:border-red-600' : 'border-neutral-300 focus:border-brand-green'}`}
                   />
+                  {fieldErrors.description && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.description}</p>}
                 </div>
 
                 {/* 7. Pre-Deadline & Final Deadline */}
@@ -1062,10 +1147,13 @@ export default function TaskManager() {
                     </label>
                     <input
                       type="datetime-local"
+                      aria-invalid={fieldErrors.pre_deadline ? 'true' : 'false'}
                       value={taskPreDeadline}
-                      onChange={e => setTaskPreDeadline(e.target.value)}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-1.5 text-xs bg-white focus:border-brand-green focus:outline-none"
+                      onChange={e => { setTaskPreDeadline(e.target.value); clearTaskFieldError('pre_deadline'); }}
+                      onBlur={() => validateTaskField('pre_deadline')}
+                      className={`w-full rounded-lg border px-3 py-1.5 text-xs bg-white focus:outline-none ${fieldErrors.pre_deadline ? 'border-red-500' : 'border-neutral-300 focus:border-brand-green'}`}
                     />
+                    {fieldErrors.pre_deadline && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.pre_deadline}</p>}
                     <p className="text-[0.625rem] text-amber-800 mt-1">
                       At this date/time, members get their 1st warning notification.
                     </p>
@@ -1078,10 +1166,13 @@ export default function TaskManager() {
                     <input
                       type="datetime-local"
                       required
+                      aria-invalid={fieldErrors.deadline ? 'true' : 'false'}
                       value={taskDeadline}
-                      onChange={e => setTaskDeadline(e.target.value)}
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-1.5 text-xs bg-white focus:border-brand-green focus:outline-none font-semibold"
+                      onChange={e => { setTaskDeadline(e.target.value); clearTaskFieldError('deadline'); clearTaskFieldError('pre_deadline'); }}
+                      onBlur={() => validateTaskField('deadline')}
+                      className={`w-full rounded-lg border px-3 py-1.5 text-xs bg-white focus:outline-none font-semibold ${fieldErrors.deadline ? 'border-red-500' : 'border-neutral-300 focus:border-brand-green'}`}
                     />
+                    {fieldErrors.deadline && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.deadline}</p>}
                     <p className="text-[0.625rem] text-neutral-500 mt-1">
                       Yellow warning at 2 days left, Red warning at 1 day left.
                     </p>
@@ -1113,12 +1204,16 @@ export default function TaskManager() {
                     <input
                       type="number"
                       min="0"
+                      max="1000"
                       step="0.5"
+                      aria-invalid={fieldErrors.hours ? 'true' : 'false'}
                       value={taskHours}
-                      onChange={e => setTaskHours(e.target.value)}
+                      onChange={e => { setTaskHours(e.target.value); clearTaskFieldError('hours'); }}
+                      onBlur={() => validateTaskField('hours')}
                       placeholder="e.g. 6"
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${fieldErrors.hours ? 'border-red-500' : 'border-neutral-300 focus:border-brand-green'}`}
                     />
+                    {fieldErrors.hours && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.hours}</p>}
                     <p className="text-[0.625rem] text-neutral-500 mt-1">
                       Divided equally across assignees or subtasks.
                     </p>
@@ -1131,11 +1226,15 @@ export default function TaskManager() {
                     <input
                       type="number"
                       min="0"
+                      max="100000"
+                      aria-invalid={fieldErrors.points ? 'true' : 'false'}
                       value={taskPoints}
-                      onChange={e => setTaskPoints(e.target.value)}
+                      onChange={e => { setTaskPoints(e.target.value); clearTaskFieldError('points'); }}
+                      onBlur={() => validateTaskField('points')}
                       placeholder="e.g. 50"
-                      className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-brand-green focus:outline-none"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${fieldErrors.points ? 'border-red-500' : 'border-neutral-300 focus:border-brand-green'}`}
                     />
+                    {fieldErrors.points && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.points}</p>}
                   </div>
                 </div>
 
@@ -1177,10 +1276,11 @@ export default function TaskManager() {
                     />
                     <input
                       type="url"
+                      aria-invalid={fieldErrors.link_url ? 'true' : 'false'}
                       placeholder="https://drive.google.com/..."
                       value={newLinkUrl}
-                      onChange={e => setNewLinkUrl(e.target.value)}
-                      className="flex-1 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs focus:border-brand-green focus:outline-none"
+                      onChange={e => { setNewLinkUrl(e.target.value); clearTaskFieldError('link_url'); }}
+                      className={`flex-1 rounded-lg border px-3 py-1.5 text-xs focus:outline-none ${fieldErrors.link_url ? 'border-red-500' : 'border-neutral-300 focus:border-brand-green'}`}
                     />
                     <button
                       type="button"
@@ -1190,6 +1290,7 @@ export default function TaskManager() {
                       + Attach
                     </button>
                   </div>
+                  {fieldErrors.link_url && <p className="mt-1 text-[0.6875rem] font-medium text-red-600">{fieldErrors.link_url}</p>}
                   {taskLinks.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-2">
                       {taskLinks.map(l => (

@@ -31,7 +31,11 @@ export default function PaymentReview({ member, onClose, onDone }) {
   const history = member.payment_decisions || [];
 
   const submit = async action => {
-    if (decided && remark.trim().length < 4) { setError('Write a remark explaining why the decision is being changed.'); return; }
+    if (decided && remark.trim().length < 4) {
+      setError('Write a remark explaining why the decision is being changed.');
+      document.getElementById('payment-review-remark')?.focus();
+      return;
+    }
     setBusy(true);
     setError('');
     const res = await api('/api/admin/verify-payment', { method: 'POST', token: getToken(), body: { applicant_id: member.id, action, remark: remark.trim() } });
@@ -86,7 +90,20 @@ export default function PaymentReview({ member, onClose, onDone }) {
             label={decided ? 'Remark for this change *' : mode === 'reject' ? 'Reason (optional)' : 'Remark (optional)'}
             hint={decided ? 'Kept in the payment history with your name and the time.' : mode === 'approve' ? 'Approve only after you see ₹365 in the trust’s bank statement.' : 'For example: no matching credit in the bank statement.'}
           >
-            {id => <textarea id={id} rows={2} maxLength={300} className={`${inputCls} py-2`} value={remark} onChange={e => setRemark(e.target.value)} />}
+            {id => (
+              <textarea
+                id="payment-review-remark"
+                rows={2}
+                maxLength={300}
+                aria-invalid={Boolean(error && decided && remark.trim().length < 4)}
+                className={`${inputCls} py-2`}
+                value={remark}
+                onChange={e => { setRemark(e.target.value); if (error) setError(''); }}
+                onBlur={() => {
+                  if (decided && remark.trim().length < 4) setError('Write a remark explaining why the decision is being changed.');
+                }}
+              />
+            )}
           </Field>
         )}
 

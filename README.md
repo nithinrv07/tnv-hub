@@ -88,3 +88,6 @@ npm run build:client
 
 - [`Design.md`](./Design.md): Full TNV Civic Forest Green visual design specifications and color tokens.
 - [`INTEGRATION_PLAN.md`](./INTEGRATION_PLAN.md): Technical integration and architectural parity record.
+
+### International Phone Validation Fallback Note
+`vercel.json` installs dependencies strictly inside `client/` (`npm ci --prefix client`) while `server/` executes with Node built-ins only. Accordingly, international phone parsing, `+91` 10-digit checks (`[6-9]\d{9}`), E.164 total length validation (7–15 digits), dial-code extraction on paste, and 5-digit visual spacing are implemented uniformly in zero-dependency shared modules (`client/src/lib/phone.js` and `server/lib/collabValidation.js`) instead of `libphonenumber-js`.

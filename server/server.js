@@ -51,7 +51,8 @@ const {
   normalizePhone: normalizeGlobalPhone,
   validatePhoneNorm: validateGlobalPhoneNorm,
   validatePersonName: validateGlobalPersonName,
-  sanitizeSingleLine: sanitizeGlobalSingleLine
+  sanitizeSingleLine: sanitizeGlobalSingleLine,
+  sanitizeMultiLine: sanitizeGlobalMultiLine
 } = require('./lib/collabValidation');
 const {
   DISTRICT_CONSTITUENCIES,
@@ -4109,14 +4110,28 @@ async function handleRequest(req, res) {
     try {
       const bodyStr = await getTaskReqRawBody(req);
       const body = JSON.parse(bodyStr || '{}');
-      if (!body.title || !body.title.trim()) {
-        return sendJson(res, 400, { ok: false, error: 'Task title is required', field: 'title' });
+      const cleanTitle = sanitizeGlobalSingleLine(body.title || '');
+      const cleanDesc = sanitizeGlobalMultiLine(body.description || '');
+      const cleanCategory = sanitizeGlobalSingleLine(body.category || 'General Operations') || 'General Operations';
+      if (!cleanTitle || cleanTitle.length < 3 || cleanTitle.length > 160) {
+        return sendJson(res, 400, { ok: false, error: 'Task title must be between 3 and 160 characters.', field: 'title' });
       }
-      if (!body.description || !body.description.trim()) {
-        return sendJson(res, 400, { ok: false, error: 'Task description is required', field: 'description' });
+      if (!cleanDesc || cleanDesc.length < 5 || cleanDesc.length > 4000) {
+        return sendJson(res, 400, { ok: false, error: 'Task description must be between 5 and 4,000 characters.', field: 'description' });
       }
-      if (!body.deadline) {
-        return sendJson(res, 400, { ok: false, error: 'Deadline date is required', field: 'deadline' });
+      if (cleanCategory.length > 80) {
+        return sendJson(res, 400, { ok: false, error: 'Category cannot exceed 80 characters.', field: 'category' });
+      }
+      if (!body.deadline || isNaN(new Date(body.deadline).getTime())) {
+        return sendJson(res, 400, { ok: false, error: 'Valid deadline date is required.', field: 'deadline' });
+      }
+      const numPoints = Number(body.points ?? 0);
+      const numHours = Number(body.hours ?? body.duration_hours ?? 0);
+      if (!Number.isFinite(numPoints) || numPoints < 0 || numPoints > 100000) {
+        return sendJson(res, 400, { ok: false, error: 'Task points must be between 0 and 100,000.', field: 'points' });
+      }
+      if (!Number.isFinite(numHours) || numHours < 0 || numHours > 1000) {
+        return sendJson(res, 400, { ok: false, error: 'Work hours must be between 0 and 1,000.', field: 'hours' });
       }
 
       // Pre-deadline validation if provided
@@ -4210,13 +4225,26 @@ async function handleRequest(req, res) {
         uploaded_at: new Date().toISOString()
       }));
 
-      const links = (Array.isArray(body.links) ? body.links : []).map(l => ({
-        id: l.id || `link-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        title: (l.title || l.url || 'Reference Link').trim(),
-        url: (l.url || '').trim(),
-        added_by: user.full_name || user.username || 'Master Administrator',
-        added_at: new Date().toISOString()
-      }));
+      const links = [];
+      for (const l of (Array.isArray(body.links) ? body.links : [])) {
+        const rawUrl = String((l && l.url) || '').trim();
+        if (!rawUrl) continue;
+        try {
+          const parsedLink = new URL(rawUrl);
+          if (parsedLink.protocol !== 'http:' && parsedLink.protocol !== 'https:') {
+            return sendJson(res, 400, { ok: false, error: 'Attachment links must start with http:// or https://', field: 'links' });
+          }
+        } catch {
+          return sendJson(res, 400, { ok: false, error: 'Invalid link URL in task attachments.', field: 'links' });
+        }
+        links.push({
+          id: l.id || `link-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          title: sanitizeGlobalSingleLine(l.title || rawUrl).slice(0, 120) || 'Reference Link',
+          url: rawUrl,
+          added_by: user.full_name || user.username || 'Master Administrator',
+          added_at: new Date().toISOString()
+        });
+      }
 
       let formattedTaskId = (body.task_id || '').trim();
       const currentYear = new Date().getFullYear();
@@ -4238,9 +4266,9 @@ async function handleRequest(req, res) {
       const newTask = {
         id: `task-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`,
         task_id: formattedTaskId,
-        title: body.title.trim(),
-        task_name: body.title.trim(),
-        category: (body.category || 'General Operations').trim(),
+        title: cleanTitle,
+        task_name: cleanTitle,
+        category: cleanCategory,
         departments,
         department: departments[0] || (body.department || 'General Administration').trim(),
         leads,
@@ -4250,8 +4278,8 @@ async function handleRequest(req, res) {
         pre_deadline: body.pre_deadline || null,
         deadline: body.deadline,
         due_date: body.deadline || body.due_date,
-        expected_output: (body.expected_output || '').trim(),
-        description: body.description.trim(),
+        expected_output: sanitizeGlobalMultiLine(body.expected_output || ''),
+        description: cleanDesc,
         priority: TASK_PRIORITIES.includes(body.priority) ? body.priority : 'MEDIUM',
         assigned_date: body.assigned_date || new Date().toISOString(),
         approval_status: body.approval_status === 'draft' ? 'draft' : 'assigned',
@@ -4969,9 +4997,22 @@ async function handleRequest(req, res) {
       try {
         const bodyStr = await getTaskReqRawBody(req);
         const body = JSON.parse(bodyStr || '{}');
-        if (body.title !== undefined && String(body.title).trim()) currentTask.title = String(body.title).trim();
-        if (body.category !== undefined) currentTask.category = String(body.category).trim() || 'General Operations';
-        if (body.description !== undefined) currentTask.description = String(body.description).trim();
+        if (body.title !== undefined) {
+          const ct = sanitizeGlobalSingleLine(body.title);
+          if (!ct || ct.length < 3 || ct.length > 160) {
+            return sendJson(res, 400, { ok: false, error: 'Task title must be between 3 and 160 characters.', field: 'title' });
+          }
+          currentTask.title = ct;
+          currentTask.task_name = ct;
+        }
+        if (body.category !== undefined) currentTask.category = sanitizeGlobalSingleLine(body.category).slice(0, 80) || 'General Operations';
+        if (body.description !== undefined) {
+          const cd = sanitizeGlobalMultiLine(body.description);
+          if (!cd || cd.length < 5 || cd.length > 4000) {
+            return sendJson(res, 400, { ok: false, error: 'Task description must be between 5 and 4,000 characters.', field: 'description' });
+          }
+          currentTask.description = cd;
+        }
         if (Array.isArray(body.departments)) {
           currentTask.departments = body.departments.filter(Boolean);
           currentTask.department = currentTask.departments[0] || currentTask.department || 'General';
@@ -4987,10 +5028,36 @@ async function handleRequest(req, res) {
         if (['LOW', 'MEDIUM', 'HIGH', 'URGENT'].includes(body.priority)) currentTask.priority = body.priority;
         if (body.pre_deadline !== undefined) currentTask.pre_deadline = body.pre_deadline || null;
         if (body.deadline !== undefined && body.deadline) currentTask.deadline = body.deadline;
-        if (body.points !== undefined) currentTask.points = Math.max(0, Number(body.points) || 0);
-        if (body.hours !== undefined) currentTask.hours = Math.max(0, Number(body.hours) || 0);
+        if (body.points !== undefined) {
+          const pts = Number(body.points);
+          if (!Number.isFinite(pts) || pts < 0 || pts > 100000) {
+            return sendJson(res, 400, { ok: false, error: 'Task points must be between 0 and 100,000.', field: 'points' });
+          }
+          currentTask.points = pts;
+        }
+        if (body.hours !== undefined) {
+          const hrs = Number(body.hours);
+          if (!Number.isFinite(hrs) || hrs < 0 || hrs > 1000) {
+            return sendJson(res, 400, { ok: false, error: 'Work hours must be between 0 and 1,000.', field: 'hours' });
+          }
+          currentTask.hours = Math.round(hrs * 100) / 100;
+        }
         if (Array.isArray(body.files)) currentTask.files = body.files;
-        if (Array.isArray(body.links)) currentTask.links = body.links;
+        if (Array.isArray(body.links)) {
+          for (const l of body.links) {
+            const rawUrl = String((l && l.url) || '').trim();
+            if (!rawUrl) continue;
+            try {
+              const u = new URL(rawUrl);
+              if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+                return sendJson(res, 400, { ok: false, error: 'Attachment links must start with http:// or https://', field: 'links' });
+              }
+            } catch {
+              return sendJson(res, 400, { ok: false, error: 'Invalid link URL in task attachments.', field: 'links' });
+            }
+          }
+          currentTask.links = body.links;
+        }
         currentTask.updated_at = new Date().toISOString();
         await syncTasksToStorage();
         return sendJson(res, 200, { ok: true, task: currentTask });
@@ -7110,9 +7177,14 @@ async function handleRequest(req, res) {
         else if (callStatus === 'no_answer') callStatus = 'No Answer';
         else if (callStatus === 'scheduled') callStatus = 'Postponed';
 
-        const notes = payload.notes !== undefined ? payload.notes : (payload.note || null);
+        const rawNotes = payload.notes !== undefined ? payload.notes : (payload.note || null);
+        const notes = rawNotes ? sanitizeGlobalMultiLine(String(rawNotes)).slice(0, 1000) : null;
         // When to call again (Postponed / No Answer); ignored if it isn't a valid date
         const callbackAt = payload.callback_at && !isNaN(new Date(payload.callback_at).getTime()) ? new Date(payload.callback_at).toISOString() : null;
+        if (callStatus === 'No Answer' && payload.callback_at && !callbackAt) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Invalid follow-up date and time.', field: 'callback_at' }));
+        }
 
         if (!profile_id || !callStatus) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -7243,18 +7315,29 @@ async function handleRequest(req, res) {
     req.on('end', async () => {
       try {
         const { question_en, question_ta, hint } = JSON.parse(bodyStr || '{}');
-        if (!question_en || !question_en.trim()) {
+        const cleanEn = sanitizeGlobalMultiLine(question_en || '');
+        const cleanTa = sanitizeGlobalMultiLine(question_ta || '');
+        const cleanHint = sanitizeGlobalMultiLine(hint || '');
+        if (!cleanEn || cleanEn.length < 5 || cleanEn.length > 500) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: 'English question text is required' }));
+          return res.end(JSON.stringify({ error: 'English question text must be between 5 and 500 characters.', field: 'question_en' }));
+        }
+        if (cleanTa.length > 500) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Tamil question text cannot exceed 500 characters.', field: 'question_ta' }));
+        }
+        if (cleanHint.length > 400) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Evaluator hint cannot exceed 400 characters.', field: 'hint' }));
         }
 
         const maxId = inMemoryQuestions.reduce((m, q) => Math.max(m, q.id || 0), 0);
         const newQ = {
           id: maxId + 1,
           position: inMemoryQuestions.length + 1,
-          question_en: question_en.trim(),
-          question_ta: (question_ta || '').trim(),
-          hint: (hint || '').trim(),
+          question_en: cleanEn,
+          question_ta: cleanTa,
+          hint: cleanHint,
           active: false
         };
 
@@ -7299,14 +7382,15 @@ async function handleRequest(req, res) {
         }
 
         if (question_en !== undefined) {
-          if (!question_en.trim()) {
+          const cleanEn = sanitizeGlobalMultiLine(question_en || '');
+          if (!cleanEn || cleanEn.length < 5 || cleanEn.length > 500) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ error: 'English question text cannot be empty' }));
+            return res.end(JSON.stringify({ error: 'English question text must be between 5 and 500 characters.', field: 'question_en' }));
           }
-          q.question_en = question_en.trim();
+          q.question_en = cleanEn;
         }
-        if (question_ta !== undefined) q.question_ta = question_ta.trim();
-        if (hint !== undefined) q.hint = hint.trim();
+        if (question_ta !== undefined) q.question_ta = sanitizeGlobalMultiLine(question_ta || '').slice(0, 500);
+        if (hint !== undefined) q.hint = sanitizeGlobalMultiLine(hint || '').slice(0, 400);
 
         if (supabaseBridge.isConfigured()) {
           try {

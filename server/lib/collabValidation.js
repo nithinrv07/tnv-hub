@@ -4,6 +4,10 @@
 
 const { CHENNAI_ZONES, validateZoneWard } = require('../data/chennaiZones');
 
+// Built-in international E.164 phone validator & parser (zero dependencies).
+// Intentionally avoids requiring `libphonenumber-js` on the server because `vercel.json`
+// executes `npm ci --prefix client` only and deploys `server/` without `server/node_modules`.
+// Validates +91 Indian numbers strictly (10 digits starting with 6-9) and international E.164 (7-15 digits total).
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const NAME_OR_DESIGNATION_RE = /^[\p{L}.\-' ]{2,100}$/u;
 const HAS_LETTER_RE = /\p{L}/u;
@@ -272,8 +276,9 @@ function validateCollabRegistration(body = {}, districts = []) {
 
   // Point of Contact & Optional Secondary / Nodal Contact (1..MAX_POC_CONTACTS)
   const same_as_authority = Boolean(body.same_as_authority);
+  const hasArrayPocs = Array.isArray(body.pocs) && body.pocs.length > 0;
   let rawPocs;
-  if (Array.isArray(body.pocs) && body.pocs.length) {
+  if (hasArrayPocs) {
     rawPocs = body.pocs;
   } else {
     rawPocs = [{
@@ -297,14 +302,15 @@ function validateCollabRegistration(body = {}, districts = []) {
   const pocs = rawPocs.map(normalizeContact);
   for (let i = 0; i < pocs.length; i++) {
     const p = pocs[i];
+    const pocKey = (suffix) => (!hasArrayPocs && i === 0 ? `poc_${suffix}` : `poc_${i}_${suffix}`);
     const nameErr = validatePersonName(p.name, 'Full name');
-    if (nameErr) return { field: `poc_${i}_name`, error: nameErr };
+    if (nameErr) return { field: pocKey('name'), error: nameErr };
     const desErr = validatePersonName(p.designation, 'Designation');
-    if (desErr) return { field: `poc_${i}_designation`, error: desErr };
+    if (desErr) return { field: pocKey('designation'), error: desErr };
     const phErr = validatePhoneNorm(p._phoneNorm, 'mobile number');
-    if (phErr) return { field: `poc_${i}_phone`, error: phErr };
+    if (phErr) return { field: pocKey('phone'), error: phErr };
     if (!EMAIL_RE.test(p.email)) {
-      return { field: `poc_${i}_email`, error: 'Enter a valid email address.' };
+      return { field: pocKey('email'), error: 'Enter a valid email address.' };
     }
   }
 
