@@ -12,6 +12,12 @@ import BirthdayBanner from '../components/BirthdayBanner.jsx';
 import SupportInquiryBox from '../components/SupportInquiryBox.jsx';
 import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 import {
+  canonicalMemberId,
+  formatDisplayMemberId,
+  getMembershipCtaLabels,
+  hasFresherExperienceMismatch
+} from '../lib/dashboardHelpers.js';
+import {
   getEvents,
   createEvent,
   updateEvent,
@@ -760,7 +766,14 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
             {myCertificates.map(cert => (
               <div key={cert.registration_id} className="p-3.5 bg-white rounded-xl border border-emerald-200/80 shadow-xs flex flex-col justify-between gap-3">
                 <div>
-                  <div className="font-bold text-neutral-900 text-xs font-display">{cert.event_title}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-neutral-900 text-xs font-display">{cert.event_title}</span>
+                    {cert.event_category && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[0.625rem] font-bold text-amber-900">
+                        {cert.event_category}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[0.625rem] text-neutral-500 mt-0.5">
                     📍 {cert.event_district} &bull; {cert.event_date}
                   </div>
@@ -3171,6 +3184,8 @@ export default function Dashboard() {
   const [overviewDownloadingCertId, setOverviewDownloadingCertId] = useState(null);
   const [overviewPreviewCert, setOverviewPreviewCert] = useState(null);
   const [overviewPreviewBlobUrl, setOverviewPreviewBlobUrl] = useState(null);
+  const [profileMoreOpen, setProfileMoreOpen] = useState(false);
+  const [copiedMemberId, setCopiedMemberId] = useState(false);
 
   const fetchOverviewCertificates = async () => {
     try {
@@ -3448,7 +3463,14 @@ export default function Dashboard() {
   const cacheKey = profile.approved_at || profile.updated_at || profile.status || '1';
   const idCardPdfUrl = `/api/id-card/${profile.id}.pdf?v=${encodeURIComponent(cacheKey)}${authToken ? `&t=${encodeURIComponent(authToken)}` : ''}`;
   const apptPdfUrl = `/api/appointment/${profile.id}.pdf?v=${encodeURIComponent(cacheKey)}${authToken ? `&t=${encodeURIComponent(authToken)}` : ''}`;
-  const memberId = profile.tnv_id || `TNV/${new Date().getFullYear()}/${String(profile.id).padStart(4, '0')}`;
+  const canonicalId = canonicalMemberId(profile);
+  const memberId = formatDisplayMemberId(profile);
+  const handleCopyMemberId = () => {
+    if (!canonicalId) return;
+    navigator.clipboard?.writeText(canonicalId).catch(() => {});
+    setCopiedMemberId(true);
+    setTimeout(() => setCopiedMemberId(false), 1800);
+  };
 
   // Dynamic Joining Date & Validity (+1 Year)
   const regDateObj = new Date(profile.approved_at || profile.membership_paid_at || profile.created_at || Date.now());
@@ -3459,8 +3481,17 @@ export default function Dashboard() {
   const dynamicStartYear = validRegDate.getFullYear();
   const dynamicYearString = `${dynamicStartYear} - ${dynamicStartYear + 1}`;
   const salutation = (profile.gender && String(profile.gender).toLowerCase() === 'female') ? 'Ms.' : 'Mr.';
-  const currentValidity = isPaid ? (paymentHistory[0]?.valid_until || 'one year from payment') : 'fee not paid yet';
+  const membershipLabels = getMembershipCtaLabels({ isPaid, paymentHistory });
+  const currentValidity = membershipLabels.validityText;
   const totalAmountPaid = paymentHistory.reduce((acc, curr) => acc + (curr.amount || MEMBERSHIP_FEE), 0);
+  const hasProfileMoreDetails = Boolean(
+    profile.motivation ||
+    profile.previous_works ||
+    profile.previous_experience ||
+    (Array.isArray(profile.skills) && profile.skills.length > 0) ||
+    profile.willing_to_lead === true ||
+    profile.native_same_as_volunteering === false
+  );
 
   return (
     <div className="flex h-screen bg-neutral-bg font-sans antialiased text-neutral-ink overflow-hidden">
@@ -3853,13 +3884,14 @@ export default function Dashboard() {
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              <span>Renew Membership</span>
+              <span>{membershipLabels.actionLabel}</span>
             </button>
 
             <button
               type="button"
               onClick={() => switchTab('profile')}
               aria-label="Open volunteer profile"
+              title={canonicalId}
               className="flex min-h-tap items-center gap-2.5 rounded-xl border border-brand-green-tint/80 bg-neutral-bg/60 px-2.5 py-1 text-left hover:bg-brand-green-tint/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green"
             >
               {renderAvatar('h-8 w-8 rounded-full ring-2 ring-brand-green/20', 'text-xs')}
@@ -3947,8 +3979,18 @@ export default function Dashboard() {
                           {isApproved ? 'Verified Member' : 'Application in Progress'}
                         </span>
                       </div>
-                      <p className="text-xs text-neutral-500 mt-1">
-                        @{profile.username} &bull; Member ID: <strong className="font-mono text-neutral-900">{memberId}</strong> &bull; Enrolled {joinedDate}
+                      <p className="text-xs text-neutral-500 mt-1 flex flex-wrap items-center gap-1.5">
+                        <span>@{profile.username} &bull; Member ID:</span>
+                        <strong className="font-mono text-neutral-900" title={canonicalId}>{memberId}</strong>
+                        <button
+                          type="button"
+                          onClick={handleCopyMemberId}
+                          title={`Copy full ID (${canonicalId})`}
+                          className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[0.625rem] font-semibold text-neutral-700 hover:bg-neutral-100"
+                        >
+                          {copiedMemberId ? 'Copied' : 'Copy'}
+                        </button>
+                        <span>&bull; Enrolled {joinedDate}</span>
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2 text-xs">
                         <span className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-100 px-2.5 py-1 font-semibold text-neutral-700 border border-neutral-200">
@@ -3957,11 +3999,11 @@ export default function Dashboard() {
                         </span>
                         <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 border border-emerald-200">
                           <svg className="h-3.5 w-3.5 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
-                          {profile.wing_to_join || profile.wing || 'Not assigned yet'}
+                          {profile.wing_to_join || profile.wing || '—'}
                         </span>
                         <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 font-bold text-amber-900 border border-amber-200 font-display">
                           <svg className="h-3.5 w-3.5 text-amber-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                          Valid until {currentValidity}
+                          {membershipLabels.validityBadgeText}
                         </span>
                       </div>
                     </div>
@@ -3977,7 +4019,7 @@ export default function Dashboard() {
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                       </svg>
-                      <span>Renew Membership (₹365)</span>
+                      <span>{membershipLabels.actionLabelWithAmount}</span>
                     </button>
                     <a
                       href={idCardPdfUrl}
@@ -3993,116 +4035,257 @@ export default function Dashboard() {
 
               <PortfolioCard />
 
-              {/* 3-Column Profile Information Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {/* 3-Column Profile Information Grid (Equal Height + More Expansion) */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
                 {/* 1. Personal & Contact Details */}
-                <div className="rounded-2xl border border-brand-green-tint/80 bg-white p-6 shadow-sm space-y-4">
-                  <div className="flex items-center gap-2 pb-3 border-b border-brand-green-tint">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-green-tint text-brand-green">
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                      </svg>
-                    </span>
-                    <h3 className="font-display text-sm font-bold text-brand-green-dark">Personal Information</h3>
-                  </div>
-
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <span className="text-neutral-500 block">Registered Mobile</span>
-                      <span className="font-mono font-bold text-neutral-900 text-sm">{profile.phone}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Email Address</span>
-                      <span className="font-semibold text-neutral-900">{profile.email}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Date of Birth & Gender</span>
-                      <span className="font-semibold text-neutral-900">{profile.dob || 'Not specified'} &bull; {profile.gender || 'Male'}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Blood Group</span>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 mt-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200">
-                        {profile.blood_group || 'O+'}
+                <div className="flex flex-col justify-between h-full rounded-2xl border border-brand-green-tint/80 bg-white p-6 shadow-sm space-y-4">
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-2 pb-3 border-b border-brand-green-tint">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-green-tint text-brand-green">
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                        </svg>
                       </span>
+                      <h3 className="font-display text-sm font-bold text-brand-green-dark">Personal Information</h3>
                     </div>
-                    <div>
-                      <span className="text-neutral-500 block">Aadhaar (Masked)</span>
-                      <span className="font-mono font-semibold text-neutral-700">•••• •••• {profile.aadhaar ? profile.aadhaar.slice(-4) : '8912'}</span>
+
+                    <div className="space-y-3 text-xs">
+                      <div>
+                        <span className="text-neutral-500 block">Registered Mobile</span>
+                        <span className="font-mono font-bold text-neutral-900 text-sm">{profile.phone || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Email Address</span>
+                        <span className="font-semibold text-neutral-900 break-all">{profile.email || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Date of Birth &amp; Gender</span>
+                        <span className="font-semibold text-neutral-900">{[profile.dob, profile.gender].filter(Boolean).join(' • ') || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Blood Group</span>
+                        {profile.blood_group ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 mt-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200">
+                            {profile.blood_group}
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-neutral-900">—</span>
+                        )}
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Aadhaar (Masked)</span>
+                        <span className="font-mono font-semibold text-neutral-700">{profile.aadhaar || profile.aadhaar_last4 ? `•••• •••• ${profile.aadhaar_last4 || String(profile.aadhaar).slice(-4)}` : '—'}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
 
                 {/* 2. District & Location Details */}
-                <div className="rounded-2xl border border-brand-green-tint/80 bg-white p-6 shadow-sm space-y-4">
-                  <div className="flex items-center gap-2 pb-3 border-b border-brand-green-tint">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-green-tint text-brand-green">
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                    </span>
-                    <h3 className="font-display text-sm font-bold text-brand-green-dark">Location & Jurisdiction</h3>
-                  </div>
+                <div className="flex flex-col justify-between h-full rounded-2xl border border-brand-green-tint/80 bg-white p-6 shadow-sm space-y-4">
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-2 pb-3 border-b border-brand-green-tint">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-green-tint text-brand-green">
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                        </svg>
+                      </span>
+                      <h3 className="font-display text-sm font-bold text-brand-green-dark">Location &amp; Jurisdiction</h3>
+                    </div>
 
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <span className="text-neutral-500 block">District</span>
-                      <span className="font-bold text-neutral-900 text-sm">{profile.district_name || 'Tamil Nadu'}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Assembly Constituency</span>
-                      <span className="font-semibold text-neutral-900">{profile.assembly_constituency || 'General'}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Panchayat / Local Ward</span>
-                      <span className="font-semibold text-neutral-900">{profile.panchayat || 'Headquarters'}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Pincode</span>
-                      <span className="font-mono font-semibold text-neutral-900">{profile.pincode || '600001'}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Residential Address</span>
-                      <span className="text-neutral-700 leading-relaxed block">{profile.address || 'Tamil Nadu, India'}</span>
+                    <div className="space-y-3 text-xs">
+                      <div>
+                        <span className="text-neutral-500 block">Volunteering District</span>
+                        <span className="font-bold text-neutral-900 text-sm">{profile.volunteering_district || profile.district_name || '—'}</span>
+                      </div>
+                      {profile.native_same_as_volunteering === false && (profile.native_district || profile.native_state) && (
+                        <div>
+                          <span className="text-neutral-500 block">Native District</span>
+                          <span className="font-semibold text-neutral-900">
+                            {[profile.native_district, profile.native_state && profile.native_state !== 'Tamil Nadu' ? profile.native_state : null].filter(Boolean).join(', ') || '—'}
+                          </span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-neutral-500 block">Assembly Constituency</span>
+                        <span className="font-semibold text-neutral-900">{profile.assembly_constituency || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Area / Village / Locality</span>
+                        <span className="font-semibold text-neutral-900">{profile.panchayat || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Town / City</span>
+                        <span className="font-semibold text-neutral-900">{profile.city || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">PIN Code</span>
+                        <span className="font-mono font-semibold text-neutral-900">{profile.pincode || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Street Address</span>
+                        <span className="text-neutral-700 leading-relaxed line-clamp-2">{profile.address || '—'}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
 
                 {/* 3. Volunteering Wings & Track Record */}
-                <div className="rounded-2xl border border-brand-green-tint/80 bg-white p-6 shadow-sm space-y-4">
-                  <div className="flex items-center gap-2 pb-3 border-b border-brand-green-tint">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-green-tint text-brand-green">
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                      </svg>
-                    </span>
-                    <h3 className="font-display text-sm font-bold text-brand-green-dark">Volunteering Details</h3>
+                <div className="flex flex-col justify-between h-full rounded-2xl border border-brand-green-tint/80 bg-white p-6 shadow-sm space-y-4">
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-2 pb-3 border-b border-brand-green-tint">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-green-tint text-brand-green">
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                        </svg>
+                      </span>
+                      <h3 className="font-display text-sm font-bold text-brand-green-dark">Volunteering Details</h3>
+                    </div>
+
+                    <div className="space-y-3 text-xs">
+                      <div>
+                        <span className="text-neutral-500 block">Affiliation Type</span>
+                        <span className="font-bold text-neutral-900">{profile.affiliation || 'Individual'} {profile.organization_name ? `(${profile.organization_name})` : ''}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Assigned Wing</span>
+                        <span className="font-bold text-brand-green-dark">{profile.wing_to_join || profile.wing || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Department</span>
+                        <span className="font-semibold text-neutral-900">{profile.department || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Mode of Work &amp; Role</span>
+                        <span className="font-semibold text-neutral-900">{[profile.mode_of_work, profile.preferred_designation].filter(Boolean).join(' • ') || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block">Past Volunteering Experience</span>
+                        <FieldWorkList record={profile} className="mt-1" noteClassName="line-clamp-3" />
+                      </div>
+                      {profile.motivation && (
+                        <div>
+                          <span className="text-neutral-500 block">Why You Want to Volunteer</span>
+                          <span className="text-neutral-700 leading-relaxed line-clamp-2">{profile.motivation}</span>
+                        </div>
+                      )}
+                      {Array.isArray(profile.skills) && profile.skills.length > 0 && (
+                        <div>
+                          <span className="text-neutral-500 block">Skills</span>
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {profile.skills.slice(0, 4).map(sk => {
+                              const lvl = profile.skill_levels && profile.skill_levels[sk];
+                              return (
+                                <span key={sk} className="rounded-full bg-brand-green-tint px-2 py-0.5 text-[0.6875rem] font-semibold text-brand-green-dark">
+                                  {sk}{lvl ? ` · ${lvl}` : ''}
+                                </span>
+                              );
+                            })}
+                            {profile.skills.length > 4 && (
+                              <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-neutral-600">
+                                +{profile.skills.length - 4} more
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <span className="text-neutral-500 block">Affiliation Type</span>
-                      <span className="font-bold text-neutral-900">{profile.affiliation || 'Individual'} {profile.organization_name ? `(${profile.organization_name})` : ''}</span>
+                  {hasProfileMoreDetails && (
+                    <div className="border-t border-neutral-100 pt-3 mt-auto">
+                      <button
+                        type="button"
+                        onClick={() => setProfileMoreOpen(true)}
+                        className="text-xs font-bold text-brand-green-dark hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green rounded"
+                      >
+                        More · View full details &rarr;
+                      </button>
                     </div>
-                    <div>
-                      <span className="text-neutral-500 block">Assigned Wing</span>
-                      <span className="font-bold text-brand-green-dark">{profile.wing_to_join || profile.wing || 'Not assigned yet'}</span>
+                  )}
+                </div>
+              </div>
+
+              {profileMoreOpen && (
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+                  onClick={() => setProfileMoreOpen(false)}
+                >
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Full volunteer profile details"
+                    onClick={e => e.stopPropagation()}
+                    onKeyDown={e => { if (e.key === 'Escape') setProfileMoreOpen(false); }}
+                    className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-5"
+                  >
+                    <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+                      <h3 className="font-display text-lg font-bold text-brand-green-dark">Full Volunteer Details</h3>
+                      <button
+                        type="button"
+                        onClick={() => setProfileMoreOpen(false)}
+                        aria-label="Close full details"
+                        className="rounded-lg px-2.5 py-1 text-sm font-bold text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+                      >
+                        ✕
+                      </button>
                     </div>
-                    <div>
-                      <span className="text-neutral-500 block">Department</span>
-                      <span className="font-semibold text-neutral-900">{profile.department || 'Field Relief & Social Welfare'}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Mode of Work & Role</span>
-                      <span className="font-semibold text-neutral-900">{profile.mode_of_work || 'Not provided'} &bull; {profile.preferred_designation || 'Not provided'}</span>
-                    </div>
-                    <div>
-                      <span className="text-neutral-500 block">Past Volunteering Experience</span>
-                      <FieldWorkList record={profile} className="mt-1" />
+
+                    <div className="space-y-4 text-xs">
+                      {profile.native_same_as_volunteering === false && (profile.native_district || profile.native_state) && (
+                        <div>
+                          <span className="font-bold uppercase tracking-wide text-neutral-500 block mb-1">Native District (Different from Volunteering District)</span>
+                          <p className="text-sm text-neutral-900">
+                            {[profile.native_district, profile.native_state].filter(Boolean).join(', ')}
+                          </p>
+                        </div>
+                      )}
+
+                      <div>
+                        <span className="font-bold uppercase tracking-wide text-neutral-500 block mb-1">
+                          {hasFresherExperienceMismatch(profile) ? 'Experience Details' : 'Past Volunteering & Previous Experience'}
+                        </span>
+                        <FieldWorkList record={profile} />
+                      </div>
+
+                      {profile.motivation && (
+                        <div>
+                          <span className="font-bold uppercase tracking-wide text-neutral-500 block mb-1">Why You Want to Volunteer</span>
+                          <p className="text-sm leading-relaxed text-neutral-800 whitespace-pre-line">{profile.motivation}</p>
+                        </div>
+                      )}
+
+                      {Array.isArray(profile.skills) && profile.skills.length > 0 && (
+                        <div>
+                          <span className="font-bold uppercase tracking-wide text-neutral-500 block mb-1.5">Skills &amp; Self-Assessment</span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {profile.skills.map(sk => {
+                              const lvl = profile.skill_levels && profile.skill_levels[sk];
+                              return (
+                                <span key={sk} className="rounded-full bg-brand-green-tint px-2.5 py-1 text-xs font-semibold text-brand-green-dark border border-brand-green/20">
+                                  {sk}{lvl ? ` · ${lvl}` : ''}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {profile.willing_to_lead === true && (
+                        <div className="rounded-xl border border-brand-green/20 bg-brand-green-tint/20 p-4 space-y-2">
+                          <span className="font-bold uppercase tracking-wide text-brand-green-dark block">Leadership Readiness</span>
+                          <p className="text-sm text-neutral-800"><strong>Prior Experience:</strong> {profile.leadership_experience || '—'}</p>
+                          <p className="text-sm text-neutral-800"><strong>Team Size:</strong> {profile.leadership_team_size || '—'}</p>
+                          <p className="text-sm text-neutral-800"><strong>Areas:</strong> {Array.isArray(profile.leadership_areas) && profile.leadership_areas.length ? profile.leadership_areas.join(', ') : '—'}</p>
+                          {profile.leadership_initiative && (
+                            <p className="text-sm text-neutral-800 whitespace-pre-line"><strong>Initiative Example:</strong> {profile.leadership_initiative}</p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Requirement 4: Official Payment History & Transactions Ledger */}
               <div className="rounded-2xl border border-brand-green-tint/80 bg-white p-6 shadow-sm space-y-4">
@@ -4120,7 +4303,7 @@ export default function Dashboard() {
                     onClick={() => setRenewalModalOpen(true)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-yellow hover:bg-amber-400 text-neutral-900 font-extrabold text-xs shadow-xs transition-all font-display self-start sm:self-auto"
                   >
-                    <span>Renew Membership (₹365)</span>
+                    <span>{membershipLabels.actionLabelWithAmount}</span>
                   </button>
                 </div>
 
@@ -4212,13 +4395,13 @@ export default function Dashboard() {
                         <span>Valid Until:</span>
                         <span>{currentValidity}</span>
                       </div>
-                      <div className="font-mono text-neutral-600">
+                      <div className="font-mono text-neutral-600" title={canonicalId}>
                         Volunteer ID: <strong>{memberId}</strong>
                       </div>
                     </div>
                   </div>
 
-                  {/* Renew Button */}
+                  {/* Pay / Renew Button */}
                   <div className="shrink-0 flex flex-col gap-2">
                     <button
                       type="button"
@@ -4228,7 +4411,7 @@ export default function Dashboard() {
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                       </svg>
-                      <span>Renew Membership (₹365)</span>
+                      <span>{membershipLabels.actionLabelWithAmount}</span>
                     </button>
                     <span className="text-[0.6875rem] text-center text-neutral-500">
                       Extends membership by 1 full year
@@ -5140,8 +5323,17 @@ export default function Dashboard() {
                       <h2 className="font-display text-xl sm:text-2xl font-black text-brand-green-dark">
                         Welcome, {profile.full_name}!
                       </h2>
-                      <div className="text-xs font-medium text-neutral-600">
-                        {profile.email || 'Email not provided'} &bull; ID: <strong className="font-mono text-neutral-900">{memberId}</strong>
+                      <div className="text-xs font-medium text-neutral-600 flex flex-wrap items-center gap-1.5">
+                        <span>{profile.email || '—'} &bull; ID:</span>
+                        <strong className="font-mono text-neutral-900" title={canonicalId}>{memberId}</strong>
+                        <button
+                          type="button"
+                          onClick={handleCopyMemberId}
+                          title={`Copy full ID (${canonicalId})`}
+                          className="rounded border border-neutral-300 bg-white/80 px-1.5 py-0.5 text-[0.625rem] font-semibold text-neutral-700 hover:bg-neutral-100"
+                        >
+                          {copiedMemberId ? 'Copied' : 'Copy'}
+                        </button>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -5152,7 +5344,7 @@ export default function Dashboard() {
                           Joined {joinedDate}
                         </span>
                         <span className="inline-flex items-center rounded-full bg-brand-yellow-tint text-amber-900 border border-amber-300 px-2.5 py-0.5 text-xs font-bold font-display">
-                          Valid until {currentValidity}
+                          {membershipLabels.validityBadgeText}
                         </span>
                         {myPoints && (
                           <Link
@@ -5187,7 +5379,7 @@ export default function Dashboard() {
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                       </svg>
-                      <span>Renew Membership</span>
+                      <span>{membershipLabels.actionLabel}</span>
                     </button>
                   </div>
                 </div>
@@ -5232,10 +5424,17 @@ export default function Dashboard() {
                         className="rounded-xl border border-emerald-200 bg-white p-4 shadow-xs flex flex-col justify-between gap-3 hover:border-emerald-400 transition-all"
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[0.6875rem] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                              Issued &bull; {cert.event_date || '2026'}
-                            </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[0.6875rem] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                Issued &bull; {cert.event_date || '2026'}
+                              </span>
+                              {cert.event_category && (
+                                <span className="text-[0.6875rem] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                                  {cert.event_category}
+                                </span>
+                              )}
+                            </div>
                             <span className="text-[0.6875rem] font-medium text-neutral-500">
                               📍 {cert.event_district}
                             </span>

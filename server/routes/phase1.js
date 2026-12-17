@@ -249,7 +249,7 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
   async function saveRegistrationExtras(profileId, body, districtId) {
     if (!profileId) return;
     const record = {};
-    const clean = (v, n = 80) => String(v || '').trim().slice(0, n) || null;
+    const clean = (v, n = 80) => String(v || '').replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim().slice(0, n) || null;
     // Where they live (Tamil Nadu, another state, abroad) and which ID they gave
     const residency = ['tamil_nadu', 'india', 'abroad'].includes(body.residency) ? body.residency : 'tamil_nadu';
     record.residency = residency;
@@ -262,9 +262,18 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
     if (body.state) record.state = clean(body.state);
     if (body.home_district) record.home_district = clean(body.home_district);
     if (body.nationality) record.nationality = clean(body.nationality);
-    if (body.city) record.city = clean(body.city);
+    if (body.city) record.city = clean(body.city, 80);
+    if (body.panchayat !== undefined) record.panchayat = clean(body.panchayat, 120);
     if (body.address) record.address = clean(body.address, 300);
     if (body.pincode) record.pincode = clean(body.pincode, 20);
+    record.native_same_as_volunteering = body.native_same_as_volunteering !== false;
+    if (record.native_same_as_volunteering === false) {
+      if (body.native_state) record.native_state = clean(body.native_state, 80);
+      if (body.native_district) record.native_district = clean(body.native_district, 120);
+    } else {
+      record.native_state = null;
+      record.native_district = null;
+    }
     if (body.dob) record.dob = clean(body.dob, 20);
     if (body.gender) record.gender = clean(body.gender, 30);
     if (body.marital_status) record.marital_status = clean(body.marital_status, 30);
@@ -288,7 +297,28 @@ function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles,
       record.mode_of_work_list = body.mode_of_work_list.map(m => String(m || '').trim()).filter(Boolean).slice(0, 4);
     }
     if (Array.isArray(body.skills) && body.skills.length) {
-      record.skills = body.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 30);
+      record.skills = body.skills.map(s => clean(s, 40)).filter(Boolean).slice(0, 20);
+    }
+    if (body.skill_levels && typeof body.skill_levels === 'object' && !Array.isArray(body.skill_levels)) {
+      const levels = {};
+      for (const [k, v] of Object.entries(body.skill_levels)) {
+        if (['Familiar', 'Confident', 'Strong'].includes(v)) levels[clean(k, 40)] = v;
+      }
+      if (Object.keys(levels).length) record.skill_levels = levels;
+    }
+    if (body.motivation !== undefined) {
+      record.motivation = clean(body.motivation, 2000);
+    }
+    if (body.willing_to_lead === 'yes' || body.willing_to_lead === true) {
+      if (body.leadership_experience) record.leadership_experience = clean(body.leadership_experience, 80);
+      if (Array.isArray(body.leadership_areas)) record.leadership_areas = body.leadership_areas.map(a => clean(a, 60)).filter(Boolean).slice(0, 6);
+      if (body.leadership_team_size) record.leadership_team_size = clean(body.leadership_team_size, 40);
+      if (body.leadership_initiative) record.leadership_initiative = clean(body.leadership_initiative, 1200);
+    } else if (body.willing_to_lead === 'no' || body.willing_to_lead === false) {
+      record.leadership_experience = null;
+      record.leadership_areas = [];
+      record.leadership_team_size = null;
+      record.leadership_initiative = null;
     }
     if (Number(districtId) === CHENNAI_DISTRICT_ID && body.zone) {
       const zone = CHENNAI_ZONES.find(z => z.no === Number(body.zone));

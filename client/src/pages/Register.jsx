@@ -26,15 +26,31 @@ import TreeDedicationFields, {
   validateTreeDedicationClient
 } from '../components/form/TreeDedicationFields.jsx';
 import PastFieldWorkSelect from '../components/PastFieldWorkSelect.jsx';
+import ExpandableWordTextarea from '../components/form/ExpandableWordTextarea.jsx';
 import Spinner from '../components/Spinner.jsx';
 import REGISTRATION from '../data/registrationOptions.json';
 import { INDIAN_STATES, COUNTRIES, NATIONALITIES } from '../data/places.js';
 import { EMPTY_PHONE } from '../lib/phone.js';
 import { TREE_PLANTATION_COPY } from '../lib/membershipConfig.js';
 import {
+  REQUIRE_MOTIVATION_FOR_FRESHER,
+  MAX_EXPERIENCE_WORDS,
+  MAX_MOTIVATION_WORDS,
+  MAX_INITIATIVE_WORDS,
+  MAX_SKILLS,
+  SKILL_LEVELS,
+  SKILL_GROUPS,
+  LEADERSHIP_EXPERIENCE_OPTIONS,
+  LEADERSHIP_AREAS_OPTIONS,
+  LEADERSHIP_TEAM_SIZE_OPTIONS,
+  sanitizeSkillTag,
+  addUniqueSkill
+} from '../lib/volunteeringHelpers.js';
+import {
   ORG_TYPES,
   MAX_AUTHORITY_PERSONS,
   MAX_POC_CONTACTS,
+  AREA_LOCALITY_HELPER,
   sanitizeSingleLine,
   sanitizeMultiLine,
   normalizeWebsite,
@@ -43,14 +59,21 @@ import {
   validateCollabField
 } from '../lib/collabValidation.js';
 
+const TN_DISTRICT_NAMES = [...REGISTRATION.districts]
+  .map(d => d.name)
+  .sort((a, b) => a.localeCompare(b));
+
 const VOLUNTEER_FIELD_ORDER = [
   'photo_path', 'full_name', 'phone', 'email', 'dob', 'gender', 'marital_status',
   'blood_group', 'aadhaarNumber', 'passport_number', 'id_consent',
-  'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat',
+  'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id',
+  'native_same_as_volunteering', 'native_state', 'native_district',
+  'zone', 'ward', 'assembly_constituency', 'panchayat',
   'city', 'address', 'pincode',
   'affiliation', 'occupation', 'organization_name', 'study_standard', 'degree', 'year_of_study', 'subject', 'employer_name', 'qualification',
   'company_area',
-  'past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead', 'participation_type',
+  'past_field_work', 'previous_works', 'motivation', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours',
+  'willing_to_lead', 'leadership_experience', 'leadership_areas', 'leadership_team_size', 'leadership_initiative', 'participation_type',
   'password', 'confirm_password'
 ];
 
@@ -59,31 +82,20 @@ const CLUB_FIELD_ORDER = [
   'blood_group', 'aadhaarNumber', 'passport_number', 'id_consent',
   'affiliation', 'organization_name', 'work_study_status', 'employer_name',
   'company_area', 'occupation',
-  'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat',
+  'country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id',
+  'native_same_as_volunteering', 'native_state', 'native_district',
+  'zone', 'ward', 'assembly_constituency', 'panchayat',
   'city', 'address', 'pincode',
-  'past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead',
+  'past_field_work', 'previous_works', 'motivation', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours',
+  'willing_to_lead', 'leadership_experience', 'leadership_areas', 'leadership_team_size', 'leadership_initiative',
   'password', 'confirm_password'
-];
-
-const SKILL_SUGGESTIONS = [
-  // Technical
-  'Web Development', 'Mobile App Development', 'UI/UX Design', 'Data Analysis', 'Python / Coding',
-  'Database Management', 'IT & Tech Support', 'Cybersecurity', 'GIS Mapping', 'Automation & AI Tools',
-  // Non-Technical & Creative
-  'Graphic Design', 'Video Editing', 'Photography', 'Content Writing', 'Social Media Management',
-  'Public Speaking', 'Communication & PR', 'Event Management', 'Project Management', 'Fundraising',
-  'Accounting & Finance', 'Legal Aid & Compliance', 'Translation & Tamil Typing', 'Documentation & Reporting',
-  // Volunteer & Field-Based
-  'First Aid & CPR', 'Disaster Relief & Rescue', 'Blood Camp Coordination', 'Medical Camp Support',
-  'Teaching & Mentoring', 'Youth Mobilization', 'Community Outreach', 'Counseling & Mental Health',
-  'Tree Plantation & Ecology', 'Waste Management', 'Animal Welfare', 'Crowd & Logistics Management'
 ];
 
 // The volunteer form is filled in one box at a time. Each step lists the fields
 // it holds, so "Next" only checks those and an error can open the right step.
 const WHERE_YOU_LIVE_STEP = {
   title: 'Where you live',
-  fields: ['country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'zone', 'ward', 'assembly_constituency', 'panchayat', 'city', 'address', 'pincode']
+  fields: ['country', 'custom_country', 'nationality', 'state', 'home_district', 'district_id', 'native_same_as_volunteering', 'native_state', 'native_district', 'zone', 'ward', 'assembly_constituency', 'panchayat', 'city', 'address', 'pincode']
 };
 const PERSONAL_STEP = {
   title: 'Personal',
@@ -95,7 +107,12 @@ const AFFILIATION_STEP = {
 };
 const VOLUNTEERING_STEP = {
   title: 'Volunteering',
-  fields: ['past_field_work', 'previous_works', 'skills', 'wing_to_join', 'department', 'mode_of_work', 'availability_days', 'availability_hours', 'willing_to_lead', 'participation_type']
+  fields: [
+    'past_field_work', 'previous_works', 'motivation', 'skills', 'wing_to_join', 'department',
+    'mode_of_work', 'availability_days', 'availability_hours',
+    'willing_to_lead', 'leadership_experience', 'leadership_areas', 'leadership_team_size', 'leadership_initiative',
+    'participation_type'
+  ]
 };
 const SECURITY_STEP = {
   title: 'Account security',
@@ -134,11 +151,12 @@ const FIELD_ABOUT = {
   nationality: 'Choose Indian if you are an Indian citizen living abroad.',
   home_district: 'Your home district in Tamil Nadu.',
   city: 'Your city or town.',
-  district_id: 'Decides your district volunteer unit, coordinator and WhatsApp group.',
+  district_id: 'Decides your primary volunteering district unit, coordinator and WhatsApp group.',
+  native_district: 'Optional — specify only if your native district differs from your volunteering district.',
   zone: 'Chennai volunteers are organised by Greater Chennai Corporation zone.',
   ward: 'Your ward within the zone, for neighbourhood-level activities.',
   assembly_constituency: 'Helps us organise volunteers constituency-wise for local programmes.',
-  panchayat: 'Your panchayat, town or ward, for village and neighbourhood activities.',
+  panchayat: AREA_LOCALITY_HELPER,
   pincode: 'Your PIN or postal code, used to place you in the right local area.',
   wing_to_join: 'Management works behind the scenes (planning, finance, tech, media). Operations works on the ground (camps, drives, relief).',
   department: 'The team you will work with inside your wing. Read the description below the list to choose.',
@@ -540,7 +558,7 @@ function InstitutionForm({ districts }) {
     });
     fields.push(
       'country', 'custom_country', 'nationality', 'state', 'home_district',
-      'district_id', 'zone', 'ward', 'city', 'pincode', 'address',
+      'district_id', 'zone', 'ward', 'panchayat', 'city', 'pincode', 'address',
       'interests', 'proposal', 'participation_type', 'password', 'confirm_password'
     );
     return fields;
@@ -1087,7 +1105,7 @@ function InstitutionForm({ districts }) {
           )}
 
           <div className="min-w-0">
-            {label('district_id', inTN ? 'Native District' : 'Tamil Nadu district to collaborate with', true)}
+            {label('district_id', inTN ? 'Volunteering District' : 'Tamil Nadu volunteering district', true)}
             <DistrictSelect
               id="collab-district_id"
               invalid={Boolean(errors.district_id)}
@@ -1095,6 +1113,7 @@ function InstitutionForm({ districts }) {
               onChange={e => set('district_id', e.target.value)}
               onBlur={() => validateSingle('district_id')}
             />
+            <p className="mt-1 text-xs text-neutral-500">Where your organisation plans to volunteer or collaborate — determines primary TNV district coordination.</p>
             {errorText('district_id')}
           </div>
 
@@ -1107,11 +1126,11 @@ function InstitutionForm({ districts }) {
                 disabled: !form.district_id || availableConstituencies.length === 0,
                 placeholder: form.district_id ? 'Select Constituency' : 'Select a district first'
               })}
-              {field('panchayat', inChennai ? 'Area / Panchayat' : 'Area / Panchayat / Village')}
+              {field('panchayat', 'Area / Village / Locality', { hint: AREA_LOCALITY_HELPER, maxLength: 120 })}
             </>
           )}
 
-          {field('city', 'Town / City', { placeholder: 'Enter your town or city', autoComplete: 'address-level2', maxLength: 100 }, true)}
+          {field('city', 'Town / City', { placeholder: 'Enter your town or city', autoComplete: 'address-level2', maxLength: 80 }, true)}
           {field('pincode', abroad ? 'Postal Code' : 'PIN Code', {
             inputMode: abroad ? 'text' : 'numeric',
             maxLength: abroad ? 10 : 6,
@@ -1132,7 +1151,7 @@ function InstitutionForm({ districts }) {
               aria-invalid={Boolean(errors.address)}
               aria-describedby={errors.address ? 'collab-address-error' : undefined}
               autoComplete="street-address"
-              placeholder="Door No, Street Name, Locality"
+              placeholder="Door No., Street Name, Landmark"
               className={inputClass(errors.address)}
             />
             {errorText('address')}
@@ -1374,10 +1393,11 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
       blood_group: '', affiliation: '', organization_name: '',
       work_study_status: '', employer_name: '', company_area: '', occupation: '',
       study_standard: '', degree: '', year_of_study: '', subject: '', qualification: '',
-      address: '', district_id: '', zone: '', ward: '', assembly_constituency: '', panchayat: '', pincode: '',
+      address: '', district_id: '', native_same_as_volunteering: true, native_state: '', native_district: '', zone: '', ward: '', assembly_constituency: '', panchayat: '', pincode: '',
       wing_to_join: '', department: '', mode_of_work: '', mode_of_work_list: [], availability_days: '', availability_hours: '', preferred_designation: '',
+      leadership_experience: '', leadership_areas: [], leadership_team_size: '', leadership_initiative: '',
       participation_type: qPlanParam === 'free' ? 'volunteer' : (qPlanParam === 'membership' ? 'membership' : ''),
-      past_field_work: [], skills: [], previous_works: '', aadhaarNumber: '', aadhaar: '', id_consent: false, ngo_id: '', password: '', confirm_password: ''
+      past_field_work: [], skills: [], skill_levels: {}, previous_works: '', motivation: '', aadhaarNumber: '', aadhaar: '', id_consent: false, ngo_id: '', password: '', confirm_password: ''
     }
   });
 
@@ -1406,6 +1426,9 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
 
   // Watch form fields for dynamic dependencies
   const watchedDistrictId = watch('district_id');
+  const watchedNativeSame = watch('native_same_as_volunteering');
+  const watchedNativeState = watch('native_state') || '';
+  const watchedPincode = watch('pincode') || '';
   const watchedCountry = watch('country') || 'India';
   const watchedState = watch('state') || '';
   const residency = watch('residency') || 'tamil_nadu';
@@ -1449,16 +1472,42 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     goToStep(Math.min(step + 1, LAST_STEP));
   };
   const watchedPastFieldWork = watch('past_field_work') || [];
+  const isFresherSelected = watchedPastFieldWork.includes('Fresher');
   const watchedSkills = watch('skills') || [];
+  const watchedSkillLevels = watch('skill_levels') || {};
   const watchedPrevWorks = watch('previous_works') || '';
+  const watchedMotivation = watch('motivation') || '';
+  const watchedWillingToLead = watch('willing_to_lead') || '';
+  const watchedLeadershipAreas = watch('leadership_areas') || [];
+  const watchedLeadershipInitiative = watch('leadership_initiative') || '';
   const watchedZone = watch('zone');
   const watchedOrgName = watch('organization_name') || '';
   const watchedNgoId = watch('ngo_id') || '';
   const inChennai = inTN && isChennai(watchedDistrictId);
   const chennaiWards = useMemo(() => wardsForZone(watchedZone), [watchedZone]);
   const [skillInput, setSkillInput] = useState('');
+  const [skillError, setSkillError] = useState('');
   const [showSkillDropdown, setShowSkillDropdown] = useState(false);
   const skillsBoxRef = useRef(null);
+
+  // Prevent Fresher badge + multi-year Previous Experience contradiction
+  useEffect(() => {
+    if (isFresherSelected) {
+      setValue('previous_works', '');
+      clearErrors('previous_works');
+    }
+  }, [isFresherSelected, setValue, clearErrors]);
+
+  // Hide and clear Leadership Readiness fields whenever Willing to lead is not Yes
+  useEffect(() => {
+    if (watchedWillingToLead !== 'yes') {
+      setValue('leadership_experience', '');
+      setValue('leadership_areas', []);
+      setValue('leadership_team_size', '');
+      setValue('leadership_initiative', '');
+      clearErrors(['leadership_experience', 'leadership_areas', 'leadership_team_size', 'leadership_initiative']);
+    }
+  }, [watchedWillingToLead, setValue, clearErrors]);
 
   useEffect(() => {
     if (!showSkillDropdown) return;
@@ -1539,16 +1588,58 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     }
   }, [hideStudentEmployerField, setValue]);
 
-  // Zone and ward only apply to Chennai; a new zone needs a new ward
+  // Clear dependent location fields when volunteering district changes, plus zone/ward cascading
+  const prevDistrictRef = useRef(watchedDistrictId);
+  useEffect(() => {
+    if (prevDistrictRef.current !== watchedDistrictId) {
+      setValue('zone', '');
+      setValue('ward', '');
+      setValue('assembly_constituency', '');
+      prevDistrictRef.current = watchedDistrictId;
+    }
+  }, [watchedDistrictId, setValue]);
+
   useEffect(() => {
     if (!inChennai) {
       setValue('zone', '');
       setValue('ward', '');
     }
-  }, [inChennai]);
+  }, [inChennai, setValue]);
+
   useEffect(() => {
     setValue('ward', '');
-  }, [watchedZone]);
+  }, [watchedZone, setValue]);
+
+  // Clear native district/state when "same as volunteering district" is enabled
+  useEffect(() => {
+    if (watchedNativeSame !== false) {
+      setValue('native_state', '');
+      setValue('native_district', '');
+    }
+  }, [watchedNativeSame, setValue]);
+
+  const prevNativeStateRef = useRef(watchedNativeState);
+  useEffect(() => {
+    if (prevNativeStateRef.current !== watchedNativeState) {
+      setValue('native_district', '');
+      prevNativeStateRef.current = watchedNativeState;
+    }
+  }, [watchedNativeState, setValue]);
+
+  const watchedDistrictName = useMemo(
+    () => REGISTRATION.districts.find(d => String(d.id) === String(watchedDistrictId))?.name || '',
+    [watchedDistrictId]
+  );
+
+  const volunteerPincodeWarning = useMemo(
+    () => getPincodeMismatchWarning({
+      country: watchedCountry,
+      state: watchedState,
+      districtName: watchedDistrictName,
+      pincode: watchedPincode
+    }),
+    [watchedCountry, watchedState, watchedDistrictName, watchedPincode]
+  );
   // Individuals have no organisation to link
   useEffect(() => {
     if (!watchedAffiliation || watchedAffiliation === 'Individual') {
@@ -1580,12 +1671,52 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     return isNaN(age) ? null : age;
   }, [watchedDob]);
 
-  // Word count for previous works
-  const previousWorksWordCount = useMemo(() => {
-    const trimmed = watchedPrevWorks.trim();
-    if (!trimmed) return 0;
-    return trimmed.split(/\s+/).filter(Boolean).length;
-  }, [watchedPrevWorks]);
+  // Filtered service-first skill groups & instant custom option
+  const filteredSkillGroups = useMemo(() => {
+    const q = skillInput.trim().toLowerCase();
+    return SKILL_GROUPS.map(g => ({
+      category: g.category,
+      items: g.items.filter(item => !q || item.toLowerCase().includes(q))
+    })).filter(g => g.items.length > 0);
+  }, [skillInput]);
+
+  const typedSkillCandidate = sanitizeSkillTag(skillInput);
+  const showCustomAddOption = Boolean(
+    typedSkillCandidate &&
+    !SKILL_GROUPS.some(g => g.items.some(s => s.toLowerCase() === typedSkillCandidate.toLowerCase())) &&
+    !watchedSkills.some(s => s.toLowerCase() === typedSkillCandidate.toLowerCase())
+  );
+
+  const handleAddSkill = raw => {
+    const res = addUniqueSkill(watchedSkills, raw);
+    if (!res.ok) {
+      if (res.error) setSkillError(res.error);
+      return false;
+    }
+    setSkillError('');
+    setValue('skills', res.skills, { shouldValidate: true, shouldDirty: true });
+    setSkillInput('');
+    return true;
+  };
+
+  const handleRemoveSkill = skill => {
+    const nextSkills = watchedSkills.filter(s => s !== skill);
+    const nextLevels = { ...watchedSkillLevels };
+    delete nextLevels[skill];
+    setValue('skills', nextSkills, { shouldValidate: true, shouldDirty: true });
+    setValue('skill_levels', nextLevels, { shouldDirty: true });
+    setSkillError('');
+  };
+
+  const handleCycleSkillLevel = (skill, nextLevel) => {
+    const nextLevels = { ...watchedSkillLevels };
+    if (!nextLevel || nextLevels[skill] === nextLevel) {
+      delete nextLevels[skill];
+    } else {
+      nextLevels[skill] = nextLevel;
+    }
+    setValue('skill_levels', nextLevels, { shouldDirty: true });
+  };
 
   // Availability check on blur
   async function checkAvailability(field) {
@@ -1667,10 +1798,20 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
     const { confirm_password: _, custom_country: __, ...payload } = values;
 
     const pastArr = Array.isArray(payload.past_field_work) ? payload.past_field_work : [];
-    const skillsArr = Array.isArray(payload.skills) ? payload.skills : [];
-    const derivedPrevExperience = (payload.previous_works && payload.previous_works.trim())
-      ? payload.previous_works.trim()
-      : (pastArr.length ? (pastArr.includes('Fresher') ? 'Fresher' : pastArr.join(', ')) : 'Fresher');
+    const isFresherSubmit = pastArr.includes('Fresher');
+    const skillsArr = Array.isArray(payload.skills) ? payload.skills.map(sanitizeSkillTag).filter(Boolean).slice(0, MAX_SKILLS) : [];
+    const cleanSkillLevels = {};
+    skillsArr.forEach(sk => {
+      if (payload.skill_levels && SKILL_LEVELS.includes(payload.skill_levels[sk])) {
+        cleanSkillLevels[sk] = payload.skill_levels[sk];
+      }
+    });
+    const derivedPrevExperience = isFresherSubmit
+      ? null
+      : ((payload.previous_works && payload.previous_works.trim())
+          ? sanitizeMultiLine(payload.previous_works)
+          : (pastArr.length ? pastArr.join(', ') : null));
+    const cleanMotivation = sanitizeMultiLine(payload.motivation || '') || null;
 
     const resolvedCountry = payload.country === 'Other' ? (values.custom_country || '').trim() : payload.country;
     const occLower = (payload.occupation || '').trim().toLowerCase();
@@ -1691,13 +1832,25 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
         work_study_status: derivedWorkStatus,
         country: resolvedCountry,
         skills: skillsArr,
+        skill_levels: Object.keys(cleanSkillLevels).length ? cleanSkillLevels : undefined,
+        motivation: cleanMotivation,
+        leadership_experience: payload.willing_to_lead === 'yes' ? (payload.leadership_experience || null) : undefined,
+        leadership_areas: payload.willing_to_lead === 'yes' ? (payload.leadership_areas || []) : undefined,
+        leadership_team_size: payload.willing_to_lead === 'yes' ? (payload.leadership_team_size || null) : undefined,
+        leadership_initiative: payload.willing_to_lead === 'yes' ? (sanitizeMultiLine(payload.leadership_initiative || '') || null) : undefined,
         registration_type: isClub ? 'club' : 'volunteer',
         participation_type: payload.participation_type || 'volunteer',
         aadhaarNumber: abroad ? undefined : (payload.aadhaarNumber || payload.aadhaar),
         aadhaar: abroad ? undefined : (payload.aadhaarNumber || payload.aadhaar),
         passport_number: abroad ? (payload.passport_number || '').replace(/\s/g, '').toUpperCase() : undefined,
         assembly_constituency: inTN ? payload.assembly_constituency : null,
-        panchayat: inTN ? payload.panchayat : null,
+        panchayat: inTN ? sanitizeSingleLine(payload.panchayat || '') || null : null,
+        city: sanitizeSingleLine(payload.city || ''),
+        address: sanitizeMultiLine(payload.address || ''),
+        pincode: sanitizeSingleLine(payload.pincode || ''),
+        native_same_as_volunteering: payload.native_same_as_volunteering !== false,
+        native_state: payload.native_same_as_volunteering === false ? sanitizeSingleLine(payload.native_state || '') || null : null,
+        native_district: payload.native_same_as_volunteering === false ? sanitizeSingleLine(payload.native_district || '') || null : null,
         preferred_designation: payload.willing_to_lead === 'yes' ? 'Willing to lead' : null,
         district_id: Number(payload.district_id),
         zone: payload.zone ? Number(payload.zone) : null,
@@ -1790,7 +1943,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
   }
 
   return (
-    <section className="bg-neutral-bg py-8 sm:py-12 antialiased">
+    <section className="bg-neutral-bg pt-8 pb-24 sm:pt-12 sm:pb-28 antialiased">
       <div className="container-page max-w-[1440px]">
         <div className="text-center sm:text-left mb-6">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-brand-green/10 text-brand-green-dark mb-2">
@@ -2490,15 +2643,60 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 </>
               )}
 
-              {/* Tamil Nadu district: home district, or the one they will volunteer with */}
+              {/* Primary district: where the volunteer plans to participate */}
               <FormField
                 id="district_id"
-                label={inTN ? 'Native District *' : 'Tamil Nadu district to volunteer with *'}
-                hint={inTN ? 'Determines your district volunteer WhatsApp chapter.' : 'Your TNV ID and district WhatsApp group come from this district. Choose your native district if you have one.'}
+                label="Volunteering District *"
+                hint="Where you plan to volunteer — determines your profile district and district volunteer WhatsApp chapter."
                 error={errors.district_id?.message}
               >
                 {a => <DistrictSelect {...a} invalid={!!errors.district_id} {...register('district_id')} />}
               </FormField>
+
+              <div className="sm:col-span-2 rounded-xl border border-neutral-200 bg-neutral-bg/60 p-3.5 space-y-3">
+                <label className="flex min-h-tap cursor-pointer items-center gap-2.5 text-sm font-medium text-neutral-ink">
+                  <input
+                    id="native_same_as_volunteering"
+                    type="checkbox"
+                    className="h-4 w-4 shrink-0 accent-brand-green"
+                    {...register('native_same_as_volunteering')}
+                  />
+                  <span>My native district is the same as my volunteering district</span>
+                </label>
+
+                {watchedNativeSame === false && (
+                  <div className="grid gap-4 sm:grid-cols-2 pt-1 [&>*]:min-w-0">
+                    <FormField id="native_state" label="Native State / UT" error={errors.native_state?.message}>
+                      {a => (
+                        <select {...a} className={inputClass(errors.native_state)} {...register('native_state')}>
+                          <option value="">Same state / Select state (optional)</option>
+                          {INDIAN_STATES.map(st => <option key={st} value={st}>{st}</option>)}
+                        </select>
+                      )}
+                    </FormField>
+
+                    <FormField id="native_district" label="Native District" hint="Optional — select or enter your home district." error={errors.native_district?.message}>
+                      {a => (!watchedNativeState || watchedNativeState === 'Tamil Nadu') ? (
+                        <select {...a} className={inputClass(errors.native_district)} {...register('native_district')}>
+                          <option value="">Select native district (optional)</option>
+                          {TN_DISTRICT_NAMES.map(name => (
+                            <option key={name} value={name}>{name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          {...a}
+                          type="text"
+                          maxLength={120}
+                          placeholder="Enter your native district"
+                          className={inputClass(errors.native_district)}
+                          {...register('native_district')}
+                        />
+                      )}
+                    </FormField>
+                  </div>
+                )}
+              </div>
 
               {/* Chennai only: Greater Chennai Corporation zone and ward */}
               {inChennai && (
@@ -2555,12 +2753,14 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                   )}
                 </FormField>
 
-                {/* Area / Panchayat */}
-                <FormField id="panchayat" label={inChennai ? 'Area / Panchayat' : 'Area / Panchayat / Village'} error={errors.panchayat?.message}>
+                {/* Area / Village / Locality (optional) */}
+                <FormField id="panchayat" label="Area / Village / Locality" hint={AREA_LOCALITY_HELPER} error={errors.panchayat?.message}>
                   {a => (
                     <input
                       {...a}
                       type="text"
+                      maxLength={120}
+                      placeholder="e.g. Adyar, Velachery, Pollachi"
                       className={inputClass(errors.panchayat)}
                       {...register('panchayat')}
                     />
@@ -2575,6 +2775,7 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                   <input
                     {...a}
                     type="text"
+                    maxLength={80}
                     autoComplete="address-level2"
                     placeholder="Enter your town or city"
                     className={inputClass(errors.city)}
@@ -2591,19 +2792,26 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 error={errors.pincode?.message}
               >
                 {a => (
-                  <input
-                    {...a}
-                    type="text"
-                    inputMode={abroad ? 'text' : 'numeric'}
-                    maxLength={abroad ? 10 : 6}
-                    autoComplete="postal-code"
-                    className={inputClass(errors.pincode)}
-                    {...register('pincode', {
-                      onChange: e => {
-                        e.target.value = abroad ? e.target.value.replace(/[^A-Za-z0-9 -]/g, '').slice(0, 10) : e.target.value.replace(/\D/g, '').slice(0, 6);
-                      }
-                    })}
-                  />
+                  <div>
+                    <input
+                      {...a}
+                      type="text"
+                      inputMode={abroad ? 'text' : 'numeric'}
+                      maxLength={abroad ? 10 : 6}
+                      autoComplete="postal-code"
+                      className={inputClass(errors.pincode)}
+                      {...register('pincode', {
+                        onChange: e => {
+                          e.target.value = abroad ? e.target.value.replace(/[^A-Za-z0-9 -]/g, '').slice(0, 10) : e.target.value.replace(/\D/g, '').slice(0, 6);
+                        }
+                      })}
+                    />
+                    {volunteerPincodeWarning && !errors.pincode && (
+                      <p role="status" className="mt-1 text-xs font-medium text-amber-700">
+                        {volunteerPincodeWarning}
+                      </p>
+                    )}
+                  </div>
                 )}
               </FormField>
 
@@ -2613,8 +2821,9 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                   <textarea
                     {...a}
                     rows={2}
+                    maxLength={300}
                     autoComplete="street-address"
-                    placeholder="Door No, Street Name, Locality"
+                    placeholder="Door No., Street Name, Landmark"
                     className={inputClass(errors.address)}
                     {...register('address')}
                   />
@@ -2629,15 +2838,23 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
               subtitle="Share your past experience, skills, and preferred organizational wing and department"
             >
               {/* 1. Past Field Work Experience FIRST */}
-              <div className="col-span-full">
-                <label htmlFor="past_field_work" className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-neutral-ink">
-                  <span>Past Field Work Experience * <span className="font-normal text-neutral-600">(select all that apply)</span></span>
-                  <span className="text-xs font-semibold text-brand-green">TNV Central Registry Options</span>
+              <div className="col-span-full min-w-0">
+                <label htmlFor="past_field_work" className="mb-1.5 block text-sm font-semibold text-neutral-ink">
+                  Past Field Work Experience * <span className="font-normal text-neutral-600">(select all that apply)</span>
                 </label>
                 <PastFieldWorkSelect
                   departments={options.past_field_work_departments}
                   value={watchedPastFieldWork}
-                  onChange={(next) => setValue('past_field_work', next, { shouldValidate: true, shouldDirty: true })}
+                  onChange={(next) => {
+                    // Enforce mutual exclusivity: Fresher clears other items and previous_works
+                    if (next.includes('Fresher')) {
+                      setValue('past_field_work', ['Fresher'], { shouldValidate: true, shouldDirty: true });
+                      setValue('previous_works', '');
+                      clearErrors('previous_works');
+                    } else {
+                      setValue('past_field_work', next, { shouldValidate: true, shouldDirty: true });
+                    }
+                  }}
                   error={errors.past_field_work?.message}
                 />
                 <p className="mt-1.5 text-sm font-medium text-neutral-700">
@@ -2645,145 +2862,196 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                 </p>
               </div>
 
-              {/* Previous Experience (Optional) */}
+              {/* Previous Experience (Hidden & cleared for Fresher to avoid bio contradiction) */}
+              {!isFresherSelected && (
+                <FormField
+                  id="previous_works"
+                  label={isVolunteer ? 'Previous Experience' : 'Additional Field Work Details (Optional)'}
+                  error={errors.previous_works?.message}
+                  className="col-span-full"
+                >
+                  {a => (
+                    <ExpandableWordTextarea
+                      id={a.id}
+                      name="previous_works"
+                      label={isVolunteer ? 'Previous Experience' : 'Additional Field Work Details'}
+                      value={watchedPrevWorks}
+                      maxWords={MAX_EXPERIENCE_WORDS}
+                      placeholder={isVolunteer ? 'e.g., volunteered at campus eco-club, flood relief camp' : 'Optional: mention past organizations, NSS units, or specific campaigns.'}
+                      error={errors.previous_works?.message}
+                      helperText="Optional: click to expand editor (max 150 words)"
+                      describedBy={a['aria-describedby']}
+                      onChange={val => setValue('previous_works', val, { shouldValidate: true, shouldDirty: true })}
+                      onBlur={() => trigger('previous_works')}
+                    />
+                  )}
+                </FormField>
+              )}
+
+              {/* Motivation: Required for Fresher, optional for experienced volunteers */}
               <FormField
-                id="previous_works"
-                label={isVolunteer ? 'Previous Experience' : 'Additional Field Work Details (Optional)'}
-                hint={previousWorksWordCount > 0 ? `Word count: ${previousWorksWordCount} words (max 150 words)` : (isVolunteer ? 'e.g., any volunteer work done by you' : 'Optional: mention past organizations, NSS units, or specific campaigns.')}
-                error={errors.previous_works?.message}
+                id="motivation"
+                label={isFresherSelected && REQUIRE_MOTIVATION_FOR_FRESHER ? 'Why do you want to volunteer? *' : 'Why do you want to volunteer?'}
+                error={errors.motivation?.message}
                 className="col-span-full"
               >
                 {a => (
-                  <textarea
-                    {...a}
-                    rows={2}
-                    placeholder={isVolunteer ? 'e.g., any volunteer work done by you' : undefined}
-                    className={inputClass(errors.previous_works)}
-                    {...register('previous_works')}
+                  <ExpandableWordTextarea
+                    id={a.id}
+                    name="motivation"
+                    label="Why do you want to volunteer?"
+                    value={watchedMotivation}
+                    maxWords={MAX_MOTIVATION_WORDS}
+                    placeholder="What inspired you, or what impact would you like to create?"
+                    error={errors.motivation?.message}
+                    helperText="What inspired you, or what impact would you like to create? (max 150 words)"
+                    describedBy={a['aria-describedby']}
+                    onChange={val => setValue('motivation', val, { shouldValidate: true, shouldDirty: true })}
+                    onBlur={() => trigger('motivation')}
                   />
                 )}
               </FormField>
 
-              {/* Skills Tag Input (Technical, Non-Technical & Volunteer-Based) */}
-              <div className="col-span-full">
-                <label htmlFor="skills-input" className="mb-1.5 block text-sm font-semibold text-neutral-ink">
-                  Skills <span className="font-medium text-sm text-neutral-700">(Type a skill and press Enter, or pick from suggestions)</span>
-                </label>
+              {/* Skills Tag Input (Service-First Ordered Suggestions, Custom Typing & Optional Level) */}
+              <div className="col-span-full min-w-0">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="skills-input" className="block text-sm font-semibold text-neutral-ink">
+                    Skills <span className="font-medium text-sm text-neutral-700">(Type any skill and press Enter, or pick from suggestions)</span>
+                  </label>
+                  <span className="text-xs font-semibold text-neutral-500 tabular-nums">
+                    {watchedSkills.length} / {MAX_SKILLS} selected
+                  </span>
+                </div>
                 {watchedSkills.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-1.5">
-                    {watchedSkills.map(skill => (
-                      <span
-                        key={skill}
-                        className="inline-flex items-center gap-1 rounded-full bg-brand-green-tint px-3 py-1 text-xs font-semibold text-brand-green-dark border border-brand-green/25"
-                      >
-                        {skill}
-                        <button
-                          type="button"
-                          onClick={() => setValue('skills', watchedSkills.filter(s => s !== skill), { shouldDirty: true })}
-                          aria-label={`Remove ${skill}`}
-                          className="ml-0.5 text-brand-green-dark/70 hover:text-rose-600 font-bold"
+                  <div className="mb-2.5 flex flex-wrap gap-2">
+                    {watchedSkills.map(skill => {
+                      const activeLevel = watchedSkillLevels[skill] || '';
+                      return (
+                        <div
+                          key={skill}
+                          className="inline-flex flex-wrap items-center gap-1.5 rounded-xl bg-brand-green-tint/80 px-2.5 py-1.5 text-xs font-semibold text-brand-green-dark border border-brand-green/25"
                         >
-                          &times;
-                        </button>
-                      </span>
-                    ))}
+                          <span className="font-bold">{skill}</span>
+                          <select
+                            aria-label={`Strength level for ${skill}`}
+                            value={activeLevel}
+                            onChange={e => handleCycleSkillLevel(skill, e.target.value)}
+                            className="rounded-md border border-brand-green/30 bg-white px-1.5 py-0.5 text-[0.6875rem] font-semibold text-brand-green-dark focus:outline-none focus:ring-1 focus:ring-brand-green"
+                          >
+                            <option value="">Level (optional)</option>
+                            {SKILL_LEVELS.map(lvl => (
+                              <option key={lvl} value={lvl}>{lvl}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSkill(skill)}
+                            aria-label={`Remove ${skill}`}
+                            className="ml-0.5 rounded-full px-1 text-brand-green-dark/70 hover:text-rose-600 font-bold"
+                          >
+                            &times;
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 <div ref={skillsBoxRef} className="relative flex gap-2">
                   <input
                     id="skills-input"
                     type="text"
+                    maxLength={40}
                     value={skillInput}
+                    aria-invalid={Boolean(skillError || errors.skills)}
+                    aria-describedby={skillError || errors.skills ? 'skills-error' : 'skills-hint'}
                     onFocus={() => setShowSkillDropdown(true)}
                     onChange={e => {
                       setSkillInput(e.target.value);
+                      setSkillError('');
                       setShowSkillDropdown(true);
                     }}
                     onKeyDown={e => {
                       if (e.key === 'Enter' || e.key === ',') {
                         e.preventDefault();
-                        const val = skillInput.replace(/,$/, '').trim();
-                        if (val && !watchedSkills.some(s => s.toLowerCase() === val.toLowerCase())) {
-                          setValue('skills', [...watchedSkills, val], { shouldDirty: true });
-                        }
-                        setSkillInput('');
+                        handleAddSkill(skillInput.replace(/,$/, ''));
                       } else if (e.key === 'Escape') {
                         setShowSkillDropdown(false);
                       }
                     }}
-                    placeholder="e.g. Web Development, First Aid, Public Speaking, Video Editing..."
-                    className={inputClass(errors.skills)}
+                    placeholder="Type any skill (e.g. Community Outreach, First Aid, Teaching, Coding)..."
+                    className={inputClass(Boolean(skillError || errors.skills))}
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      const val = skillInput.trim();
-                      if (val && !watchedSkills.some(s => s.toLowerCase() === val.toLowerCase())) {
-                        setValue('skills', [...watchedSkills, val], { shouldDirty: true });
-                      }
-                      setSkillInput('');
-                    }}
+                    onClick={() => handleAddSkill(skillInput)}
                     className="shrink-0 rounded-lg border border-brand-green/40 bg-white px-4 text-xs font-bold text-brand-green hover:bg-brand-green-tint min-h-tap"
                   >
                     Add
                   </button>
                   {showSkillDropdown && (
-                    <div className="absolute left-0 right-16 top-full z-20 mt-1.5 max-h-80 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-xl space-y-1">
-                      {SKILL_SUGGESTIONS.filter(s =>
-                        isVolunteer
-                          ? (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase()))
-                          : (!watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase()) &&
-                             (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase())))
-                      ).map(s => {
-                        const selected = watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase());
-                        return (
-                          <button
-                            key={s}
-                            type="button"
-                            onClick={() => {
-                              if (isVolunteer) {
-                                const next = selected
-                                  ? watchedSkills.filter(existing => existing.toLowerCase() !== s.toLowerCase())
-                                  : [...watchedSkills, s];
-                                setValue('skills', next, { shouldDirty: true });
-                              } else {
-                                setValue('skills', [...watchedSkills, s], { shouldDirty: true });
-                                setSkillInput('');
-                              }
-                            }}
-                            className={`flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left text-base transition-colors ${
-                              selected
-                                ? 'bg-brand-green-tint font-bold text-brand-green-dark'
-                                : 'font-medium text-neutral-800 hover:bg-brand-green-tint/50 hover:text-brand-green-dark'
-                            }`}
-                          >
-                            {isVolunteer ? (
-                              <span
-                                className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${
-                                  selected ? 'border-brand-green' : 'border-neutral-400'
+                    <div className="absolute left-0 right-16 top-full z-20 mt-1.5 max-h-80 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2 shadow-xl space-y-2">
+                      {showCustomAddOption && (
+                        <button
+                          type="button"
+                          onClick={() => handleAddSkill(typedSkillCandidate)}
+                          className="flex w-full items-center gap-2 rounded-lg border border-brand-green/30 bg-brand-green-tint/50 px-3.5 py-2.5 text-left text-sm font-bold text-brand-green-dark hover:bg-brand-green-tint"
+                        >
+                          <span className="text-brand-green">+</span>
+                          <span>Add &ldquo;{typedSkillCandidate}&rdquo;</span>
+                        </button>
+                      )}
+                      {filteredSkillGroups.map(group => (
+                        <div key={group.category} className="space-y-1">
+                          <div className="px-3 pt-1.5 text-[0.6875rem] font-extrabold uppercase tracking-wider text-brand-green">
+                            {group.category}
+                          </div>
+                          {group.items.map(s => {
+                            const selected = watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase());
+                            return (
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() => {
+                                  if (selected) {
+                                    handleRemoveSkill(watchedSkills.find(ex => ex.toLowerCase() === s.toLowerCase()) || s);
+                                  } else {
+                                    handleAddSkill(s);
+                                  }
+                                }}
+                                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2 text-left text-sm transition-colors ${
+                                  selected
+                                    ? 'bg-brand-green-tint font-bold text-brand-green-dark'
+                                    : 'font-medium text-neutral-800 hover:bg-brand-green-tint/50 hover:text-brand-green-dark'
                                 }`}
                               >
-                                {selected && <span className="h-2.5 w-2.5 rounded-full bg-brand-green" />}
-                              </span>
-                            ) : null}
-                            <span>{isVolunteer ? s : `+ ${s}`}</span>
-                          </button>
-                        );
-                      })}
-                      {SKILL_SUGGESTIONS.filter(s =>
-                        isVolunteer
-                          ? (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase()))
-                          : (!watchedSkills.some(existing => existing.toLowerCase() === s.toLowerCase()) &&
-                             (!skillInput.trim() || s.toLowerCase().includes(skillInput.trim().toLowerCase())))
-                      ).length === 0 && (
-                        <p className="px-4 py-3 text-sm text-neutral-600">Press Enter or click Add to add &ldquo;{skillInput.trim()}&rdquo;</p>
+                                <span
+                                  className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border-2 ${
+                                    selected ? 'border-brand-green' : 'border-neutral-400'
+                                  }`}
+                                >
+                                  {selected && <span className="h-2 w-2 rounded-full bg-brand-green" />}
+                                </span>
+                                <span>{s}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                      {!showCustomAddOption && filteredSkillGroups.length === 0 && (
+                        <p className="px-4 py-3 text-sm text-neutral-600">Type a skill (2–40 chars) and press Enter or click Add.</p>
                       )}
                     </div>
                   )}
                 </div>
-                <p className="mt-1.5 text-sm font-medium text-neutral-700">
-                  Includes technical, creative/non-technical, and field volunteering skills.
-                </p>
+                {(skillError || errors.skills) ? (
+                  <p id="skills-error" role="alert" className="mt-1.5 text-sm font-medium text-status-no-answer">
+                    {skillError || errors.skills?.message}
+                  </p>
+                ) : (
+                  <p id="skills-hint" className="mt-1.5 text-sm font-medium text-neutral-700">
+                    Service, leadership, mentoring, sports, creative, and tech skills welcome. Optionally rate your strength per skill.
+                  </p>
+                )}
               </div>
 
               {/* 2. Wing Selection */}
@@ -2926,9 +3194,9 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
               </FormField>
 
               {/* Willing to lead a team */}
-              <fieldset className="min-w-0" aria-describedby={errors.willing_to_lead ? 'willing_to_lead-error' : 'willing_to_lead-hint'}>
+              <fieldset className="min-w-0 col-span-full" aria-describedby={errors.willing_to_lead ? 'willing_to_lead-error' : 'willing_to_lead-hint'}>
                 <legend className="mb-1.5 block font-semibold text-neutral-ink">Willing to lead? *</legend>
-                <div className="flex flex-col-reverse gap-3 sm:flex-row">
+                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:max-w-md">
                   {[['yes', 'Yes'], ['no', 'No']].map(([v, label]) => (
                     <label key={v} className="flex min-h-tap flex-1 cursor-pointer items-center gap-2 rounded-lg border border-neutral-muted/40 px-3 focus-within:ring-2 focus-within:ring-brand-green/30 has-[:checked]:border-brand-green has-[:checked]:bg-brand-green-tint/40">
                       <input type="radio" value={v} id={v === 'yes' ? 'willing_to_lead' : undefined} className="h-4 w-4 accent-brand-green" {...register('willing_to_lead')} />
@@ -2940,6 +3208,96 @@ export default function Register({ embeddedAdmin = false, onAdminSuccess }) {
                   ? <p id="willing_to_lead-error" role="alert" className="mt-1.5 text-sm font-medium text-status-no-answer">{errors.willing_to_lead.message}</p>
                   : <p id="willing_to_lead-hint" className="mt-1.5 text-sm font-medium text-neutral-700">Would you take charge of a team or an activity in your area?</p>}
               </fieldset>
+
+              {/* Conditional Leadership Readiness Follow-up */}
+              {watchedWillingToLead === 'yes' && (
+                <div className="col-span-full rounded-2xl border border-brand-green/30 bg-brand-green-tint/25 p-5 space-y-4">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-brand-green-dark">Leadership Readiness</h3>
+                    <p className="text-xs text-neutral-600 mt-0.5">Help coordinators match you with the right local team responsibilities.</p>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
+                    <FormField id="leadership_experience" label="Prior leadership experience *" error={errors.leadership_experience?.message}>
+                      {a => (
+                        <select {...a} className={inputClass(errors.leadership_experience)} {...register('leadership_experience')}>
+                          <option value="">Select experience level</option>
+                          {LEADERSHIP_EXPERIENCE_OPTIONS.map(opt => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      )}
+                    </FormField>
+
+                    <FormField id="leadership_team_size" label="Comfortable team size *" error={errors.leadership_team_size?.message}>
+                      {a => (
+                        <select {...a} className={inputClass(errors.leadership_team_size)} {...register('leadership_team_size')}>
+                          <option value="">Select team size</option>
+                          {LEADERSHIP_TEAM_SIZE_OPTIONS.map(opt => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      )}
+                    </FormField>
+                  </div>
+
+                  <fieldset className="min-w-0" aria-describedby={errors.leadership_areas ? 'leadership_areas-error' : undefined}>
+                    <legend className="mb-2 block text-sm font-semibold text-neutral-ink">Areas comfortable leading *</legend>
+                    <div id="leadership_areas" className="flex flex-wrap gap-2">
+                      {LEADERSHIP_AREAS_OPTIONS.map(area => {
+                        const checked = watchedLeadershipAreas.includes(area);
+                        return (
+                          <button
+                            key={area}
+                            type="button"
+                            onClick={() => {
+                              const next = checked
+                                ? watchedLeadershipAreas.filter(a => a !== area)
+                                : [...watchedLeadershipAreas, area];
+                              setValue('leadership_areas', next, { shouldValidate: true, shouldDirty: true });
+                            }}
+                            aria-pressed={checked}
+                            className={`min-h-tap rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              checked
+                                ? 'border-brand-green bg-brand-green text-white shadow-xs'
+                                : 'border-neutral-300 bg-white text-neutral-800 hover:border-brand-green/60'
+                            }`}
+                          >
+                            {area}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {errors.leadership_areas && (
+                      <p id="leadership_areas-error" role="alert" className="mt-1.5 text-sm font-medium text-status-no-answer">
+                        {errors.leadership_areas.message}
+                      </p>
+                    )}
+                  </fieldset>
+
+                  <FormField
+                    id="leadership_initiative"
+                    label="One example of taking initiative"
+                    error={errors.leadership_initiative?.message}
+                  >
+                    {a => (
+                      <ExpandableWordTextarea
+                        id={a.id}
+                        name="leadership_initiative"
+                        label="One example of taking initiative"
+                        value={watchedLeadershipInitiative}
+                        maxWords={MAX_INITIATIVE_WORDS}
+                        placeholder="Optional: briefly describe a time you organized people or solved a community need"
+                        error={errors.leadership_initiative?.message}
+                        helperText="Optional: click to expand editor (max 100 words)"
+                        describedBy={a['aria-describedby']}
+                        onChange={val => setValue('leadership_initiative', val, { shouldValidate: true, shouldDirty: true })}
+                        onBlur={() => trigger('leadership_initiative')}
+                      />
+                    )}
+                  </FormField>
+                </div>
+              )}
 
               {/* Volunteer vs Membership Choice (Volunteer Registration only) */}
               {isVolunteer && (

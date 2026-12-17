@@ -13,6 +13,17 @@ const NAME_OR_DESIGNATION_RE = /^[\p{L}.\-' ]{2,100}$/u;
 const HAS_LETTER_RE = /\p{L}/u;
 const REG_NUMBER_RE = /^[A-Za-z0-9/.\-]{2,50}$/;
 const STREET_ADDRESS_RE = /^[\p{L}\p{N}\s,./\-\r\n]+$/u;
+const HAS_ALNUM_OR_TAMIL_RE = /[A-Za-z0-9\u0B80-\u0BFF]/;
+
+export const AREA_LOCALITY_HELPER = 'Village, panchayat, or neighbourhood name (optional)';
+
+export function validateLocalityName(raw) {
+  const v = sanitizeSingleLine(raw || '');
+  if (!v) return '';
+  if (v.length > 120) return 'Area / Village / Locality can be at most 120 characters.';
+  if (!HAS_ALNUM_OR_TAMIL_RE.test(v)) return 'Area / Village / Locality must contain letters or numbers.';
+  return '';
+}
 
 export function stripUnsafe(val) {
   if (typeof val !== 'string') return '';
@@ -191,9 +202,13 @@ export function validateCollabField(name, { form, logo, authorityPersons, pocs, 
   if (name === 'district_id') return form.district_id ? '' : 'Choose a district.';
   if (name === 'zone') return inChennai && !form.zone ? 'Choose the Chennai Corporation zone.' : '';
   if (name === 'ward') return inChennai && !form.ward ? 'Choose the ward.' : '';
+  if (name === 'panchayat') return validateLocalityName(form.panchayat);
   if (name === 'city') {
     const v = sanitizeSingleLine(form.city);
-    return v.length >= 2 && v.length <= 100 ? '' : 'Town / City must be 2–100 characters.';
+    if (v.length < 2 || v.length > 80 || !HAS_ALNUM_OR_TAMIL_RE.test(v)) {
+      return 'Town / City must be 2–80 characters.';
+    }
+    return '';
   }
   if (name === 'pincode') {
     const v = String(form.pincode || '').trim();

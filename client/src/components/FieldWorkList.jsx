@@ -11,20 +11,28 @@ export function fieldWorkItems(record) {
   return [];
 }
 
-export default function FieldWorkList({ record, className = '' }) {
+export default function FieldWorkList({ record, className = '', noteClassName = '' }) {
   const items = fieldWorkItems(record);
-  const notes = (record?.previous_works || record?.previous_experience || '').trim();
+  const isFresher = items.some(item => /^fresher$/i.test(String(item).trim()));
+  const rawNotes = (record?.previous_works || record?.previous_experience || '').trim();
+  const hasMismatch = Boolean(
+    isFresher &&
+    rawNotes &&
+    !/^(fresher|nil|none|na|n\/a)$/i.test(rawNotes) &&
+    rawNotes !== items.join(', ')
+  );
+  const notes = isFresher && !hasMismatch ? '' : rawNotes;
   // The server saves the joined selections as previous_works when no notes were
   // typed, so only show notes that say something the chips don't
-  const notesAddInfo = notes && notes !== items.join(', ') && !(items.includes('Fresher') && /^fresher$/i.test(notes));
+  const notesAddInfo = notes && notes !== items.join(', ');
 
   if (!items.length && !notes) {
-    return <span className={`text-neutral-500 ${className}`}>Not provided</span>;
+    return <span className={`text-neutral-500 ${className}`}>—</span>;
   }
 
   return (
     <div className={className}>
-      {items.length > 0 && (
+      {items.length > 0 && !hasMismatch && (
         <ul className="flex flex-wrap gap-1.5" aria-label="Past field work">
           {items.map(item => (
             <li
@@ -36,8 +44,11 @@ export default function FieldWorkList({ record, className = '' }) {
           ))}
         </ul>
       )}
-      {(notesAddInfo || !items.length) && (
-        <p className={`text-sm leading-relaxed text-neutral-800 ${items.length ? 'mt-2' : ''}`}>{notes}</p>
+      {hasMismatch && (
+        <div className="mb-1 text-[0.6875rem] font-semibold text-neutral-600">Experience details</div>
+      )}
+      {(notesAddInfo || !items.length || hasMismatch) && (
+        <p className={`text-sm leading-relaxed text-neutral-800 ${items.length && !hasMismatch ? 'mt-2' : ''} ${noteClassName}`}>{notes}</p>
       )}
     </div>
   );

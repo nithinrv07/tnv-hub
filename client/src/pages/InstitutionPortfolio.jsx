@@ -208,7 +208,7 @@ export default function InstitutionPortfolio() {
               <DetailRow label="City & PIN" value={[org.city, org.pincode].filter(Boolean).join(' - ')} />
               <DetailRow label="District" value={org.district_name} />
               <DetailRow label="Chennai Zone / Ward" value={org.zone_name ? `${org.zone_name}${org.ward ? ` · Ward ${org.ward}` : ''}` : null} />
-              <DetailRow label="Constituency / Panchayat" value={[org.assembly_constituency, org.panchayat].filter(Boolean).join(' · ')} />
+              <DetailRow label="Constituency / Area / Locality" value={[org.assembly_constituency, org.panchayat].filter(Boolean).join(' · ')} />
               <DetailRow label="State / Country" value={[org.state, org.country].filter(Boolean).join(', ')} />
             </dl>
           </section>

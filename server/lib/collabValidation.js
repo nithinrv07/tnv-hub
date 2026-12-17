@@ -358,10 +358,13 @@ function validateCollabRegistration(body = {}, districts = []) {
 
   const assembly_constituency = inTN ? sanitizeSingleLine(body.assembly_constituency || '') : '';
   const panchayat = inTN ? sanitizeSingleLine(body.panchayat || '') : '';
+  if (panchayat && (panchayat.length > 120 || !/[A-Za-z0-9\u0B80-\u0BFF]/.test(panchayat))) {
+    return { field: 'panchayat', error: 'Area / Village / Locality must contain letters or numbers (max 120 characters).' };
+  }
 
   const city = sanitizeSingleLine(body.city || '');
-  if (city.length < 2 || city.length > 100) {
-    return { field: 'city', error: 'Town / City must be 2–100 characters.' };
+  if (city.length < 2 || city.length > 80 || !/[A-Za-z0-9\u0B80-\u0BFF]/.test(city)) {
+    return { field: 'city', error: 'Town / City must be 2–80 characters.' };
   }
 
   const pincode = sanitizeSingleLine(body.pincode || '');

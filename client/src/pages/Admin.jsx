@@ -5085,12 +5085,13 @@ export default function Admin() {
                             {renderBox('Country', a.country || (a.residency !== 'abroad' ? 'India' : null))}
                             {renderBox('Nationality', a.nationality)}
                             {renderBox('State / Union Territory', a.state || (a.residency === 'tamil_nadu' ? 'Tamil Nadu' : null))}
-                            {renderBox('Native / Volunteering District', a.district_name)}
+                            {renderBox('Volunteering District', a.volunteering_district || a.district_name)}
+                            {a.native_same_as_volunteering === false && renderBox('Native District', [a.native_district, a.native_state && a.native_state !== 'Tamil Nadu' ? a.native_state : null].filter(Boolean).join(', '))}
                             {renderBox('Other State / County District', a.home_district)}
                             {renderBox('Chennai Corporation Zone', a.zone_name ? `${a.zone_name} (Zone ${a.zone})` : a.zone ? `Zone ${a.zone}` : null)}
                             {renderBox('Chennai Ward', a.ward ? `Ward ${a.ward}` : null)}
                             {renderBox('Assembly Constituency', a.assembly_constituency)}
-                            {renderBox('Panchayat / Ward', a.panchayat)}
+                            {renderBox('Area / Village / Locality', a.panchayat)}
                             {renderBox('Town / City', a.city)}
                             {renderBox(a.residency === 'abroad' ? 'Postal Code' : 'PIN Code', a.pincode)}
                             {renderBox('Street Address', a.address, true)}
@@ -5127,7 +5128,7 @@ export default function Admin() {
                             {renderBox('Preferred Mode of Work', a.mode_of_work)}
                             {renderBox('When Available', a.availability_days)}
                             {renderBox('Hours per Week', a.availability_hours)}
-                            {renderBox('Skills', Array.isArray(a.skills) && a.skills.length ? a.skills.join(', ') : null, true)}
+                            {renderBox('Skills', Array.isArray(a.skills) && a.skills.length ? a.skills.map(sk => (a.skill_levels && a.skill_levels[sk] ? `${sk} (${a.skill_levels[sk]})` : sk)).join(', ') : null, true)}
                             <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200 col-span-full">
                               <div className="text-neutral-600 text-[0.6875rem] uppercase font-bold tracking-wide mb-1.5">Past Field Work Experience</div>
                               {Array.isArray(a.past_field_work) && a.past_field_work.length > 0 ? (
@@ -5136,7 +5137,12 @@ export default function Admin() {
                                 <div className="text-sm font-medium italic text-neutral-500">Not filled</div>
                               )}
                             </div>
-                            {renderBox('Previous Experience', a.previous_works || a.previous_experience, true)}
+                            {renderBox('Previous Experience', a.past_field_work?.includes('Fresher') ? null : (a.previous_works || a.previous_experience), true)}
+                            {renderBox('Why Volunteer (Motivation)', a.motivation, true)}
+                            {a.willing_to_lead === true && renderBox('Leadership Experience', a.leadership_experience)}
+                            {a.willing_to_lead === true && renderBox('Leadership Team Size', a.leadership_team_size)}
+                            {a.willing_to_lead === true && renderBox('Leadership Areas', Array.isArray(a.leadership_areas) && a.leadership_areas.length ? a.leadership_areas.join(', ') : null, true)}
+                            {a.willing_to_lead === true && renderBox('Leadership Initiative Example', a.leadership_initiative, true)}
                           </div>
                         </div>
                       </div>

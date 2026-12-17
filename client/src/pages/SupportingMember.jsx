@@ -6,9 +6,11 @@ import { saveToken } from '../lib/session.js';
 import { EMPTY_PHONE, parsePhoneInput, validatePhoneValue } from '../lib/phone.js';
 import {
   STRICT_EMAIL_RE,
+  AREA_LOCALITY_HELPER,
   getPincodeMismatchWarning,
   sanitizeMultiLine,
   sanitizeSingleLine,
+  validateLocalityName,
   validatePersonName
 } from '../lib/collabValidation.js';
 import { SUPPORTING_MEMBERSHIP_PLAN } from '../lib/membershipConfig.js';
@@ -95,6 +97,7 @@ export default function SupportingMember() {
     if (name === 'district_id') return nextForm.district_id ? '' : 'Choose a district.';
     if (name === 'zone') return inChennai && !nextForm.zone ? 'Choose the Chennai Corporation zone.' : '';
     if (name === 'ward') return inChennai && !nextForm.ward ? 'Choose the ward.' : '';
+    if (name === 'panchayat') return validateLocalityName(nextForm.panchayat);
     if (name === 'pincode') {
       const v = String(nextForm.pincode || '').trim();
       if (abroad) return /^[A-Za-z0-9 -]{3,10}$/.test(v) ? '' : 'Enter your postal code.';
@@ -168,7 +171,7 @@ export default function SupportingMember() {
   };
 
   const orderedFields = () => {
-    const list = ['full_name', 'email', 'phone', 'country', 'state', 'home_district', 'district_id', 'zone', 'ward', 'pincode'];
+    const list = ['full_name', 'email', 'phone', 'country', 'state', 'home_district', 'district_id', 'zone', 'ward', 'panchayat', 'pincode'];
     if (dedication.dedicate_for === 'other') {
       list.push('honoree_name', 'custom_occasion', 'dedication_note');
     }
@@ -268,7 +271,7 @@ export default function SupportingMember() {
   };
 
   return (
-    <section className="bg-neutral-bg py-8 sm:py-12">
+    <section className="bg-neutral-bg pt-8 pb-24 sm:pt-12 sm:pb-28">
       <div className="container-page max-w-4xl">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -408,7 +411,7 @@ export default function SupportingMember() {
 
               <div className="min-w-0">
                 <label htmlFor="sm-district_id" className="mb-1 block text-sm font-semibold text-neutral-ink">
-                  {inTN ? 'Native District' : 'Tamil Nadu District'} <span className="text-status-no-answer">*</span>
+                  Volunteering District <span className="text-status-no-answer">*</span>
                 </label>
                 <DistrictSelect
                   id="sm-district_id"
@@ -417,6 +420,7 @@ export default function SupportingMember() {
                   onBlur={() => setErrors(p => ({ ...p, district_id: validateField('district_id') }))}
                   invalid={Boolean(errors.district_id)}
                 />
+                <p className="mt-1 text-xs text-neutral-500">Where you plan to volunteer — determines your profile district and district volunteer WhatsApp chapter.</p>
                 {errors.district_id && <p role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{errors.district_id}</p>}
               </div>
 
@@ -473,15 +477,22 @@ export default function SupportingMember() {
                   </div>
                   <div className="min-w-0">
                     <label htmlFor="sm-panchayat" className="mb-1 block text-sm font-semibold text-neutral-ink">
-                      {inChennai ? 'Area / Panchayat' : 'Area / Panchayat / Village'}
+                      Area / Village / Locality
                     </label>
                     <input
                       id="sm-panchayat"
                       type="text"
+                      maxLength={120}
                       value={form.panchayat}
                       onChange={e => set('panchayat', e.target.value)}
-                      className={inputClass(false)}
+                      onBlur={() => setErrors(p => ({ ...p, panchayat: validateField('panchayat') }))}
+                      aria-invalid={Boolean(errors.panchayat)}
+                      aria-describedby={errors.panchayat ? 'sm-panchayat-error' : 'sm-panchayat-hint'}
+                      placeholder="e.g. Adyar, Velachery, Pollachi"
+                      className={inputClass(errors.panchayat)}
                     />
+                    {!errors.panchayat && <p id="sm-panchayat-hint" className="mt-1 text-xs text-neutral-500">{AREA_LOCALITY_HELPER}</p>}
+                    {errors.panchayat && <p id="sm-panchayat-error" role="alert" className="mt-1 text-xs font-medium text-status-no-answer">{errors.panchayat}</p>}
                   </div>
                 </>
               )}

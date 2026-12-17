@@ -55,6 +55,14 @@ const {
   sanitizeMultiLine: sanitizeGlobalMultiLine
 } = require('./lib/collabValidation');
 const {
+  CERTIFICATE_EVENT_CATEGORIES,
+  normalizePhoneKey,
+  phonesMatchNormalized,
+  normalizeEventCategory,
+  buildCertificateDedupKey,
+  importLinkedCertificates
+} = require('./lib/certificateLinking');
+const {
   DISTRICT_CONSTITUENCIES,
   AFFILIATIONS,
   WORK_STUDY_STATUSES,
@@ -254,6 +262,7 @@ const deletedTaskIds = new Set();
 const deletedEventIds = new Set();
 const deletedCertificateIds = new Set();
 const inMemoryCertificateTemplates = [];
+const inMemoryLinkedCertificates = [];
 
 // Helper: dynamic event status resolution based on IST date/time
 function resolveEventStatus(evt) {
@@ -570,6 +579,9 @@ async function syncCertificateTemplatesFromStorage({ bypassCache = true } = {}) 
         }
       }
     }
+    if (snap && Array.isArray(snap.linked)) {
+      importLinkedCertificates(inMemoryLinkedCertificates, snap.linked);
+    }
   } catch (_e) { }
 }
 
@@ -577,6 +589,7 @@ async function syncCertificateTemplatesToStorage() {
   try {
     await supabaseBridge.saveSupabaseSnapshot('sync_certificates', {
       items: inMemoryCertificateTemplates,
+      linked: inMemoryLinkedCertificates,
       deleted: Array.from(deletedCertificateIds)
     });
     const localJson = path.join(__dirname, 'data', 'certificate_templates.json');
@@ -1857,6 +1870,10 @@ async function handleRequest(req, res) {
     if (uid && ruid && uid === ruid) return true;
     if (utnv && ruid && utnv === ruid) return true;
     if (umail && rmail && umail === rmail) return true;
+    if (user.phone) {
+      if (phonesMatchNormalized(user.phone, reg.volunteer_phone)) return true;
+      if (Array.isArray(reg.attendees) && reg.attendees.some(att => phonesMatchNormalized(user.phone, att && att.phone))) return true;
+    }
     if (uname && rname && uname === rname) return true;
     return false;
   }
@@ -2883,10 +2900,11 @@ async function handleRequest(req, res) {
 
     // GET /api/events/:id/certificates/lookup?phone=... or ?ticket_id=... (Participant Certificate Lookup & Eligibility)
     if (req.method === 'GET' && subAction === 'certificates' && subSubAction === 'lookup') {
-      const phone = (parsedUrl.query.phone || '').toString().trim().replace(/\D/g, '');
+      const rawPhone = (parsedUrl.query.phone || '').toString().trim();
+      const phoneKey = normalizePhoneKey(rawPhone);
       const ticketId = (parsedUrl.query.ticket_id || '').toString().trim();
 
-      if (!phone && !ticketId) {
+      if (!phoneKey && !ticketId) {
         return sendJson(res, 400, { ok: false, error: 'Registered mobile number or ticket ID is required.' });
       }
 
@@ -2902,15 +2920,15 @@ async function handleRequest(req, res) {
         });
       }
 
-      // Check registered attendee status
+      // Check registered attendee status using normalized E.164/national phone matching
       const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
       const matchedList = [];
 
       for (const reg of regs) {
         if (Array.isArray(reg.attendees)) {
           for (const att of reg.attendees) {
-            const attPhone = (att.phone || reg.volunteer_phone || '').replace(/\D/g, '');
-            const phoneMatch = phone && attPhone && (attPhone.slice(-10) === phone.slice(-10));
+            const attRawPhone = att.phone || reg.volunteer_phone || '';
+            const phoneMatch = Boolean(phoneKey && phonesMatchNormalized(phoneKey, attRawPhone));
             const ticketMatch = ticketId && (att.ticket_id === ticketId);
             if (ticketMatch || phoneMatch) {
               matchedList.push({ att, reg });
@@ -5259,6 +5277,8 @@ async function handleRequest(req, res) {
           event_title: evt.title,
           event_date: evt.start_date,
           event_district: evt.district,
+          event_category: normalizeEventCategory(body.eventCategory || body.event_category || evt.category, evt.title),
+          certificate_type: sanitizeGlobalSingleLine(String(body.certificateType || body.certificate_type || 'Participation')) || 'Participation',
           image_url: finalImageUrl,
           name_position: namePosition,
           qr_position: qrPosition,
@@ -5318,6 +5338,37 @@ async function handleRequest(req, res) {
     });
   }
 
+  // --- POST /api/certificates/link (Admin: Phone-normalized certificate import & duplicate-safe linking) ---
+  if (req.method === 'POST' && pathname === '/api/certificates/link') {
+    const authUser = await getAuthUser(req);
+    if (!authUser || (authUser.role !== 'master_admin' && authUser.role !== 'admin')) {
+      return sendJson(res, 403, { ok: false, error: 'Access denied: Admin role required' });
+    }
+    let bodyStr = '';
+    req.on('data', chunk => { bodyStr += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = JSON.parse(bodyStr || '{}');
+        const entries = Array.isArray(body.certificates) ? body.certificates : [body];
+        await syncCertificateTemplatesFromStorage();
+        const result = importLinkedCertificates(inMemoryLinkedCertificates, entries);
+        if (!result.ok) {
+          return sendJson(res, 400, { ok: false, error: result.error });
+        }
+        await syncCertificateTemplatesToStorage();
+        return sendJson(res, 200, {
+          ok: true,
+          imported_count: result.imported.length,
+          skipped_duplicates: result.skipped_duplicates,
+          certificates: result.imported
+        });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid JSON body: ' + err.message });
+      }
+    });
+    return;
+  }
+
   // --- GET /api/certificates/my-certificates (Volunteer: List issued certificates) ---
   if (req.method === 'GET' && pathname === '/api/certificates/my-certificates') {
     const authUser = await getAuthUser(req);
@@ -5328,14 +5379,25 @@ async function handleRequest(req, res) {
     await syncEventsFromStorage();
     await syncCertificateTemplatesFromStorage();
 
-    // Find registrations belonging to authUser
+    // Find registrations belonging to authUser (user_id, email, name, or normalized phone)
     const myRegistrations = inMemoryEventRegistrations.filter(r => isUserMatchRegistration(authUser, r));
 
     const publishedCertificates = [];
+    const seenCertKeys = new Set();
+    const authPhoneKey = normalizePhoneKey(authUser.phone || '');
+
     for (const reg of myRegistrations) {
       const tmpl = inMemoryCertificateTemplates.find(t => t.event_id === reg.event_id && String(t.status || '').toUpperCase() === 'PUBLISHED');
       if (tmpl) {
         const evt = inMemoryEvents.find(e => e.id === reg.event_id) || {};
+        const certType = tmpl.certificate_type || 'Participation';
+        const dedupKey = buildCertificateDedupKey({
+          normalizedPhone: reg.volunteer_phone || authPhoneKey || authUser.id,
+          eventId: reg.event_id,
+          certificateType: certType
+        });
+        if (seenCertKeys.has(dedupKey)) continue;
+        seenCertKeys.add(dedupKey);
         publishedCertificates.push({
           registration_id: reg.id,
           event_id: reg.event_id,
@@ -5343,6 +5405,8 @@ async function handleRequest(req, res) {
           event_date: evt.start_date || tmpl.event_date || '',
           event_venue: evt.venue || 'Tamil Nadu',
           event_district: evt.district || tmpl.event_district || 'Tamil Nadu',
+          event_category: normalizeEventCategory(tmpl.event_category || evt.category, evt.title || tmpl.event_title || ''),
+          certificate_type: certType,
           volunteer_name: reg.volunteer_name || authUser.full_name,
           volunteer_email: reg.volunteer_email || authUser.email,
           image_url: tmpl.image_url,
@@ -5352,6 +5416,31 @@ async function handleRequest(req, res) {
           registered_at: reg.registered_at
         });
       }
+    }
+
+    // Merge phone-linked imported certificates (e.g. legacy Medical Camp or Sevai Chemmal Award function)
+    for (const linked of inMemoryLinkedCertificates) {
+      const matchesPhone = authPhoneKey && phonesMatchNormalized(authPhoneKey, linked.normalized_phone);
+      const matchesEmail = authUser.email && linked.volunteer_email && authUser.email.toLowerCase() === linked.volunteer_email;
+      if (!matchesPhone && !matchesEmail) continue;
+      if (seenCertKeys.has(linked.dedup_key)) continue;
+      seenCertKeys.add(linked.dedup_key);
+      publishedCertificates.push({
+        registration_id: linked.registration_id,
+        event_id: linked.event_id,
+        event_title: linked.event_title,
+        event_date: linked.event_date,
+        event_venue: linked.event_venue,
+        event_district: linked.event_district,
+        event_category: linked.event_category || normalizeEventCategory('', linked.event_title),
+        certificate_type: linked.certificate_type || 'Participation',
+        volunteer_name: linked.volunteer_name || authUser.full_name,
+        volunteer_email: linked.volunteer_email || authUser.email,
+        image_url: linked.image_url,
+        name_position: linked.name_position,
+        qr_position: linked.qr_position,
+        published_at: linked.published_at
+      });
     }
 
     return sendJson(res, 200, { ok: true, certificates: publishedCertificates });
@@ -5614,28 +5703,148 @@ async function handleRequest(req, res) {
           return res.end(JSON.stringify({ error: abroad ? 'Enter a valid postal code' : 'PIN code must contain exactly 6 digits (numbers only)', field: 'pincode' }));
         }
 
+        const cleanPanchayat = sanitizeGlobalSingleLine(body.panchayat || '');
+        if (cleanPanchayat && (cleanPanchayat.length > 120 || !/[A-Za-z0-9\u0B80-\u0BFF]/.test(cleanPanchayat))) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Area / Village / Locality must contain letters or numbers (max 120 characters).', field: 'panchayat' }));
+        }
+
+        const cleanCity = body.city !== undefined ? sanitizeGlobalSingleLine(body.city || '') : '';
+        if (body.city !== undefined && (cleanCity.length < 2 || cleanCity.length > 80 || !/[A-Za-z0-9\u0B80-\u0BFF]/.test(cleanCity))) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Town / City must be 2–80 characters.', field: 'city' }));
+        }
+
+        const cleanAddress = body.address !== undefined ? sanitizeGlobalMultiLine(body.address || '') : '';
+        if (body.address !== undefined && (cleanAddress.length < 5 || cleanAddress.length > 300)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Street address must be 5–300 characters.', field: 'address' }));
+        }
+
+        const nativeSame = body.native_same_as_volunteering !== false;
+        const cleanNativeState = nativeSame ? null : (sanitizeGlobalSingleLine(body.native_state || '') || null);
+        const cleanNativeDistrict = nativeSame ? null : (sanitizeGlobalSingleLine(body.native_district || '') || null);
+        if (!nativeSame && cleanNativeDistrict && (cleanNativeDistrict.length > 120 || !/[A-Za-z0-9\u0B80-\u0BFF]/.test(cleanNativeDistrict))) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Native district must contain letters or numbers (max 120 characters).', field: 'native_district' }));
+        }
+
         // Blood Group is mandatory (module parity)
         if (!body.blood_group || body.blood_group.trim().length === 0) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Blood group is required', field: 'blood_group' }));
         }
 
-        // Previous experience / works: min 5 words unless 'Nil'/'None'/'NA'/'Fresher' or past_field_work provided, max 150 words
-        const pastWorkArr = Array.isArray(body.past_field_work) ? body.past_field_work : (body.past_field_work ? [body.past_field_work] : []);
-        const prevExp = (body.previous_works || body.previous_experience || (pastWorkArr.length ? (pastWorkArr.includes('Fresher') ? 'Fresher' : pastWorkArr.join(', ')) : '') || '').trim();
-        if (!prevExp && pastWorkArr.length === 0) {
+        // Past field work & Previous experience / Motivation / Skills / Leadership Readiness
+        const countWordsServer = val => String(val || '').trim().split(/\s+/).filter(t => /[a-zA-Z0-9\u0B80-\u0BFF]/.test(t)).length;
+        const pastWorkArr = (Array.isArray(body.past_field_work) ? body.past_field_work : (body.past_field_work ? [body.past_field_work] : []))
+          .map(x => sanitizeGlobalSingleLine(String(x || '')))
+          .filter(Boolean);
+        const hasFresher = pastWorkArr.some(x => x.toLowerCase() === 'fresher');
+        if (hasFresher && pastWorkArr.length > 1) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Fresher cannot be combined with other field work experiences.', field: 'past_field_work' }));
+        }
+
+        const rawPrevExp = sanitizeGlobalMultiLine(body.previous_works || body.previous_experience || '');
+        let prevExp = hasFresher
+          ? null
+          : (rawPrevExp || (pastWorkArr.length ? pastWorkArr.join(', ') : '')).trim() || null;
+
+        if (!hasFresher && !prevExp && pastWorkArr.length === 0) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Previous experience or past field work selection is required', field: 'previous_experience' }));
         }
-        const prevWords = prevExp.split(/\s+/).filter(Boolean).length;
-        const isNilWorks = /^(nil|none|na|n\/a|fresher)$/i.test(prevExp) || pastWorkArr.length > 0;
-        if (!isNilWorks && prevWords < 5) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: 'Previous works / experience must have at least 5 words, or specify Nil', field: 'previous_experience' }));
+        if (!hasFresher && prevExp) {
+          const prevWords = countWordsServer(prevExp);
+          const isNilWorks = /^(nil|none|na|n\/a|fresher)$/i.test(prevExp) || pastWorkArr.length > 0;
+          if (!isNilWorks && prevWords < 5) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Previous works / experience must have at least 5 words, or specify Nil', field: 'previous_experience' }));
+          }
+          if (prevWords > 150) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Previous experience must not exceed 150 words', field: 'previous_experience' }));
+          }
         }
-        if (prevWords > 150) {
+
+        const cleanMotivation = sanitizeGlobalMultiLine(body.motivation || '');
+        if (cleanMotivation && countWordsServer(cleanMotivation) > 150) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: 'Previous experience must not exceed 150 words', field: 'previous_experience' }));
+          return res.end(JSON.stringify({ error: 'Why do you want to volunteer must not exceed 150 words', field: 'motivation' }));
+        }
+
+        // Skills validation (max 20 unique, 2-40 chars, XSS-sanitized, optional levels)
+        const rawSkills = Array.isArray(body.skills) ? body.skills : [];
+        const cleanSkills = [];
+        const seenSkillLow = new Set();
+        for (const s of rawSkills) {
+          const tag = sanitizeGlobalSingleLine(String(s || '')).replace(/,+/g, ' ').trim();
+          if (!tag) continue;
+          if (tag.length < 2 || tag.length > 40 || !/[a-zA-Z0-9\u0B80-\u0BFF]/.test(tag)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Each skill must be 2–40 characters and contain letters or numbers.', field: 'skills' }));
+          }
+          const low = tag.toLowerCase();
+          if (!seenSkillLow.has(low)) {
+            seenSkillLow.add(low);
+            cleanSkills.push(tag);
+          }
+        }
+        if (cleanSkills.length > 20) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'You can add at most 20 skills.', field: 'skills' }));
+        }
+        const cleanSkillLevels = {};
+        if (body.skill_levels && typeof body.skill_levels === 'object' && !Array.isArray(body.skill_levels)) {
+          for (const sk of cleanSkills) {
+            const lvl = body.skill_levels[sk];
+            if (['Familiar', 'Confident', 'Strong'].includes(lvl)) cleanSkillLevels[sk] = lvl;
+          }
+        }
+
+        // Conditional Leadership Readiness (validated & stored only when willing_to_lead is yes/true)
+        const willingToLeadFlag = body.willing_to_lead === 'yes' || body.willing_to_lead === true;
+        const LEADERSHIP_EXP_ENUM = ['Led formal team/club/event', 'Coordinated informal groups', 'First time — eager to learn'];
+        const LEADERSHIP_AREAS_ENUM = ['Event Coordination', 'District / Community Outreach', 'Youth & Student Teams', 'Disaster Relief / Field Ops', 'Media & Documentation', 'Partnerships / Mobilization'];
+        const LEADERSHIP_SIZE_ENUM = ['2–5 members', '6–15 members', '15+ members'];
+        let cleanLeadExp = null;
+        let cleanLeadAreas = [];
+        let cleanLeadSize = null;
+        let cleanLeadInit = null;
+        if (willingToLeadFlag) {
+          if (body.leadership_experience) {
+            const val = sanitizeGlobalSingleLine(body.leadership_experience);
+            if (!LEADERSHIP_EXP_ENUM.includes(val)) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: 'Select a valid leadership experience option.', field: 'leadership_experience' }));
+            }
+            cleanLeadExp = val;
+          }
+          if (Array.isArray(body.leadership_areas) && body.leadership_areas.length) {
+            const areas = [...new Set(body.leadership_areas.map(a => sanitizeGlobalSingleLine(String(a || ''))).filter(Boolean))];
+            if (!areas.every(a => LEADERSHIP_AREAS_ENUM.includes(a))) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: 'Select valid leadership areas.', field: 'leadership_areas' }));
+            }
+            cleanLeadAreas = areas;
+          }
+          if (body.leadership_team_size) {
+            const sz = sanitizeGlobalSingleLine(body.leadership_team_size);
+            if (!LEADERSHIP_SIZE_ENUM.includes(sz)) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: 'Select a valid team size.', field: 'leadership_team_size' }));
+            }
+            cleanLeadSize = sz;
+          }
+          if (body.leadership_initiative) {
+            const initText = sanitizeGlobalMultiLine(body.leadership_initiative);
+            if (countWordsServer(initText) > 100) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: 'Leadership initiative example must not exceed 100 words.', field: 'leadership_initiative' }));
+            }
+            cleanLeadInit = initText || null;
+          }
         }
 
         // Derive work_study_status from occupation when the volunteer form omits Work / Study Status
@@ -5786,9 +5995,13 @@ async function handleRequest(req, res) {
           full_name: body.full_name.trim(),
           email: email,
           phone: phone,
-          address: body.address ? body.address.trim() : '',
+          address: cleanAddress,
           district_id: districtId,
           district_name: districtObj.name,
+          volunteering_district: districtObj.name,
+          native_same_as_volunteering: nativeSame,
+          native_state: cleanNativeState,
+          native_district: cleanNativeDistrict,
           aadhaar_enc: aadhaar_enc,
           aadhaar_last4: aadhaar_last4,
           status: 'pending', // Under Review
@@ -5800,7 +6013,7 @@ async function handleRequest(req, res) {
           nationality: body.nationality ? body.nationality.trim() : null,
           state: body.state ? body.state.trim() : (residency === 'tamil_nadu' ? 'Tamil Nadu' : null),
           home_district: body.home_district ? body.home_district.trim() : null,
-          city: body.city ? body.city.trim() : null,
+          city: cleanCity || null,
           zone: body.zone ? Number(body.zone) : null,
           ward: body.ward ? Number(body.ward) : null,
           id_consent: body.id_consent === true,
@@ -5823,18 +6036,25 @@ async function handleRequest(req, res) {
           qualification: body.qualification ? String(body.qualification).trim() : null,
           participation_type: body.participation_type === 'volunteer' ? 'volunteer' : 'membership',
           mode_of_work_list: Array.isArray(body.mode_of_work_list) ? body.mode_of_work_list : null,
-          skills: Array.isArray(body.skills) ? body.skills : [],
+          skills: cleanSkills,
+          skill_levels: cleanSkillLevels,
           assembly_constituency: body.assembly_constituency || null,
-          panchayat: body.panchayat ? body.panchayat.trim() : null,
-          previous_experience: prevExp || null,
-          previous_works: prevExp || null,
+          panchayat: cleanPanchayat || null,
+          previous_experience: prevExp,
+          previous_works: prevExp,
+          motivation: cleanMotivation || null,
+          willing_to_lead: body.willing_to_lead === undefined || body.willing_to_lead === null ? null : willingToLeadFlag,
+          leadership_experience: cleanLeadExp,
+          leadership_areas: cleanLeadAreas,
+          leadership_team_size: cleanLeadSize,
+          leadership_initiative: cleanLeadInit,
           wing_to_join: body.wing_to_join || null,
           wing_name: body.wing_to_join ? body.wing_to_join.split('—')[0].trim() : null,
           department: body.department || null,
           mode_of_work: body.mode_of_work || null,
           pincode: body.pincode || null,
-          preferred_designation: body.preferred_designation || null,
-          past_field_work: Array.isArray(body.past_field_work) ? body.past_field_work : (body.past_field_work ? [body.past_field_work] : []),
+          preferred_designation: willingToLeadFlag ? (body.preferred_designation || 'Willing to lead') : null,
+          past_field_work: pastWorkArr,
           photo_path: body.photo_path || null,
           photo_url: body.photo_path || null,
           tree_dedication: treeDedication,
@@ -6536,6 +6756,10 @@ async function handleRequest(req, res) {
         phone: p.phone,
         district_id: p.district_id,
         district_name: p.district_name || 'Tamil Nadu',
+        volunteering_district: p.volunteering_district || p.district_name || 'Tamil Nadu',
+        native_same_as_volunteering: p.native_same_as_volunteering !== false,
+        native_state: p.native_state || null,
+        native_district: p.native_district || null,
         aadhaar_last4: p.aadhaar_last4 || (p.aadhaar ? p.aadhaar.slice(-4) : '----'),
         application_status: p.status || 'pending',
         status: p.status || 'pending',
@@ -6598,6 +6822,13 @@ async function handleRequest(req, res) {
         qualification: p.qualification || null,
         participation_type: p.participation_type || null,
         skills: Array.isArray(p.skills) ? p.skills : [],
+        skill_levels: p.skill_levels && typeof p.skill_levels === 'object' ? p.skill_levels : {},
+        motivation: p.motivation || null,
+        willing_to_lead: typeof p.willing_to_lead === 'boolean' ? p.willing_to_lead : null,
+        leadership_experience: p.leadership_experience || null,
+        leadership_areas: Array.isArray(p.leadership_areas) ? p.leadership_areas : [],
+        leadership_team_size: p.leadership_team_size || null,
+        leadership_initiative: p.leadership_initiative || null,
         availability_days: p.availability_days || null,
         availability_hours: p.availability_hours || null,
         willing_to_lead: p.willing_to_lead !== undefined ? p.willing_to_lead : null,
@@ -8291,6 +8522,15 @@ async function handleRequest(req, res) {
           }));
         }
 
+        const cleanSmPanchayat = inTN ? sanitizeGlobalSingleLine(body.panchayat || '') : '';
+        if (cleanSmPanchayat && (cleanSmPanchayat.length > 120 || !/[A-Za-z0-9\u0B80-\u0BFF]/.test(cleanSmPanchayat))) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({
+            error: 'Area / Village / Locality must contain letters or numbers (max 120 characters).',
+            field: 'panchayat'
+          }));
+        }
+
         const td = validateTreeDedication(body.tree_dedication || {}, fullName);
         if (!td.ok) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -8366,11 +8606,12 @@ async function handleRequest(req, res) {
             home_district: homeDistrict || null,
             district_id: districtId,
             district_name: districtObj.name,
+            volunteering_district: districtObj.name,
             zone,
             zone_name: zoneName,
             ward,
             assembly_constituency: inTN ? sanitizeGlobalSingleLine(body.assembly_constituency || '') : null,
-            panchayat: inTN ? sanitizeGlobalSingleLine(body.panchayat || '') : null,
+            panchayat: inTN ? (cleanSmPanchayat || null) : null,
             pincode,
             participation_type: 'membership',
             tree_dedication: td.dedication,

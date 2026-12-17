@@ -808,7 +808,7 @@ export default function NgoPortal() {
                         <InfoItem label="City & PIN" value={[org.city, org.pincode].filter(Boolean).join(' - ')} />
                         <InfoItem label="District" value={org.district_name} />
                         <InfoItem label="Chennai Zone / Ward" value={org.zone_name ? `${org.zone_name}${org.ward ? ` · Ward ${org.ward}` : ''}` : null} />
-                        <InfoItem label="Constituency / Panchayat" value={[org.assembly_constituency, org.panchayat].filter(Boolean).join(' · ')} />
+                        <InfoItem label="Constituency / Area / Locality" value={[org.assembly_constituency, org.panchayat].filter(Boolean).join(' · ')} />
                       </dl>
                     </section>
 

@@ -1,9 +1,24 @@
 import { z } from 'zod';
 import { CHENNAI_DISTRICT_ID } from '../data/chennaiZones.js';
+import {
+  REQUIRE_MOTIVATION_FOR_FRESHER,
+  MAX_EXPERIENCE_WORDS,
+  MAX_MOTIVATION_WORDS,
+  MAX_INITIATIVE_WORDS,
+  MAX_SKILLS,
+  SKILL_MIN_LEN,
+  SKILL_MAX_LEN,
+  LEADERSHIP_EXPERIENCE_OPTIONS,
+  LEADERSHIP_AREAS_OPTIONS,
+  LEADERSHIP_TEAM_SIZE_OPTIONS,
+  countWords,
+  sanitizeSkillTag
+} from './volunteeringHelpers.js';
 
 export const USERNAME_RE = /^[A-Za-z0-9_]{4,20}$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const PINCODE_RE = /^\d{6}$/;
+const HAS_ALNUM_OR_TAMIL_RE = /[A-Za-z0-9\u0B80-\u0BFF]/;
 
 export const registerSchema = z
   .object({
@@ -20,7 +35,12 @@ export const registerSchema = z
     nationality: z.string().optional().nullable(),
     state: z.string().optional().nullable(),
     home_district: z.string().optional().nullable(),
-    city: z.string().trim().min(2, 'Enter your town or city.'),
+    city: z
+      .string()
+      .trim()
+      .min(2, 'Town / City must be 2–80 characters.')
+      .max(80, 'Town / City must be 2–80 characters.')
+      .refine(v => HAS_ALNUM_OR_TAMIL_RE.test(v), 'Town / City must contain letters or numbers.'),
     passport_number: z.string().optional().nullable(),
     id_consent: z.boolean().optional(),
     willing_to_lead: z.string().optional().nullable(),
@@ -58,9 +78,24 @@ export const registerSchema = z
       .max(300, 'Address can be at most 300 characters.'),
     district_id: z
       .string()
-      .min(1, 'Select your native district.'),
+      .min(1, 'Select your volunteering district.'),
+    native_same_as_volunteering: z.boolean().optional().default(true),
+    native_state: z.string().optional().nullable(),
+    native_district: z
+      .string()
+      .trim()
+      .max(120, 'Native district can be at most 120 characters.')
+      .refine(v => !v || HAS_ALNUM_OR_TAMIL_RE.test(v), 'Native district must contain letters or numbers.')
+      .optional()
+      .nullable(),
     assembly_constituency: z.string().optional().nullable(),
-    panchayat: z.string().optional().nullable(),
+    panchayat: z
+      .string()
+      .trim()
+      .max(120, 'Area / Village / Locality can be at most 120 characters.')
+      .refine(v => !v || HAS_ALNUM_OR_TAMIL_RE.test(v), 'Area / Village / Locality must contain letters or numbers.')
+      .optional()
+      .nullable(),
     pincode: z.string().trim(),
     wing_to_join: z.string().min(1, 'Select the wing you want to join.'),
     department: z.string().min(1, 'Select a department.'),
@@ -72,8 +107,21 @@ export const registerSchema = z
     participation_type: z.string().optional().nullable(),
     past_field_work: z
       .array(z.string())
-      .min(1, 'Select the field work you have done, or choose Fresher.'),
-    skills: z.array(z.string()).optional().default([]),
+      .min(1, 'Select the field work you have done, or choose Fresher.')
+      .refine(
+        arr => !(arr.includes('Fresher') && arr.length > 1),
+        { message: 'Fresher cannot be combined with other field work experiences.' }
+      ),
+    skills: z
+      .array(z.string().transform(sanitizeSkillTag))
+      .max(MAX_SKILLS, `You can add up to ${MAX_SKILLS} skills.`)
+      .refine(
+        arr => arr.every(s => s.length >= SKILL_MIN_LEN && s.length <= SKILL_MAX_LEN),
+        { message: `Each skill must be ${SKILL_MIN_LEN}–${SKILL_MAX_LEN} characters.` }
+      )
+      .optional()
+      .default([]),
+    skill_levels: z.record(z.string(), z.enum(['Familiar', 'Confident', 'Strong'])).optional().default({}),
     previous_works: z
       .string()
       .trim()
@@ -83,10 +131,28 @@ export const registerSchema = z
         if (!v) return true;
         const trimmed = v.trim();
         if (/^(nil|none|na|n\/a|fresher)$/i.test(trimmed)) return true;
-        const words = trimmed.split(/\s+/).filter(Boolean);
-        return words.length >= 1 && words.length <= 150;
+        return countWords(trimmed) <= MAX_EXPERIENCE_WORDS;
       }, {
-        message: 'Previous experience can have at most 150 words.'
+        message: `Previous experience can have at most ${MAX_EXPERIENCE_WORDS} words.`
+      }),
+    motivation: z
+      .string()
+      .trim()
+      .optional()
+      .nullable()
+      .refine(v => !v || countWords(v) <= MAX_MOTIVATION_WORDS, {
+        message: `Response can have at most ${MAX_MOTIVATION_WORDS} words.`
+      }),
+    leadership_experience: z.string().optional().nullable(),
+    leadership_areas: z.array(z.string()).optional().default([]),
+    leadership_team_size: z.string().optional().nullable(),
+    leadership_initiative: z
+      .string()
+      .trim()
+      .optional()
+      .nullable()
+      .refine(v => !v || countWords(v) <= MAX_INITIATIVE_WORDS, {
+        message: `Leadership example can have at most ${MAX_INITIATIVE_WORDS} words.`
       }),
     aadhaarNumber: z
       .string()
@@ -126,6 +192,22 @@ export const registerSchema = z
     if (d.country === 'India' && !d.state) add('state', 'Choose the state you live in.');
     if (d.residency === 'india' && !(d.home_district || '').trim()) add('home_district', 'Enter your district.');
     if (!d.willing_to_lead) add('willing_to_lead', 'Choose Yes or No.');
+    if (d.willing_to_lead === 'yes') {
+      if (!LEADERSHIP_EXPERIENCE_OPTIONS.includes(d.leadership_experience || '')) {
+        add('leadership_experience', 'Select your prior leadership experience.');
+      }
+      const areas = Array.isArray(d.leadership_areas) ? d.leadership_areas : [];
+      if (areas.length === 0 || !areas.every(a => LEADERSHIP_AREAS_OPTIONS.includes(a))) {
+        add('leadership_areas', 'Select at least one area you are comfortable leading.');
+      }
+      if (!LEADERSHIP_TEAM_SIZE_OPTIONS.includes(d.leadership_team_size || '')) {
+        add('leadership_team_size', 'Select a comfortable team size.');
+      }
+    }
+    const isFresherSelected = Array.isArray(d.past_field_work) && d.past_field_work.includes('Fresher');
+    if (isFresherSelected && REQUIRE_MOTIVATION_FOR_FRESHER && countWords(d.motivation || '') < 1) {
+      add('motivation', 'Tell us why you want to volunteer.');
+    }
     if (d.id_consent !== true) add('id_consent', 'Tick the box to agree to how we use your ID number.');
 
     const occ = (d.occupation || '').trim();
