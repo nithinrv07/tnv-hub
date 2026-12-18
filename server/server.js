@@ -9,7 +9,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const url = require('url');
+const { parse: parseQuery } = require('node:querystring');
 const crypto = require('crypto');
 
 process.on('uncaughtException', (err) => {
@@ -250,19 +250,9 @@ const inMemoryEmails = [];
 // Task Management: TODO, IN_PROGRESS, COMPLETED, CANCELLED (No dummy seeding)
 const TASK_STATUSES = ['NOT_STARTED', 'IN_PROGRESS', 'SUBMITTED_FOR_REVIEW', 'COMPLETED', 'REWORK_REQUIRED', 'CANCELLED', 'OVERDUE', 'TODO'];
 const TASK_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
-const inMemoryTasks = [];
 
 // Event Lifecycle Statuses: Pending Approval, Draft, Published, Ongoing, Completed, Cancelled, Rejected
 const EVENT_STATUSES = ['Pending Approval', 'Draft', 'Published', 'Ongoing', 'Completed', 'Cancelled', 'Rejected'];
-
-// Zero dummy seed data - events and registrations start empty
-const inMemoryEvents = [];
-const inMemoryEventRegistrations = [];
-const deletedTaskIds = new Set();
-const deletedEventIds = new Set();
-const deletedCertificateIds = new Set();
-const inMemoryCertificateTemplates = [];
-const inMemoryLinkedCertificates = [];
 
 // Helper: dynamic event status resolution based on IST date/time
 function resolveEventStatus(evt) {
@@ -275,7 +265,7 @@ function resolveEventStatus(evt) {
 
   const now = new Date();
   const today = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  const nowTime = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false });
+  const nowTime = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const startDate = evt.start_date || today;
   const endDate = evt.end_date || evt.start_date || today;
   const startTime = evt.start_time || '00:00';
@@ -401,25 +391,6 @@ function parseEventCapacity(raw) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-// Helper: compute attendee headcount and checked-in count for an event
-function computeEventHeadcount(eventId) {
-  const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
-  let count = 0;
-  let checkedInCount = 0;
-  regs.forEach(r => {
-    if (Array.isArray(r.attendees) && r.attendees.length > 0) {
-      count += r.attendees.length;
-      r.attendees.forEach(a => {
-        if (a && a.checked_in) checkedInCount += 1;
-      });
-    } else {
-      count += 1;
-      if (r.status === 'ATTENDED' || r.checked_in) checkedInCount += 1;
-    }
-  });
-  return { regs, count, checkedInCount };
-}
-
 // Shared Cache-Control and Response Helper to prevent CDN edge and browser stale caching
 function sendJson(res, statusCode, data) {
   res.writeHead(statusCode, {
@@ -430,171 +401,6 @@ function sendJson(res, statusCode, data) {
     'Surrogate-Control': 'no-store'
   });
   return res.end(JSON.stringify(data));
-}
-
-// Deep merge helper with attendee-level reconciliation for serverless concurrency
-function mergeListById(targetList, incomingList, deletedIdsSet) {
-  if (!Array.isArray(incomingList)) return;
-  const isDeleted = (item) => {
-    if (!deletedIdsSet || !item) return false;
-    return Boolean(
-      (item.id && deletedIdsSet.has(item.id)) ||
-      (item.task_id && deletedIdsSet.has(item.task_id))
-    );
-  };
-  const map = new Map();
-  targetList.forEach(item => {
-    if (item && item.id && !isDeleted(item)) {
-      map.set(item.id, item);
-    }
-  });
-  incomingList.forEach(item => {
-    if (!item || !item.id || isDeleted(item)) return;
-    const existing = map.get(item.id);
-    if (!existing) {
-      map.set(item.id, item);
-    } else {
-      const existingTime = new Date(existing.updated_at || existing.created_at || 0).getTime();
-      const incomingTime = new Date(item.updated_at || item.created_at || 0).getTime();
-      const merged = incomingTime >= existingTime ? { ...existing, ...item } : { ...item, ...existing };
-
-      // Reconcile attendee check-in and checkout states at ticket level
-      if (Array.isArray(existing.attendees) && Array.isArray(item.attendees)) {
-        const attMap = new Map();
-        existing.attendees.forEach(a => { if (a && a.ticket_id) attMap.set(a.ticket_id, { ...a }); });
-        item.attendees.forEach(a => {
-          if (!a || !a.ticket_id) return;
-          const curr = attMap.get(a.ticket_id);
-          if (!curr) {
-            attMap.set(a.ticket_id, { ...a });
-          } else {
-            attMap.set(a.ticket_id, {
-              ...curr,
-              ...a,
-              checked_in: Boolean(curr.checked_in || a.checked_in),
-              checked_in_at: curr.checked_in_at || a.checked_in_at,
-              checked_out: Boolean(curr.checked_out || a.checked_out),
-              checked_out_at: curr.checked_out_at || a.checked_out_at,
-              rating: a.rating || curr.rating,
-              feedback: a.feedback || curr.feedback
-            });
-          }
-        });
-        merged.attendees = Array.from(attMap.values());
-      }
-      map.set(item.id, merged);
-    }
-  });
-  targetList.length = 0;
-  targetList.push(...Array.from(map.values()));
-}
-
-// Persistent Snapshot synchronization for serverless Vercel function instances
-async function syncTasksFromStorage() {
-  try {
-    const snap = await supabaseBridge.getSupabaseSnapshot('sync_tasks');
-    if (snap && Array.isArray(snap.deleted)) {
-      snap.deleted.forEach(id => deletedTaskIds.add(id));
-    }
-    const list = Array.isArray(snap) ? snap : (snap && Array.isArray(snap.items) ? snap.items : null);
-    if (Array.isArray(list)) {
-      mergeListById(inMemoryTasks, list, deletedTaskIds);
-    }
-    // Explicitly purge any tasks marked as deleted from inMemoryTasks
-    if (deletedTaskIds.size > 0) {
-      for (let i = inMemoryTasks.length - 1; i >= 0; i--) {
-        const t = inMemoryTasks[i];
-        if (t && (deletedTaskIds.has(t.id) || (t.task_id && deletedTaskIds.has(t.task_id)))) {
-          inMemoryTasks.splice(i, 1);
-        }
-      }
-    }
-  } catch (_e) { }
-}
-
-async function syncTasksToStorage() {
-  try {
-    await supabaseBridge.saveSupabaseSnapshot('sync_tasks', {
-      items: inMemoryTasks,
-      deleted: Array.from(deletedTaskIds)
-    });
-  } catch (_e) { }
-}
-
-async function syncEventsFromStorage({ bypassCache = false } = {}) {
-  try {
-    const snap = await supabaseBridge.getSupabaseSnapshot('sync_events', { bypassCache });
-    if (snap && Array.isArray(snap.deletedEvents)) {
-      snap.deletedEvents.forEach(id => deletedEventIds.add(id));
-    }
-    if (snap && Array.isArray(snap.events) && snap.events.length > 0) {
-      mergeListById(inMemoryEvents, snap.events, deletedEventIds);
-    }
-    if (snap && Array.isArray(snap.registrations) && snap.registrations.length > 0) {
-      mergeListById(inMemoryEventRegistrations, snap.registrations);
-    }
-  } catch (_e) { }
-}
-
-async function syncEventsToStorage() {
-  try {
-    await supabaseBridge.saveSupabaseSnapshot('sync_events', {
-      events: inMemoryEvents,
-      registrations: inMemoryEventRegistrations,
-      deletedEvents: Array.from(deletedEventIds)
-    });
-  } catch (_e) { }
-}
-
-async function syncCertificateTemplatesFromStorage({ bypassCache = true } = {}) {
-  try {
-    const snap = await supabaseBridge.getSupabaseSnapshot('sync_certificates', { bypassCache });
-    if (snap && Array.isArray(snap.deleted)) {
-      snap.deleted.forEach(id => deletedCertificateIds.add(id));
-    }
-    const list = Array.isArray(snap) ? snap : (snap && Array.isArray(snap.items) ? snap.items : null);
-    if (Array.isArray(list)) {
-      // Authoritative snapshot from Supabase: merge live entries & purge tombstones
-      mergeListById(inMemoryCertificateTemplates, list, deletedCertificateIds);
-      const snapshotIds = new Set(list.map(item => item && item.id).filter(Boolean));
-      for (let i = inMemoryCertificateTemplates.length - 1; i >= 0; i--) {
-        const tmpl = inMemoryCertificateTemplates[i];
-        if (!tmpl || deletedCertificateIds.has(tmpl.id) || (snap && snap.items && !snapshotIds.has(tmpl.id))) {
-          inMemoryCertificateTemplates.splice(i, 1);
-        }
-      }
-    } else if (!snap) {
-      const localJson = path.join(__dirname, 'data', 'certificate_templates.json');
-      if (fs.existsSync(localJson)) {
-        const fileContent = JSON.parse(fs.readFileSync(localJson, 'utf8') || '[]');
-        if (Array.isArray(fileContent) && fileContent.length > 0) {
-          mergeListById(inMemoryCertificateTemplates, fileContent, deletedCertificateIds);
-        }
-      }
-    }
-    if (deletedCertificateIds.size > 0) {
-      for (let i = inMemoryCertificateTemplates.length - 1; i >= 0; i--) {
-        if (inMemoryCertificateTemplates[i] && deletedCertificateIds.has(inMemoryCertificateTemplates[i].id)) {
-          inMemoryCertificateTemplates.splice(i, 1);
-        }
-      }
-    }
-    if (snap && Array.isArray(snap.linked)) {
-      importLinkedCertificates(inMemoryLinkedCertificates, snap.linked);
-    }
-  } catch (_e) { }
-}
-
-async function syncCertificateTemplatesToStorage() {
-  try {
-    await supabaseBridge.saveSupabaseSnapshot('sync_certificates', {
-      items: inMemoryCertificateTemplates,
-      linked: inMemoryLinkedCertificates,
-      deleted: Array.from(deletedCertificateIds)
-    });
-    const localJson = path.join(__dirname, 'data', 'certificate_templates.json');
-    fs.writeFileSync(localJson, JSON.stringify(inMemoryCertificateTemplates, null, 2), 'utf8');
-  } catch (_e) { }
 }
 
 // Seed the demo Master Admin for the in-memory fallback (sign in via /api/login)
@@ -1559,7 +1365,7 @@ async function getAuthUser(req) {
   if (!token) return null;
 
   // Institution / NGO accounts carry their own signed token
-  if (phase1.isNgoToken(token)) return phase1.ngoUserFromToken(token);
+  if (req.phase1?.isNgoToken(token)) return req.phase1.ngoUserFromToken(token);
 
   // Check in-memory cache to eliminate multiple remote Supabase roundtrips on concurrent requests
   const cachedProfile = supabaseBridge.getCachedAuthProfile(token);
@@ -1745,27 +1551,6 @@ function notifyApproved(p) {
   });
 }
 
-// Phase 1 routes: NGO registration and portal, member extras (Chennai zone/ward,
-// linked NGO, ₹365 programme), admin access scopes, message log, event attendance
-const phase1 = createPhase1({
-  supabaseBridge,
-  getAuthUser,
-  sendJson,
-  inMemoryProfiles,
-  secretKey: SECRET_KEY,
-  events: {
-    sync: () => syncEventsFromStorage({ bypassCache: true }),
-    list: () => inMemoryEvents,
-    registrations: () => inMemoryEventRegistrations
-  },
-  tasks: { sync: syncTasksFromStorage, list: () => inMemoryTasks },
-  certificates: { sync: syncCertificateTemplatesFromStorage, list: () => inMemoryCertificateTemplates },
-  districts: DISTRICTS,
-  latestPaidAt,
-  notify,
-  generateCollaborationLetterPdf: generateCollaborationLetterPdfBinary
-});
-
 // Donations, 80G receipts, campaigns and the donation registers (routes/donations.js)
 const donations = createDonations({
   supabaseBridge,
@@ -1790,10 +1575,14 @@ const supportRoutes = createSupportRoutes({
       if (p.id) refs.add(p.id);
       if (p.receipt_no) refs.add(p.receipt_no);
     });
-    inMemoryEventRegistrations
+    const [events, tasks] = await Promise.all([
+      supabaseBridge.getSupabaseSnapshot('sync_events'),
+      supabaseBridge.getSupabaseSnapshot('sync_tasks')
+    ]);
+    (events?.registrations || [])
       .filter(r => r.user_id === user.id || (user.email && (r.volunteer_email || '').toLowerCase() === user.email.toLowerCase()))
       .forEach(r => { if (r.event_id) refs.add(r.event_id); });
-    inMemoryTasks
+    (Array.isArray(tasks) ? tasks : tasks?.items || [])
       .filter(t => t.assignee_id === user.id || (Array.isArray(t.assignees) && t.assignees.some(a => a && a.id === user.id)))
       .forEach(t => { if (t.id) refs.add(t.id); });
     return refs;
@@ -1822,8 +1611,18 @@ async function generateUsername(email) {
 // The request handler. Used by the local http server below and exported for the
 // Vercel Function in api/index.js.
 async function handleRequest(req, res) {
-  const parsedUrl = url.parse(req.url, true);
-  const pathname = parsedUrl.pathname;
+  try {
+    await routeRequest(req, res);
+  } catch (err) {
+    console.error('Request failed:', err.message);
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Request failed. Please try again.' });
+    else if (!res.writableEnded) res.end();
+  }
+}
+
+async function routeRequest(req, res) {
+  const { pathname, search } = new URL(req.url, 'http://localhost');
+  const parsedUrl = { query: parseQuery(search.slice(1)) };
 
   if (MISSING_HOSTED_ENV.length) {
     res.writeHead(503, { 'Content-Type': 'application/json' });
@@ -1843,6 +1642,117 @@ async function handleRequest(req, res) {
     res.end();
     return;
   }
+
+  // Each request reads one version. A concurrent write must be retried against fresh data.
+  const versions = new Map();
+  const writing = !['GET', 'HEAD'].includes(req.method);
+  const storageFailure = () => sendJson(res, 503, { ok: false, error: 'Could not save changes. Reload and retry.' });
+  const inMemoryTasks = [];
+  const inMemoryEvents = [];
+  const inMemoryEventRegistrations = [];
+  const deletedTaskIds = new Set();
+  const deletedEventIds = new Set();
+  const deletedCertificateIds = new Set();
+  const inMemoryCertificateTemplates = [];
+  let inMemoryLinkedCertificates = [];
+
+  // Helper: compute attendee headcount and checked-in count for an event
+  function computeEventHeadcount(eventId) {
+    const regs = inMemoryEventRegistrations.filter(r => r.event_id === eventId);
+    let count = 0;
+    let checkedInCount = 0;
+    regs.forEach(r => {
+      if (Array.isArray(r.attendees) && r.attendees.length > 0) {
+        count += r.attendees.length;
+        r.attendees.forEach(a => {
+          if (a && a.checked_in) checkedInCount += 1;
+        });
+      } else {
+        count += 1;
+        if (r.status === 'ATTENDED' || r.checked_in) checkedInCount += 1;
+      }
+    });
+    return { regs, count, checkedInCount };
+  }
+
+  async function readSnapshot(key, bypassCache) {
+    return supabaseBridge.getSupabaseSnapshot(key, { bypassCache: writing || bypassCache, strict: true, versions });
+  }
+
+  async function syncTasksFromStorage() {
+    if (versions.has('sync_tasks')) return;
+    const snap = await readSnapshot('sync_tasks');
+    for (const id of snap?.deleted || []) deletedTaskIds.add(id);
+    for (const task of Array.isArray(snap) ? snap : snap?.items || []) {
+      if (task && !deletedTaskIds.has(task.id) && !deletedTaskIds.has(task.task_id)) inMemoryTasks.push(task);
+    }
+  }
+
+  function syncTasksToStorage() {
+    return supabaseBridge.saveSupabaseSnapshot('sync_tasks', { items: inMemoryTasks, deleted: [...deletedTaskIds] }, versions);
+  }
+
+  async function syncEventsFromStorage({ bypassCache = false } = {}) {
+    if (versions.has('sync_events')) return;
+    const snap = await readSnapshot('sync_events', bypassCache);
+    for (const id of snap?.deletedEvents || []) deletedEventIds.add(id);
+    for (const event of snap?.events || []) {
+      if (event && !deletedEventIds.has(event.id)) inMemoryEvents.push(event);
+    }
+    for (const reg of snap?.registrations || []) {
+      if (reg && !deletedEventIds.has(reg.event_id)) inMemoryEventRegistrations.push(reg);
+    }
+  }
+
+  function syncEventsToStorage() {
+    return supabaseBridge.saveSupabaseSnapshot('sync_events', {
+      events: inMemoryEvents, registrations: inMemoryEventRegistrations, deletedEvents: [...deletedEventIds]
+    }, versions);
+  }
+
+  async function syncCertificateTemplatesFromStorage({ bypassCache = true } = {}) {
+    if (versions.has('sync_certificates')) return;
+    let snap = await readSnapshot('sync_certificates', bypassCache);
+    if (!snap && !supabaseBridge.isConfigured()) {
+      const file = path.join(__dirname, 'data', 'certificate_templates.json');
+      if (fs.existsSync(file)) snap = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    }
+    for (const id of snap?.deleted || []) deletedCertificateIds.add(id);
+    for (const item of Array.isArray(snap) ? snap : snap?.items || []) {
+      if (item && !deletedCertificateIds.has(item.id)) inMemoryCertificateTemplates.push(item);
+    }
+    if (Array.isArray(snap?.linked)) inMemoryLinkedCertificates = snap.linked;
+  }
+
+  function syncCertificateTemplatesToStorage() {
+    return supabaseBridge.saveSupabaseSnapshot('sync_certificates', {
+      items: inMemoryCertificateTemplates, linked: inMemoryLinkedCertificates, deleted: [...deletedCertificateIds]
+    }, versions);
+  }
+
+  // Phase 1 routes: NGO registration and portal, member extras (Chennai zone/ward,
+  // linked NGO, ₹365 programme), admin access scopes, message log, event attendance
+  const phase1 = createPhase1({
+    writing,
+    supabaseBridge,
+    getAuthUser,
+    sendJson,
+    inMemoryProfiles,
+    secretKey: SECRET_KEY,
+    events: {
+      sync: () => syncEventsFromStorage({ bypassCache: true }),
+      list: () => inMemoryEvents,
+      registrations: () => inMemoryEventRegistrations
+    },
+    tasks: { sync: syncTasksFromStorage, list: () => inMemoryTasks },
+    certificates: { sync: syncCertificateTemplatesFromStorage, list: () => inMemoryCertificateTemplates },
+    districts: DISTRICTS,
+    latestPaidAt,
+    notify,
+    generateCollaborationLetterPdf: generateCollaborationLetterPdfBinary
+  });
+
+  req.phase1 = phase1;
 
   if (await phase1.handle(req, res, pathname, parsedUrl.query)) return;
   if (await mailRoutes.handle(req, res, pathname, parsedUrl.query)) return;
@@ -2355,7 +2265,7 @@ async function handleRequest(req, res) {
         };
 
         inMemoryEvents.unshift(newEvent);
-        await syncEventsToStorage();
+        if (!await syncEventsToStorage()) return storageFailure();
 
         return sendJson(res, 201, {
           ok: true,
@@ -2548,7 +2458,7 @@ async function handleRequest(req, res) {
             }
 
             currentEvent.updated_at = new Date().toISOString();
-            await syncEventsToStorage();
+            if (!await syncEventsToStorage()) return storageFailure();
 
             return sendJson(res, 200, {
               ok: true,
@@ -2578,7 +2488,7 @@ async function handleRequest(req, res) {
             }
 
             currentEvent.updated_at = new Date().toISOString();
-            await syncEventsToStorage();
+            if (!await syncEventsToStorage()) return storageFailure();
 
             return sendJson(res, 200, {
               ok: true,
@@ -2715,7 +2625,7 @@ async function handleRequest(req, res) {
             evtRef.updated_at = nowIso;
             evtRef.checked_in_count = computeEventHeadcount(eventId).checkedInCount;
           }
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
 
           return sendJson(res, 200, {
             ok: true,
@@ -2744,7 +2654,7 @@ async function handleRequest(req, res) {
           const body = JSON.parse(bodyStr || '{}');
           currentEvent.show_average_rating = Boolean(body.show);
           currentEvent.updated_at = new Date().toISOString();
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
 
           return sendJson(res, 200, {
             ok: true,
@@ -2788,7 +2698,7 @@ async function handleRequest(req, res) {
 
           currentEvent.checkout_open = wantOpen;
           currentEvent.updated_at = new Date().toISOString();
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
 
           return sendJson(res, 200, {
             ok: true,
@@ -2890,7 +2800,7 @@ async function handleRequest(req, res) {
           currentEvent.rating_count = ratingCount;
           currentEvent.updated_at = new Date().toISOString();
 
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
 
           return sendJson(res, 200, {
             ok: true,
@@ -3057,7 +2967,7 @@ async function handleRequest(req, res) {
           currentEvent.completion_report = reportData;
           currentEvent.status = 'Completed';
           currentEvent.updated_at = new Date().toISOString();
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
 
           return sendJson(res, 200, {
             ok: true,
@@ -3210,7 +3120,7 @@ async function handleRequest(req, res) {
 
           currentEvent.status = body.status;
           currentEvent.updated_at = new Date().toISOString();
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
 
           return sendJson(res, 200, { ok: true, event: currentEvent });
         } catch (err) {
@@ -3381,7 +3291,7 @@ async function handleRequest(req, res) {
           const updatedTotal = currentHeadcount + totalNewParticipants;
           currentEvent.registered_count = updatedTotal;
           currentEvent.updated_at = new Date().toISOString();
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
 
           const portalBase = emailPortalBaseUrl(req);
           const regMailBatch = [
@@ -3789,7 +3699,7 @@ async function handleRequest(req, res) {
           if (createdRegistrations.length > 0) {
             currentEvent.registered_count = updatedTotal;
             currentEvent.updated_at = nowIso;
-            await syncEventsToStorage();
+            if (!await syncEventsToStorage()) return storageFailure();
           }
 
           let emailSummary = { total: mailBatch.length, sent: 0, logged: 0, queued: 0, failed: 0, skipped: 0 };
@@ -3907,7 +3817,7 @@ async function handleRequest(req, res) {
           };
 
           inMemoryEvents[eventIdx] = updatedEvent;
-          await syncEventsToStorage();
+          if (!await syncEventsToStorage()) return storageFailure();
           return sendJson(res, 200, { ok: true, event: updatedEvent });
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
@@ -3931,7 +3841,7 @@ async function handleRequest(req, res) {
           inMemoryEventRegistrations.splice(i, 1);
         }
       }
-      await syncEventsToStorage();
+      if (!await syncEventsToStorage()) return storageFailure();
       return sendJson(res, 200, { ok: true, message: 'Event deleted successfully', event: removed });
     }
   }
@@ -4333,7 +4243,7 @@ async function handleRequest(req, res) {
 
       await syncTasksFromStorage();
       inMemoryTasks.unshift(newTask);
-      await syncTasksToStorage();
+      if (!await syncTasksToStorage()) return storageFailure();
 
       newTask.warning_level = computeTaskWarning(newTask);
       return sendJson(res, 201, { ok: true, task: newTask });
@@ -4358,7 +4268,7 @@ async function handleRequest(req, res) {
     if (taskIdx === -1) {
       if (req.method === 'DELETE' && !subAction) {
         deletedTaskIds.add(taskId);
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
         return sendJson(res, 200, { ok: true, message: 'Task removed successfully', alreadyDeleted: true });
       }
       return sendJson(res, 404, { ok: false, error: 'Task not found with ID: ' + taskId });
@@ -4471,7 +4381,7 @@ async function handleRequest(req, res) {
           currentTask.subtasks.push(newSubtask);
           currentTask.updated_at = new Date().toISOString();
 
-          await syncTasksToStorage();
+          if (!await syncTasksToStorage()) return storageFailure();
 
           return sendJson(res, 201, {
             ok: true,
@@ -4571,7 +4481,7 @@ async function handleRequest(req, res) {
           }
 
           currentTask.updated_at = new Date().toISOString();
-          await syncTasksToStorage();
+          if (!await syncTasksToStorage()) return storageFailure();
 
           return sendJson(res, 200, {
             ok: true,
@@ -4685,7 +4595,7 @@ async function handleRequest(req, res) {
           }
 
           currentTask.updated_at = new Date().toISOString();
-          await syncTasksToStorage();
+          if (!await syncTasksToStorage()) return storageFailure();
 
           return sendJson(res, 200, {
             ok: true,
@@ -4708,7 +4618,7 @@ async function handleRequest(req, res) {
         const removed = subtasks.splice(subtaskIndex, 1)[0];
         currentTask.updated_at = new Date().toISOString();
 
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
 
         return sendJson(res, 200, {
           ok: true,
@@ -4773,7 +4683,7 @@ async function handleRequest(req, res) {
         });
 
         currentTask.updated_at = new Date().toISOString();
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
 
         return sendJson(res, 200, { ok: true, task: currentTask, assignees: currentTask.assignees });
       } catch (err) {
@@ -4817,7 +4727,7 @@ async function handleRequest(req, res) {
           currentTask.completed_at = null;
         }
 
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
 
         return sendJson(res, 200, { ok: true, task: currentTask });
       } catch (err) {
@@ -4840,7 +4750,7 @@ async function handleRequest(req, res) {
           currentTask.approval_status = body.approval_status;
         }
         currentTask.updated_at = new Date().toISOString();
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
         return sendJson(res, 200, { ok: true, task: currentTask });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
@@ -4875,7 +4785,7 @@ async function handleRequest(req, res) {
       }
 
       currentTask.updated_at = new Date().toISOString();
-      await syncTasksToStorage();
+      if (!await syncTasksToStorage()) return storageFailure();
       return sendJson(res, 200, { ok: true, task: currentTask });
     }
 
@@ -4896,7 +4806,7 @@ async function handleRequest(req, res) {
         const body = JSON.parse(bodyStr || '{}');
         currentTask.completion_remarks = (body.remarks || '').trim();
         currentTask.updated_at = new Date().toISOString();
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
         return sendJson(res, 200, { ok: true, task: currentTask });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
@@ -4935,7 +4845,7 @@ async function handleRequest(req, res) {
         targetDoc.seen_by_name = user.full_name || user.username || (isAdmin ? 'Master Administrator' : 'Volunteer');
         targetDoc.seen_by_role = isAdmin ? 'admin' : 'volunteer';
         currentTask.updated_at = new Date().toISOString();
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
       }
 
       return sendJson(res, 200, { ok: true, task: currentTask, document: targetDoc });
@@ -4984,7 +4894,7 @@ async function handleRequest(req, res) {
         }
         currentTask.supporting_documents.push(doc);
         currentTask.updated_at = new Date().toISOString();
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
 
         return sendJson(res, 200, { ok: true, task: currentTask, document: doc });
       } catch (err) {
@@ -5086,7 +4996,7 @@ async function handleRequest(req, res) {
           currentTask.links = body.links;
         }
         currentTask.updated_at = new Date().toISOString();
-        await syncTasksToStorage();
+        if (!await syncTasksToStorage()) return storageFailure();
         return sendJson(res, 200, { ok: true, task: currentTask });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: 'Invalid JSON: ' + err.message });
@@ -5106,7 +5016,7 @@ async function handleRequest(req, res) {
         if (removed.id) deletedTaskIds.add(removed.id);
         if (removed.task_id) deletedTaskIds.add(removed.task_id);
       }
-      await syncTasksToStorage();
+      if (!await syncTasksToStorage()) return storageFailure();
       return sendJson(res, 200, { ok: true, message: 'Task removed successfully', task: removed });
     }
   }
@@ -5129,8 +5039,7 @@ async function handleRequest(req, res) {
 
   // --- GET /api/certificates/templates (List all configured templates with event stats) ---
   if (req.method === 'GET' && pathname === '/api/certificates/templates') {
-    await syncEventsFromStorage();
-    await syncCertificateTemplatesFromStorage();
+    await Promise.all([syncEventsFromStorage(), syncCertificateTemplatesFromStorage()]);
     const authUser = await getAuthUser(req);
     if (!authUser || (authUser.role !== 'master_admin' && authUser.role !== 'admin')) {
       return sendJson(res, 403, { ok: false, error: 'Access denied: Admin role required' });
@@ -5162,8 +5071,7 @@ async function handleRequest(req, res) {
   // --- GET /api/certificates/templates/:eventId (Get single event template details) ---
   if (req.method === 'GET' && pathname.startsWith('/api/certificates/templates/')) {
     const eventId = decodeURIComponent(pathname.replace('/api/certificates/templates/', '').trim());
-    await syncEventsFromStorage();
-    await syncCertificateTemplatesFromStorage();
+    await Promise.all([syncEventsFromStorage(), syncCertificateTemplatesFromStorage()]);
 
     const tmpl = inMemoryCertificateTemplates.find(t => t.event_id === eventId);
     const evt = inMemoryEvents.find(e => e.id === eventId);
@@ -5215,7 +5123,7 @@ async function handleRequest(req, res) {
       return sendJson(res, 404, { ok: false, error: 'Certificate template not found.' });
     }
 
-    await syncCertificateTemplatesToStorage();
+    if (!await syncCertificateTemplatesToStorage()) return storageFailure();
     return sendJson(res, 200, {
       ok: true,
       deleted_id: removed?.id || null,
@@ -5304,7 +5212,7 @@ async function handleRequest(req, res) {
         }
         deletedCertificateIds.delete(templateRecord.id);
 
-        await syncCertificateTemplatesToStorage();
+        if (!await syncCertificateTemplatesToStorage()) return storageFailure();
 
         return sendJson(res, 200, {
           ok: true,
@@ -5326,8 +5234,7 @@ async function handleRequest(req, res) {
       return sendJson(res, 403, { ok: false, error: 'Access denied: Admin role required to publish certificates' });
     }
 
-    await syncEventsFromStorage();
-    await syncCertificateTemplatesFromStorage();
+    await Promise.all([syncEventsFromStorage(), syncCertificateTemplatesFromStorage()]);
 
     const tmplIdx = inMemoryCertificateTemplates.findIndex(t => t.event_id === eventId);
     if (tmplIdx === -1) {
@@ -5338,7 +5245,7 @@ async function handleRequest(req, res) {
     inMemoryCertificateTemplates[tmplIdx].published_at = new Date().toISOString();
     inMemoryCertificateTemplates[tmplIdx].updated_at = new Date().toISOString();
 
-    await syncCertificateTemplatesToStorage();
+    if (!await syncCertificateTemplatesToStorage()) return storageFailure();
 
     return sendJson(res, 200, {
       ok: true,
@@ -5364,7 +5271,7 @@ async function handleRequest(req, res) {
         if (!result.ok) {
           return sendJson(res, 400, { ok: false, error: result.error });
         }
-        await syncCertificateTemplatesToStorage();
+        if (!await syncCertificateTemplatesToStorage()) return storageFailure();
         return sendJson(res, 200, {
           ok: true,
           imported_count: result.imported.length,
@@ -5385,8 +5292,7 @@ async function handleRequest(req, res) {
       return sendJson(res, 401, { ok: false, error: 'Authentication required' });
     }
 
-    await syncEventsFromStorage();
-    await syncCertificateTemplatesFromStorage();
+    await Promise.all([syncEventsFromStorage(), syncCertificateTemplatesFromStorage()]);
 
     // Find registrations belonging to authUser (user_id, email, name, or normalized phone)
     const myRegistrations = inMemoryEventRegistrations.filter(r => isUserMatchRegistration(authUser, r));
@@ -5458,8 +5364,7 @@ async function handleRequest(req, res) {
   // --- GET /api/certificates/verify/:regId (Public Verification Endpoint for QR scans) ---
   if (req.method === 'GET' && pathname.startsWith('/api/certificates/verify/')) {
     const code = decodeURIComponent(pathname.replace('/api/certificates/verify/', '').trim());
-    await syncEventsFromStorage({ bypassCache: true });
-    await syncCertificateTemplatesFromStorage();
+    await Promise.all([syncEventsFromStorage({ bypassCache: true }), syncCertificateTemplatesFromStorage()]);
 
     let matchedReg = inMemoryEventRegistrations.find(r => r.id === code) || null;
     let matchedAtt = null;
@@ -5967,36 +5872,6 @@ async function handleRequest(req, res) {
         const userId = 'usr_' + crypto.randomUUID().slice(0, 8);
         const { aadhaar_enc, aadhaar_last4 } = encryptAadhaar(aadhaar);
 
-        const isPayNow = body.payment_choice === 'pay_now' || (body.gateway_ref && String(body.gateway_ref).trim().length > 0);
-        let regReceiptNo = null;
-        if (isPayNow) {
-          regReceiptNo = generateReceiptNo();
-          const paidAt = new Date().toISOString();
-          const gRef = body.gateway_ref ? String(body.gateway_ref).trim() : `UPI-${Date.now()}`;
-          inMemoryPayments.push({
-            id: 'pay_' + Date.now(),
-            profile_id: userId,
-            amount_inr: MEMBERSHIP_FEE_INR,
-            status: 'paid',
-            gateway_ref: gRef,
-            receipt_no: regReceiptNo,
-            paid_at: paidAt
-          });
-
-          const pdfBuffer = generateReceiptPdfBinary({
-            receiptNo: regReceiptNo,
-            paidAt: paidAt,
-            fullName: body.full_name.trim(),
-            username: username,
-            email: email,
-            phone: phone,
-            district: districtObj.name || 'Tamil Nadu',
-            gatewayRef: gRef,
-            amountInr: MEMBERSHIP_FEE_INR
-          });
-          inMemoryReceiptPdfs.set(regReceiptNo, pdfBuffer);
-        }
-
         const newProfile = {
           id: userId,
           username: username,
@@ -6015,8 +5890,8 @@ async function handleRequest(req, res) {
           aadhaar_last4: aadhaar_last4,
           status: 'pending', // Under Review
           role: null, // Null until verified
-          membership_paid: Boolean(isPayNow),
-          receipt_no: regReceiptNo,
+          membership_paid: false,
+          receipt_no: null,
           residency: residency,
           country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
           nationality: body.nationality ? body.nationality.trim() : null,
@@ -6068,18 +5943,15 @@ async function handleRequest(req, res) {
           photo_url: body.photo_path || null,
           tree_dedication: treeDedication,
           verification_status: 'unverified',
-          payment_status: isPayNow ? 'paid' : 'not_applicable',
-          membership_tier: isPayNow ? 'supporting_member' : 'volunteer_free',
+          payment_status: 'not_applicable',
+          membership_tier: 'volunteer_free',
           registered_at: new Date().toISOString(),
-          payment_confirmed_at: isPayNow ? new Date().toISOString() : null,
-          sla_due_at: new Date(Date.now() + (isPayNow ? PAID_VERIFICATION_SLA_HOURS : FREE_VERIFICATION_SLA_HOURS) * 3600_000).toISOString(),
+          payment_confirmed_at: null,
+          sla_due_at: new Date(Date.now() + FREE_VERIFICATION_SLA_HOURS * 3600_000).toISOString(),
           version: 1,
           updated_at: new Date().toISOString(),
           created_at: new Date().toISOString()
         };
-        if (isPayNow) {
-          notifyAdminPaidMembership(newProfile, { gateway_ref: body.gateway_ref || null, receipt_no: regReceiptNo }).catch(() => {});
-        }
         inMemoryProfiles.push(newProfile);
         await phase1.saveRegistrationExtras(userId, body, districtId);
         await notify({ to: email, toName: newProfile.full_name, ...mailTemplates.welcome({ full_name: newProfile.full_name }), kind: 'welcome', meta: { profile_id: userId } });
@@ -6224,6 +6096,7 @@ async function handleRequest(req, res) {
 
         if (supabaseBridge.isConfigured()) {
           const liveRefresh = await supabaseBridge.refreshSession(refreshToken);
+          if (liveRefresh?.unavailable) return sendJson(res, 503, { ok: false, error: 'Session refresh unavailable. Retry shortly.' });
           if (liveRefresh && liveRefresh.session) {
             if (liveRefresh.profile?.blocked) {
               res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -7214,6 +7087,7 @@ async function handleRequest(req, res) {
     if (!profileId) return sendJson(res, 400, { error: 'Member ID is required.' });
     if (profileId === user.id) return sendJson(res, 400, { error: "You can't delete your own account." });
 
+    await syncEventsFromStorage();
     let deletedInDb = false;
     if (supabaseBridge.isConfigured()) {
       try {
@@ -7256,7 +7130,7 @@ async function handleRequest(req, res) {
     Object.keys(inMemorySessions).forEach(t => { if (inMemorySessions[t] === profileId) delete inMemorySessions[t]; });
     Object.keys(inMemoryRefreshTokens).forEach(t => { if (inMemoryRefreshTokens[t] === profileId) delete inMemoryRefreshTokens[t]; });
     await phase1.deleteMemberExtras(profileId);
-    if (typeof syncEventsToStorage === 'function') await syncEventsToStorage();
+    if (!await syncEventsToStorage()) return storageFailure();
 
     return sendJson(res, 200, { ok: true, deleted: profileId });
   }
@@ -8032,7 +7906,10 @@ async function handleRequest(req, res) {
           const screenshot = body.screenshot || null;
           let gatewayRef = (body.gateway_ref || body.utr || body.mock_marker || '').toString().trim();
           if (!gatewayRef && screenshot) {
-            gatewayRef = `SCREENSHOT-${Date.now()}`;
+            gatewayRef = `SCREENSHOT-${crypto.randomUUID()}`;
+          }
+          if (!screenshot && !isValidUtrNumber(gatewayRef)) {
+            return sendJson(res, 400, { error: 'Upload a screenshot or enter a valid 12-digit UTR.' });
           }
           const livePayment = await supabaseBridge.recordPayment(token, gatewayRef, screenshot);
           if (livePayment.error) {
@@ -8214,14 +8091,14 @@ async function handleRequest(req, res) {
   if (req.method === 'GET' && pathname.startsWith('/api/receipts/')) {
     const filename = pathname.replace('/api/receipts/', '');
     const receiptNo = filename.replace(/\.pdf$/i, '');
-    let pdfBuf = inMemoryReceiptPdfs.get(receiptNo);
+    let pdfBuf = supabaseBridge.isConfigured() ? null : inMemoryReceiptPdfs.get(receiptNo);
 
     // On-demand reconstitution if not in memory (e.g. serverless cold start)
     // Donation receipts (TNV-DON-...) are served by routes/donations.js
 
     if (!pdfBuf && receiptNo.startsWith('TNV-R-')) {
-      let match = inMemoryPayments.find(p => p.receipt_no === receiptNo);
-      let user = match ? inMemoryProfiles.find(u => u.id === match.profile_id) : inMemoryProfiles.find(u => u.receipt_no === receiptNo);
+      let match = supabaseBridge.isConfigured() ? null : inMemoryPayments.find(p => p.receipt_no === receiptNo && p.status === 'paid');
+      let user = supabaseBridge.isConfigured() ? null : match ? inMemoryProfiles.find(u => u.id === match.profile_id) : inMemoryProfiles.find(u => u.receipt_no === receiptNo);
       if (!user && supabaseBridge.isConfigured()) {
         match = match || await supabaseBridge.getPaymentByReceiptNo(receiptNo);
         if (match) user = await supabaseBridge.getProfileById(match.profile_id);
@@ -8242,7 +8119,7 @@ async function handleRequest(req, res) {
         gatewayRef: (match && match.gateway_ref) || user.gateway_ref || '',
         amountInr: (match && (match.amount_inr || match.amount)) || 365
       });
-      inMemoryReceiptPdfs.set(receiptNo, pdfBuf);
+      if (!supabaseBridge.isConfigured()) inMemoryReceiptPdfs.set(receiptNo, pdfBuf);
     }
 
     if (!pdfBuf) {
@@ -8308,35 +8185,36 @@ async function handleRequest(req, res) {
         }
         const by = adminUser.full_name || adminUser.username || 'Admin';
 
+        const earlier = history.find(d => d.receipt_no || d.voided_receipt);
+        const previousReceipt = earlier && (earlier.receipt_no || earlier.voided_receipt);
+        let saved;
+        if (supabaseBridge.isConfigured()) {
+          saved = await supabaseBridge.reviewMembershipPayment(applicant_id, action, { previous_receipt: previousReceipt });
+          if (saved.error) return sendJson(res, saved.status || 500, saved);
+          applicant.gateway_ref = saved.gateway_ref;
+        }
+        const currentPayment = inMemoryPayments.find(p => p.profile_id === applicant.id && p.gateway_ref === applicant.gateway_ref);
         if (action === 'reject') {
           const voidedReceipt = applicant.membership_paid ? applicant.receipt_no || null : null;
           applicant.payment_status = 'rejected';
           applicant.membership_paid = false;
           applicant.receipt_no = null;
           applicant.membership_paid_at = null;
-          const pRec = inMemoryPayments.find(p => p.profile_id === applicant.id);
-          if (pRec) pRec.status = 'rejected';
-          if (supabaseBridge.isConfigured()) {
-            await supabaseBridge.adminVerifyPaymentInSupabase(applicant_id, 'reject');
-          }
+          if (currentPayment) currentPayment.status = 'rejected';
+          if (voidedReceipt) inMemoryReceiptPdfs.delete(voidedReceipt);
           const decisions = await phase1.recordPaymentDecision(applicant_id, { action, remark, by, voided_receipt: voidedReceipt, edit: Boolean(previous) });
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ success: true, status: 'rejected', payment_decisions: decisions, message: previous ? 'Decision changed to rejected.' : 'Payment rejected.' }));
         }
 
         // Approve: issue a receipt (a payment approved before keeps its number)
-        const earlier = history.find(d => d.receipt_no || d.voided_receipt);
-        const receiptNo = (earlier && (earlier.receipt_no || earlier.voided_receipt)) || generateReceiptNo();
-        const paidAt = new Date().toISOString();
+        const receiptNo = saved?.receipt_no || previousReceipt || generateReceiptNo();
+        const paidAt = saved?.paid_at || new Date().toISOString();
 
         applicant.membership_paid = true;
         applicant.payment_status = 'paid';
         applicant.receipt_no = receiptNo;
         applicant.membership_paid_at = paidAt;
-
-        if (supabaseBridge.isConfigured()) {
-          await supabaseBridge.adminVerifyPaymentInSupabase(applicant_id, 'approve', receiptNo);
-        }
 
         // Generate PDF
         const pdfBuffer = generateReceiptPdfBinary({
@@ -8350,7 +8228,7 @@ async function handleRequest(req, res) {
           gatewayRef: applicant.gateway_ref || 'UPI-HDFC',
           amountInr: MEMBERSHIP_FEE_INR
         });
-        inMemoryReceiptPdfs.set(receiptNo, pdfBuffer);
+        if (!saved) inMemoryReceiptPdfs.set(receiptNo, pdfBuffer);
 
         const pRecObj = {
           id: 'pay_' + Date.now(),
@@ -8361,12 +8239,12 @@ async function handleRequest(req, res) {
           receipt_no: receiptNo,
           paid_at: paidAt
         };
-        const pRecord = inMemoryPayments.find(p => p.profile_id === applicant.id);
+        const pRecord = currentPayment;
         if (pRecord) {
           pRecord.status = 'paid';
           pRecord.receipt_no = receiptNo;
           pRecord.paid_at = paidAt;
-        } else {
+        } else if (!saved) {
           inMemoryPayments.push(pRecObj);
         }
         markPaidConfirmedOnProfile(applicant, paidAt, pRecord || pRecObj);
@@ -8863,7 +8741,13 @@ async function handleRequest(req, res) {
 
   // --- Production Client Static Files & SPA Fallback ---
   const clientDistDir = path.join(__dirname, '..', 'client', 'dist');
-  let filePath = path.join(clientDistDir, pathname === '/' ? 'index.html' : pathname);
+  let filePath;
+  try {
+    filePath = path.join(clientDistDir, pathname === '/' ? 'index.html' : decodeURIComponent(pathname));
+  } catch {
+    return sendJson(res, 400, { error: 'Invalid file path' });
+  }
+  if (path.relative(clientDistDir, filePath).startsWith('..')) return sendJson(res, 404, { error: 'File not found' });
 
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
     const ext = path.extname(filePath);
@@ -8878,9 +8762,12 @@ async function handleRequest(req, res) {
       '.svg': 'image/svg+xml'
     };
     const contentType = contentTypeMap[ext] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': contentType });
+    const cache = pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': cache });
     return fs.createReadStream(filePath).pipe(res);
   }
+
+  if (pathname.startsWith('/assets/')) return sendJson(res, 404, { error: 'Asset not found' });
 
   // SPA fallback for non-API routes when client build exists
   const spaIndex = path.join(clientDistDir, 'index.html');

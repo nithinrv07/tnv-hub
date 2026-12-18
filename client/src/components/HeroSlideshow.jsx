@@ -29,45 +29,29 @@ const SLIDE_DURATION = 5000;
 export default function HeroSlideshow() {
   const reduced = usePrefersReducedMotion();
   const [current, setCurrent] = useState(0);
-  const [progress, setProgress] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [ready, setReady] = useState(false);
   const touchStartX = useRef(null);
-  const progressIntervalRef = useRef(null);
 
   const total = SLIDES.length;
 
   const next = useCallback(() => {
     setCurrent(prev => (prev + 1) % total);
-    setProgress(0);
   }, [total]);
 
   const prev = useCallback(() => {
     setCurrent(prev => (prev - 1 + total) % total);
-    setProgress(0);
   }, [total]);
 
   const goTo = idx => {
     setCurrent(idx);
-    setProgress(0);
   };
 
   useEffect(() => {
-    if (reduced) return;
-
-    const stepMs = 50;
-    const increment = (stepMs / SLIDE_DURATION) * 100;
-
-    progressIntervalRef.current = setInterval(() => {
-      setProgress(p => {
-        if (p >= 100) {
-          next();
-          return 0;
-        }
-        return p + increment;
-      });
-    }, stepMs);
-
-    return () => clearInterval(progressIntervalRef.current);
-  }, [reduced, next, current]);
+    if (reduced || paused || !ready) return;
+    const timer = setTimeout(next, SLIDE_DURATION);
+    return () => clearTimeout(timer);
+  }, [reduced, paused, ready, next, current]);
 
   return (
     <div
@@ -88,6 +72,7 @@ export default function HeroSlideshow() {
       <div className="relative w-full h-[320px] sm:h-[380px] md:h-[420px] lg:h-[440px] xl:h-[470px] max-h-[calc(100vh-210px)] overflow-hidden rounded-xl sm:rounded-2xl bg-neutral-950 border border-white/20">
         {SLIDES.map((slide, idx) => {
           const isActive = idx === current;
+          if (!isActive && (!ready || reduced || (idx !== (current + 1) % total && idx !== (current + total - 1) % total))) return null;
           return (
             <div
               key={slide.src}
@@ -100,7 +85,9 @@ export default function HeroSlideshow() {
               <img
                 src={slide.src}
                 alt={slide.title}
-                loading={idx === 0 ? 'eager' : 'lazy'}
+                loading={isActive ? 'eager' : 'lazy'}
+                onLoad={() => setReady(true)}
+                onError={() => setReady(true)}
                 className={`h-full w-full object-cover object-center transition-transform duration-[6000ms] ease-out will-change-transform ${
                   isActive && !reduced ? 'scale-106' : 'scale-100'
                 }`}
@@ -111,10 +98,17 @@ export default function HeroSlideshow() {
 
         {/* Minimal progress bar at top edge */}
         {!reduced && (
+          <button type="button" onClick={() => setPaused(value => !value)}
+            className="absolute top-3 right-3 z-20 rounded-full bg-black/60 px-3 py-1 text-xs text-white">
+            {paused ? 'Play slides' : 'Pause slides'}
+          </button>
+        )}
+        {!reduced && ready && !paused && (
           <div className="absolute top-0 inset-x-0 z-20 h-1 bg-white/20">
             <div
-              className="h-full bg-brand-yellow transition-all duration-75 ease-linear shadow-sm"
-              style={{ width: `${progress}%` }}
+              key={current}
+              className="h-full origin-left bg-brand-yellow shadow-sm"
+              style={{ animation: 'slideProgress ' + SLIDE_DURATION + 'ms linear' }}
             />
           </div>
         )}

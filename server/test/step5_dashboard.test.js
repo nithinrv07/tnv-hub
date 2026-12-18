@@ -34,6 +34,7 @@ async function runStep5Tests() {
     email: 'kavitha_' + uid + '@example.com',
     phone: '9840112233',
     password: 'password2026',
+    id_consent: true,
     aadhaar: '98765432' + uid,
     dob: '1998-07-20',
     gender: 'Female',
@@ -165,13 +166,12 @@ async function runStep5Tests() {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${sessionToken}`
     }
-  }, { gateway_ref: `UPI-TEST-${uid}` });
+  }, { gateway_ref: '512345678905' });
 
   console.log(`[TEST 7] Pay from dashboard: status ${payRes.statusCode}, Receipt: ${payRes.data.receipt_no}`);
-  if (!payRes.data.receipt_no.startsWith('TNV-R-2026-')) {
-    throw new Error('Invalid receipt number format');
+  if (payRes.statusCode !== 200 || payRes.data.status !== 'pending_verification' || payRes.data.receipt_no) {
+    throw new Error('Payment proof must await approval before a receipt is issued');
   }
-  console.log('         [PASS] Payment recorded from dashboard and sequence continues smoothly.');
 
   console.log('\n--- ALL STEP 5 DASHBOARD TESTS PASSED CLEANLY! ---');
 }

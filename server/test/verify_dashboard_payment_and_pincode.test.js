@@ -41,6 +41,7 @@ async function runTests() {
     phone: '9840112233',
     password: 'password123',
     confirm_password: 'password123',
+    id_consent: true,
     aadhaar: '998877665544',
     district_id: 3,
     category: 'Individual',
@@ -118,11 +119,15 @@ async function runTests() {
   });
 
   assert.strictEqual(regPaidRes.status, 201, 'Registration must succeed');
-  assert.strictEqual(regPaidRes.body.profile.membership_paid, true, 'Registered profile must have membership_paid: true');
-  assert(regPaidRes.body.profile.receipt_no, 'Registered profile must contain receipt_no');
-  const receiptNo = regPaidRes.body.profile.receipt_no;
+  assert.strictEqual(regPaidRes.body.profile.membership_paid, false);
+  assert(!regPaidRes.body.profile.receipt_no);
   const token = regPaidRes.body.session.access_token;
-  console.log(`  ✓ [PASS] Registration with Pay Now succeeded: membership_paid = true, receipt_no = ${receiptNo}`);
+  const submitted = await request({
+    hostname: 'localhost', port: 3000, path: '/api/record-payment', method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
+  }, { utr: '612345678903' });
+  assert.strictEqual(submitted.body.status, 'pending_verification');
+  const { receipt_no: receiptNo } = await require('./approvePayment')(regPaidRes.body.profile.id);
 
   // -------------------------------------------------------------------------
   // TEST 3: User Dashboard (/api/my-profile) MUST Show Paid and Receipt Number
@@ -217,12 +222,12 @@ async function runTests() {
       'Authorization': `Bearer ${skipToken}`
     }
   }, {
-    gateway_ref: `DASH_PAY_${testId}`
+    gateway_ref: '612345678904'
   });
 
   assert.strictEqual(dashPayRes.status, 200, 'Dashboard payment recording must succeed');
-  assert.strictEqual(dashPayRes.body.status, 'paid');
-  const dashReceiptNo = dashPayRes.body.receipt_no;
+  assert.strictEqual(dashPayRes.body.status, 'pending_verification');
+  const { receipt_no: dashReceiptNo } = await require('./approvePayment')(regSkipRes.body.profile.id);
   console.log(`  ✓ [PASS] Dashboard payment recorded: receipt = ${dashReceiptNo}`);
 
   // Subsequent profile fetch must show paid

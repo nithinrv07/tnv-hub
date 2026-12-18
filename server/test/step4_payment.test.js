@@ -38,6 +38,7 @@ async function runTests() {
     email: 'anand_' + Date.now() + '@example.com',
     phone: '9840199887',
     password: 'securePassword123',
+    id_consent: true,
     aadhaar: '987654321044',
     dob: '1992-04-10',
     gender: 'Male',
@@ -129,16 +130,16 @@ async function runTests() {
   if (successRes.data.amount_inr !== 365) {
     throw new Error('Server must strictly fix amount at 365 INR');
   }
-  if (!successRes.data.receipt_no.startsWith('TNV-R-2026-')) {
-    throw new Error(`Receipt number format must be TNV-R-2026-<running_number>, got ${successRes.data.receipt_no}`);
+  if (successRes.data.status !== 'pending_verification' || successRes.data.receipt_no) {
+    throw new Error('New proof must be pending without a receipt');
   }
-  console.log('         [PASS] Successful payment recorded with valid receipt number and fixed Rs 365.');
+  const approved = await require('./approvePayment')(userId);
 
   // Test 4: Download PDF Receipt
   const pdfRes = await request({
     host: 'localhost',
     port: 3000,
-    path: successRes.data.signed_url,
+    path: approved.signed_url,
     method: 'GET'
   });
 
@@ -165,7 +166,7 @@ async function runTests() {
 
   console.log(`[TEST 5] Idempotency test (same gateway_ref): status ${idempRes.statusCode}`);
   console.log('         Returned Receipt No:', idempRes.data.receipt_no);
-  if (idempRes.data.receipt_no !== successRes.data.receipt_no) {
+  if (idempRes.data.receipt_no !== approved.receipt_no) {
     throw new Error('Idempotency violation: generated a different receipt number for same gateway_ref!');
   }
   console.log('         [PASS] Idempotency guaranteed.');

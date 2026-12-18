@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import { TN_DISTRICTS, PARTICIPANT_CATEGORIES } from './eventCategories.js';
 import { normalizeIndianMobile, isValidEmail, normalizeParticipantCategory } from './eventValidation.js';
 
@@ -19,7 +18,8 @@ function cleanPhoneDigits(p) {
  * Generates and downloads a structured Excel (.xlsx) template for bulk event registration.
  * Uses a grouped-row layout: Primary registrant columns + Companion 1..3 columns on the same row.
  */
-export function downloadEventRegistrationTemplate(evt) {
+export async function downloadEventRegistrationTemplate(evt) {
+  const XLSX = await import('xlsx');
   const headers = [
     'Full Name *',
     'Phone Number *',
@@ -120,6 +120,7 @@ export function downloadEventRegistrationTemplate(evt) {
  * Supports grouped rows (Primary registrant + dynamic Companion N columns) and existing duplicates marking.
  */
 export async function parseEventRegistrationSheet(file, existingParticipants = []) {
+  const XLSX = await import('xlsx');
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
 

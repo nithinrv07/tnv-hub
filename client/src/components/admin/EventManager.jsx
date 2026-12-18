@@ -337,7 +337,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
   };
 
   // Real-time 2s polling while Volunteers Roster modal is open
-  usePolling(() => { if (rosterEvent?.id) loadRosterData(rosterEvent.id, false); }, 10000, { enabled: Boolean(rosterEvent?.id) });
+  usePolling(() => { if (rosterEvent?.id) return loadRosterData(rosterEvent.id, false); }, 10000, { enabled: Boolean(rosterEvent?.id) });
 
   // Export registered attendees (1 row per person including accompanying) using standardized Excel/PDF layout
   const handleExportParticipants = async (evt, format = 'xlsx', preloadedParticipants = null) => {
@@ -351,9 +351,15 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
       list = res.data.participants;
     }
 
-    const exportedCount = format === 'pdf'
-      ? exportParticipantsAsPdf(evt, list)
-      : exportParticipantsAsExcel(evt, list);
+    let exportedCount;
+    try {
+      exportedCount = format === 'pdf'
+        ? await exportParticipantsAsPdf(evt, list)
+        : await exportParticipantsAsExcel(evt, list);
+    } catch (err) {
+      setError('Export failed: ' + err.message);
+      return;
+    }
 
     if (!exportedCount) {
       showToast('No registered attendees to export yet.');
@@ -806,7 +812,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => downloadEventRegistrationTemplate(rosterEvent)}
+              onClick={() => downloadEventRegistrationTemplate(rosterEvent).catch(err => setError(err.message))}
               className="px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors"
             >
               Download Excel Template
@@ -866,7 +872,7 @@ export default function EventManager({ initialStatusFilter = 'all' }) {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => downloadEventRegistrationTemplate(rosterEvent)}
+                  onClick={() => downloadEventRegistrationTemplate(rosterEvent).catch(err => setError(err.message))}
                   className="px-3.5 py-2 text-xs font-bold rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200"
                 >
                   Download .xlsx Template

@@ -69,16 +69,13 @@ function readBody(req, limit = 3 * 1024 * 1024) {
 
 function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, notify, mailTemplates, publicBaseUrl, generateDonationReceiptPdfBinary }) {
   // ---- storage ----
-  async function loadList(key) {
-    try {
-      const snap = await supabaseBridge.getSupabaseSnapshot(key);
-      if (Array.isArray(snap)) return snap;
-      if (snap && Array.isArray(snap.items)) return snap.items;
-    } catch (_e) {}
-    return [];
+  async function readList(key, versions) {
+    const snap = await supabaseBridge.getSupabaseSnapshot(key, { bypassCache: Boolean(versions), strict: true, versions });
+    if (snap == null) return [];
+    if (Array.isArray(snap)) return snap;
+    if (Array.isArray(snap.items)) return snap.items;
+    throw new Error('Invalid donation data');
   }
-  const saveList = (key, list) => supabaseBridge.saveSupabaseSnapshot(key, list);
-
   // ---- access ----
   const isAdmin = u => Boolean(u) && (u.role === 'master_admin' || u.role === 'dept_admin' || u.role === 'admin');
   // getAuthUser also accepts ?t=<token>, used by links opened in a new tab (receipt PDFs)
@@ -111,7 +108,7 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
 
   async function findDonationByReceipt(receiptNo) {
     const key = String(receiptNo || '').toUpperCase();
-    const list = await loadList(KEYS.donations);
+    const list = await readList(KEYS.donations);
     return list.find(d => String(d.receipt_no || '').toUpperCase() === key) || null;
   }
 
@@ -238,6 +235,13 @@ function createDonations({ supabaseBridge, getAuthUser, sendJson, secretKey, not
   }
 
   async function handle(req, res, pathname, query = {}) {
+    const versions = req.method === 'GET' ? null : new Map();
+    const loadList = key => readList(key, versions);
+    async function saveList(key, list) {
+      if (!await supabaseBridge.saveSupabaseSnapshot(key, list, versions)) {
+        throw new Error('Donation data changed or could not be saved. Reload and retry.');
+      }
+    }
     const method = req.method;
     const fail = (status, error, extra = {}) => (sendJson(res, status, { ok: false, success: false, error, ...extra }), true);
     const ok = (data, status = 200) => (sendJson(res, status, { ok: true, success: true, ...data }), true);

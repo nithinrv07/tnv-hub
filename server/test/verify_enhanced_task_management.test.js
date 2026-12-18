@@ -77,6 +77,7 @@ async function runTests() {
     phone: '9840999888',
     password: 'VolunteerPass2026!',
     id_consent: true,
+    company_area: 'Adyar',
     aadhaar: '987654321099',
     district_id: 3,
     district_name: 'Chennai',

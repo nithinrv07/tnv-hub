@@ -116,25 +116,10 @@ function readBody(req, limit = 512 * 1024) {
 }
 
 function createProjectsRoutes({ supabaseBridge, getAuthUser, sendJson, departmentsByWing = {} }) {
-  let projects = [];
 
   const departments = Object.entries(departmentsByWing).flatMap(([wing, list]) =>
     (list || []).map(d => ({ name: typeof d === 'string' ? d : d.name, wing })));
   const wingOf = name => (departments.find(d => d.name === name) || {}).wing || '';
-
-  async function load() {
-    try {
-      const snap = await supabaseBridge.getSupabaseSnapshot(SNAPSHOT_KEY);
-      const list = Array.isArray(snap) ? snap : (snap && Array.isArray(snap.items) ? snap.items : null);
-      if (list) projects = list;
-    } catch (_e) { /* keep what we have (local development) */ }
-  }
-
-  async function save() {
-    try {
-      await supabaseBridge.saveSupabaseSnapshot(SNAPSHOT_KEY, { items: projects });
-    } catch (_e) { /* local development without Supabase */ }
-  }
 
   const isAdmin = user => user && (user.role === 'master_admin' || user.role === 'admin');
   const isMember = (p, user) => (p.members || []).some(m => m.id === user.id);
@@ -233,7 +218,16 @@ function createProjectsRoutes({ supabaseBridge, getAuthUser, sendJson, departmen
       return true;
     }
 
-    await load();
+    const versions = new Map();
+    const snap = await supabaseBridge.getSupabaseSnapshot(SNAPSHOT_KEY, {
+      strict: true, bypassCache: req.method !== 'GET', versions
+    });
+    const projects = Array.isArray(snap) ? snap : snap?.items ?? [];
+    async function save() {
+      const saved = await supabaseBridge.saveSupabaseSnapshot(SNAPSHOT_KEY, { items: projects }, versions);
+      if (!saved) sendJson(res, 503, { ok: false, error: 'Could not save the project. Reload and retry.' });
+      return saved;
+    }
 
     // --- List ---
     if (req.method === 'GET' && pathname === '/api/projects') {
@@ -278,7 +272,7 @@ function createProjectsRoutes({ supabaseBridge, getAuthUser, sendJson, departmen
         history: [{ at: now, by: user.full_name || user.username || 'Admin', status: value.status, note: 'Project created' }]
       };
       projects.unshift(project);
-      await save();
+      if (!await save()) return true;
       sendJson(res, 201, { ok: true, project: summary(project) });
       return true;
     }
@@ -323,7 +317,7 @@ function createProjectsRoutes({ supabaseBridge, getAuthUser, sendJson, departmen
         }].slice(-50);
       }
       Object.assign(project, value, { updated_at: now });
-      await save();
+      if (!await save()) return true;
       sendJson(res, 200, { ok: true, project: summary(project), can_edit: true, can_archive: isAdmin(user) });
       return true;
     }
@@ -335,7 +329,7 @@ function createProjectsRoutes({ supabaseBridge, getAuthUser, sendJson, departmen
       }
       project.archived_at = new Date().toISOString();
       project.updated_at = project.archived_at;
-      await save();
+      if (!await save()) return true;
       sendJson(res, 200, { ok: true, archived: true });
       return true;
     }

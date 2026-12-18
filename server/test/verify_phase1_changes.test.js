@@ -214,8 +214,12 @@ async function run() {
     ok(queue2.data.queue.find(p => p.id === arun.id).programme === 'tree', 'Queue shows the programme');
 
     // --- Event attendance ---
-    const evt = await call('POST', '/api/events', { title: 'Beach Clean-up', status: 'Published', start_date: today, end_date: today }, adminToken);
-    const later = await call('POST', '/api/events', { title: 'Future Drive', status: 'Published', start_date: '2099-01-01', end_date: '2099-01-01' }, adminToken);
+    const details = {
+      district: 'Chennai', venue: 'Marina Beach', end_time: '23:59', description: 'Clean the beach together',
+      organisers: [{ name: 'Ram', phone: '9888800001' }, { name: 'Priya', phone: '9888800002' }]
+    };
+    const evt = await call('POST', '/api/events', { ...details, title: 'Beach Clean-up', status: 'Published', start_date: today, end_date: today }, adminToken);
+    const later = await call('POST', '/api/events', { ...details, title: 'Future Drive', status: 'Published', start_date: '2099-01-01', end_date: '2099-01-01' }, adminToken);
     const priyaTok = priyaAfter.data.session.access_token;
     const notRegistered = await call('POST', '/api/event-attendance', { event_id: evt.data.event.id, status: 'present' }, priyaTok);
     ok(notRegistered.status === 403, 'Only registered volunteers mark attendance');

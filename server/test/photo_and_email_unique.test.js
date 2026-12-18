@@ -87,6 +87,10 @@ async function run() {
     username: `priya_${randNum}`,
     password: 'password2026',
     district_id: 3, // Chennai
+    blood_group: 'O+', previous_experience: 'Nil',
+    id_consent: true,
+    company_area: 'Adyar',
+    pincode: '600020',
     aadhaar: '987654' + String(randNum), // Exactly 12 digits
     address: '15 Cathedral Road, Chennai',
     preferred_designation: 'Active Member',
@@ -120,6 +124,10 @@ async function run() {
     username: `person_${randNum}`,
     password: 'password2026',
     district_id: 4, // Coimbatore
+    blood_group: 'O+', previous_experience: 'Nil',
+    id_consent: true,
+    company_area: 'Adyar',
+    pincode: '600020',
     aadhaar: '123456' + String(randNum), // Exactly 12 digits
     address: '20 RS Puram, Coimbatore',
     agree_terms: true
@@ -209,7 +217,7 @@ async function run() {
   if (!pdfString.startsWith('%PDF-1.4')) {
     throw new Error('FAILED: ID Card must be valid %PDF-1.4 binary');
   }
-  if ((!pdfString.includes('PHOTO') && !pdfString.includes('/Im1 Do')) || !/verified/i.test(pdfString)) {
+  if (!pdfString.includes('/ImPhoto Do') || !idCardPdfRes.buffer.includes(validJpegBuf)) {
     throw new Error('FAILED: ID Card PDF binary must contain verified photo indicator or image XObject');
   }
 

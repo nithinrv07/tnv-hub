@@ -25,6 +25,18 @@ async function runTests() {
   const read2 = await supabaseBridge.getSupabaseSnapshot(testKey);
   assert.deepStrictEqual(read2, testData2, 'Snapshot read2 reflects invalidated/updated cache');
 
+  // Concurrent editors must get independent copies and a stale save must fail.
+  const a = new Map();
+  const b = new Map();
+  const [first, second] = await Promise.all([a, b].map(versions =>
+    supabaseBridge.getSupabaseSnapshot(testKey, { bypassCache: true, versions })
+  ));
+  first[0].name = 'Saved';
+  assert.notEqual(first[0].name, second[0].name);
+  assert.equal(await supabaseBridge.saveSupabaseSnapshot(testKey, first, a), true);
+  assert.equal(await supabaseBridge.saveSupabaseSnapshot(testKey, second, b), false);
+  assert.equal((await supabaseBridge.getSupabaseSnapshot(testKey))[0].name, 'Saved');
+
   // Test 2: Auth Profile In-Memory Cache (exposed via bridge or server helper)
   console.log('  2. Testing auth profile cache helper...');
   assert(typeof supabaseBridge.getCachedAuthProfile === 'function', 'getCachedAuthProfile exists');

@@ -83,6 +83,9 @@ async function run() {
     const publicList = await call('GET', '/api/campaigns');
     ok(publicList.data.campaigns.some(c => c.id === campId) && !publicList.data.campaigns.some(c => c.id === hidden.data.campaign.id), 'The public sees active campaigns, not drafts');
 
+    ok((await call('GET', '/api/campaigns/')).status === 200, 'Campaign list accepts trailing slash');
+    ok((await call('GET', '/api/beneficiaries/', undefined, A)).status === 200, 'Beneficiary list accepts trailing slash');
+    ok((await call('PATCH', '/api/campaigns/' + campId, { status: 'ACTIVE' }, A)).status === 200, 'Admin can patch a campaign');
     console.log('Public donation');
     const noProof = await call('POST', '/api/donations', gift({ utr: '' }));
     ok(noProof.status === 400 && noProof.data.field === 'utr', 'A donation needs a UTR or a screenshot');
@@ -98,6 +101,7 @@ async function run() {
     const listed = await call('GET', '/api/donations', undefined, A);
     const one = listed.data.donations.find(d => d.id === d1.data.reference);
     ok(listed.data.donations.length === 2 && !('screenshot' in listed.data.donations[0]) && listed.data.donations.find(d => d.id === d2.data.reference).has_proof, 'Admin list loads, without screenshot images');
+    ok(one.campaign_title === camp.data.campaign.title, 'Campaign name follows the selected ID');
     const proof = await call('GET', `/api/admin/donations/${d2.data.reference}/proof`, undefined, A);
     ok(proof.status === 200 && proof.data.screenshot === PNG, 'Admin can open the payment screenshot');
     const before = await call('GET', `/api/campaigns/${campId}`);
@@ -136,6 +140,7 @@ async function run() {
 
     const check = await call('GET', `/api/verify-receipt/${receiptNo}`);
     ok(check.status === 200 && check.data.verified && check.data.receipt.pan_number === 'ABXXXXX34F' && check.data.receipt.donor_phone === '98******11', 'Public receipt check works and masks PAN and phone');
+    ok((await call('GET', '/api/verify-donation/' + receiptNo)).status === 200, 'Donation verification alias works');
     const fakeCheck = await call('GET', `/api/verify-receipt/TNV-DON-${year}-0999`);
     ok(fakeCheck.status === 404 && fakeCheck.data.verified === false, 'A made-up receipt number is not verified');
     const anonCheck = await call('GET', `/api/verify-receipt/${v2.data.receipt_no}`);
@@ -158,7 +163,7 @@ async function run() {
     ok(ben.status === 201 && ben.data.beneficiary.status === 'APPLIED', 'Admin adds a beneficiary');
     const give = await call('PUT', `/api/beneficiaries/${ben.data.beneficiary.id}`, { status: 'AID_DISBURSED' }, A);
     ok(give.status === 400, 'Aid cannot be marked given without an amount');
-    const give2 = await call('PUT', `/api/beneficiaries/${ben.data.beneficiary.id}`, { status: 'AID_DISBURSED', amount_valuation: 25000 }, A);
+    const give2 = await call('PATCH', `/api/beneficiaries/${ben.data.beneficiary.id}`, { status: 'AID_DISBURSED', amount_valuation: 25000 }, A);
     ok(give2.status === 200 && give2.data.beneficiary.disbursed_by && give2.data.beneficiary.disbursed_at, 'Giving aid records who and when');
     const delBen = await call('DELETE', `/api/beneficiaries/${ben.data.beneficiary.id}`, undefined, A);
     ok(delBen.status === 409, 'A beneficiary who received aid cannot be deleted');

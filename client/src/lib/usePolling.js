@@ -12,19 +12,23 @@ export default function usePolling(fn, intervalMs, { enabled = true } = {}) {
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const run = () => {
-      if (document.visibilityState === 'visible') fnRef.current();
+    let running = false;
+    const run = async () => {
+      if (running || document.visibilityState !== 'visible') return;
+      running = true;
+      try {
+        await fnRef.current();
+      } finally {
+        running = false;
+      }
     };
     const timer = setInterval(run, intervalMs);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') fnRef.current();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', run);
+    window.addEventListener('focus', run);
     return () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', run);
+      window.removeEventListener('focus', run);
     };
   }, [intervalMs, enabled]);
 }

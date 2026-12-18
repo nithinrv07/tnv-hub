@@ -38,7 +38,7 @@ npm run dev
 - **REST API Server:** [http://localhost:3000](http://localhost:3000)
 
 ### 4. Running Automated Tests
-Run the test suite verifying registration, payment flows, pincode validation, call logs, and question bank governance:
+Run the offline suites after installing client dependencies. Leave local port 3000 free for the HTTP tests. The runner uses temporary copies and separate data directories.
 ```bash
 npm test
 ```
@@ -50,6 +50,10 @@ node server/test/verify_question_bank_and_past_field_work.test.js
 # Verify 5 Core Parity Requirements:
 node server/test/verify_five_requirements.test.js
 ```
+
+### Hosted database update
+
+Apply [the payment and snapshot migration](server/supabase/migrations/20261218000001_review_membership_payment.sql) before deploying this API to an existing Supabase project. See the [audit and staging checklist](reports/tnv-hub-audit.md) for rollout checks and remaining multi-instance limitations.
 
 ### 5. Production Build
 Build the client application for production deployment:

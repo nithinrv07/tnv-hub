@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import JSZip from 'jszip';
 import QRCode from 'qrcode';
 
 export default function CertificateManager({ initialTab = 'issue' }) {
@@ -439,6 +438,7 @@ export default function CertificateManager({ initialTab = 'issue' }) {
     setGenerateProgress(`Initializing ZIP archive for ${participants.length} certificates...`);
 
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       const currentEvt = events.find(e => e.id === selectedEventId);
       const eventSlug = (currentEvt?.title || 'Event').replace(/[^a-zA-Z0-9]/g, '_');

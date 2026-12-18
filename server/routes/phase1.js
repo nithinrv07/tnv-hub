@@ -47,26 +47,32 @@ const PHONE_RE = /^[6-9]\d{9}$/;
 const NGO_TOKEN_PREFIX = 'tnvngo.';
 const NGO_TOKEN_TTL_MS = 7 * 24 * 3600 * 1000;
 
-function createPhase1({ supabaseBridge, getAuthUser, sendJson, inMemoryProfiles, secretKey, events, tasks, certificates, districts = [], notify = async () => {}, latestPaidAt = async () => null, generateCollaborationLetterPdf = null }) {
+function createPhase1({ writing = false, supabaseBridge, getAuthUser, sendJson, inMemoryProfiles, secretKey, events, tasks, certificates, districts = [], notify = async () => {}, latestPaidAt = async () => null, generateCollaborationLetterPdf = null }) {
   // ---------------------------------------------------------------------------
   // Storage helpers
   // ---------------------------------------------------------------------------
+  const versions = new Map();
+  const read = key => supabaseBridge.getSupabaseSnapshot(key, { versions, strict: true, bypassCache: writing });
+  async function saveList(key, list) {
+    const saved = await supabaseBridge.saveSupabaseSnapshot(key, list, versions);
+    if (saved === false) throw new Error('Changes could not be saved. Reload and retry.');
+  }
+
   async function loadList(key) {
-    const snap = await supabaseBridge.getSupabaseSnapshot(key);
+    const snap = await read(key);
     if (Array.isArray(snap)) return snap;
     if (snap && Array.isArray(snap.items)) return snap.items;
     return [];
   }
-  const saveList = (key, list) => supabaseBridge.saveSupabaseSnapshot(key, list);
 
   async function loadMap(key) {
-    const snap = await supabaseBridge.getSupabaseSnapshot(key);
+    const snap = await read(key);
     if (snap && typeof snap === 'object' && !Array.isArray(snap) && snap.records && typeof snap.records === 'object') {
       return snap.records;
     }
     return {};
   }
-  const saveMap = (key, map) => supabaseBridge.saveSupabaseSnapshot(key, { records: map });
+  const saveMap = (key, map) => saveList(key, { records: map });
 
   function readJson(req, limit = 3 * 1024 * 1024) {
     return new Promise((resolve, reject) => {

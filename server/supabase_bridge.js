@@ -392,9 +392,9 @@ async function refreshSession(refreshToken) {
       headers: getAnonHeaders(),
       body: JSON.stringify({ refresh_token: refreshToken })
     });
-    if (!tokenRes.ok) return null;
+    if (!tokenRes.ok) return [400, 401, 403].includes(tokenRes.status) ? null : { unavailable: true };
     const tokenData = await tokenRes.json();
-    if (!tokenData || !tokenData.access_token) return null;
+    if (!tokenData || !tokenData.access_token) return { unavailable: true };
 
     let profile = null;
     if (tokenData.user && tokenData.user.id) {
@@ -419,7 +419,7 @@ async function refreshSession(refreshToken) {
       profile: profile || (tokenData.user ? { id: tokenData.user.id, email: tokenData.user.email } : null)
     };
   } catch (_e) {
-    return null;
+    return { unavailable: true };
   }
 }
 
@@ -592,7 +592,7 @@ async function getLatestPaidAt(profileId) {
 
 // Membership payment that issued this receipt number (for re-rendering its PDF)
 async function getPaymentByReceiptNo(receiptNo) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/payments?receipt_no=eq.${encodeURIComponent(receiptNo)}&select=*&limit=1`, {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/payments?status=eq.paid&receipt_no=eq.${encodeURIComponent(receiptNo)}&select=*&limit=1`, {
     headers: getServiceHeaders()
   });
   if (!res.ok) return null;
@@ -641,81 +641,28 @@ async function getMyLinks(token) {
   return { links: Array.isArray(links) ? links : [] };
 }
 
-/**
- * 9. Record Payment in Supabase (payments table, profiles.membership_paid = true)
- * Includes duplicate UTR prevention and idempotency guards.
- */
+async function reviewMembershipPayment(member_id, decision, options = {}) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/review_membership_payment`, {
+    method: 'POST', headers: getServiceHeaders(),
+    body: JSON.stringify({ member_id, decision, ...options })
+  });
+  if (!res.ok) throw new Error('Payment could not be saved. Check the payment migration.');
+  const result = await res.json();
+  if (result.success) {
+    pendingSnapshots.delete('payment_proofs');
+    snapshotMemoryCache.delete('payment_proofs');
+    clearAuthProfileCache();
+  }
+  return result;
+}
+
 async function recordPayment(token, gatewayRef, screenshot = null) {
   const profile = await getProfileFromToken(token);
   if (!profile) return { error: 'Unauthorized: invalid session', status: 401 };
-
-  // 1. Check for duplicate UTR usage across existing payments in Supabase
-  if (gatewayRef && !gatewayRef.startsWith('SCREENSHOT-')) {
-    const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/payments?gateway_ref=eq.${encodeURIComponent(gatewayRef)}&select=id,profile_id,receipt_no,status`, {
-      headers: getServiceHeaders()
-    });
-
-    if (checkRes.ok) {
-      const existing = await checkRes.json();
-      if (Array.isArray(existing) && existing.length > 0) {
-        const match = existing[0];
-        if (match.profile_id === profile.id && match.status === 'paid') {
-          return {
-            success: true,
-            status: 'paid',
-            payment_status: 'paid',
-            receipt_no: match.receipt_no,
-            amount_inr: 365,
-            message: 'Payment was previously recorded (idempotent response)'
-          };
-        }
-        return {
-          error: 'This UPI transaction reference has already been claimed for another membership receipt.',
-          status: 409
-        };
-      }
-    }
-  }
-
-  // 2. Persist proof into durable audit snapshot
-  const proofRecord = {
-    profile_id: profile.id,
-    amount_inr: 365,
-    status: 'pending_verification',
-    payment_status: 'pending_verification',
-    gateway_ref: gatewayRef,
-    screenshot: screenshot,
-    created_at: new Date().toISOString()
-  };
-
-  try {
-    const existingProofs = (await getSupabaseSnapshot('payment_proofs')) || [];
-    const list = Array.isArray(existingProofs) ? existingProofs.filter(p => p && p.profile_id !== profile.id) : [];
-    list.unshift(proofRecord);
-    await saveSupabaseSnapshot('payment_proofs', list);
-  } catch (err) {
-    console.error('Failed to save payment proof snapshot:', err.message);
-  }
-
-  // 3. Best-effort write to payments table if supported
-  try {
-    await fetch(`${SUPABASE_URL}/rest/v1/payments`, {
-      method: 'POST',
-      headers: getServiceHeaders(),
-      body: JSON.stringify({
-        profile_id: profile.id,
-        amount_inr: 365,
-        status: 'paid',
-        gateway_ref: gatewayRef,
-        created_at: new Date().toISOString()
-      })
-    });
-  } catch (_e) {}
-
+  const result = await reviewMembershipPayment(profile.id, 'submit', { reference: gatewayRef, proof_image: screenshot });
+  if (result.error) return result;
   return {
-    success: true,
-    status: 'pending_verification',
-    payment_status: 'pending_verification',
+    ...result, payment_status: result.status,
     message: 'Payment proof submitted successfully. Our team will verify and issue your official receipt.'
   };
 }
@@ -805,73 +752,6 @@ async function getAdminQueue(jwt) {
   return queue;
 }
 
-/**
- * Live Admin Verify Payment in Supabase (Mark membership_paid = true)
- */
-async function adminVerifyPaymentInSupabase(applicantId, action, receiptNo) {
-  if (action === 'reject') {
-    // Keep the proof (so the decision can be revisited) but mark it rejected,
-    // and undo membership_paid if the payment had been approved before
-    try {
-      await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${applicantId}`, {
-        method: 'PATCH',
-        headers: getServiceHeaders(),
-        body: JSON.stringify({ membership_paid: false })
-      });
-    } catch (err) {
-      console.error('Failed to clear membership_paid:', err.message);
-    }
-    try {
-      const proofs = (await getSupabaseSnapshot('payment_proofs')) || [];
-      if (Array.isArray(proofs)) {
-        const match = proofs.find(p => p.profile_id === applicantId);
-        if (match) {
-          match.status = 'rejected';
-          match.payment_status = 'rejected';
-          match.receipt_no = null;
-        }
-        await saveSupabaseSnapshot('payment_proofs', proofs);
-      }
-    } catch (_e) {}
-    return { success: true, status: 'rejected' };
-  }
-
-  // Approve: update profiles table
-  try {
-    await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${applicantId}`, {
-      method: 'PATCH',
-      headers: getServiceHeaders(),
-      body: JSON.stringify({ membership_paid: true })
-    });
-  } catch (err) {
-    console.error('Failed to patch profile membership_paid:', err.message);
-  }
-
-  // Update payment_proofs snapshot
-  try {
-    const proofs = (await getSupabaseSnapshot('payment_proofs')) || [];
-    if (Array.isArray(proofs)) {
-      const match = proofs.find(p => p.profile_id === applicantId);
-      if (match) {
-        match.status = 'paid';
-        match.payment_status = 'paid';
-        match.receipt_no = receiptNo;
-        match.paid_at = new Date().toISOString();
-      } else {
-        proofs.unshift({
-          profile_id: applicantId,
-          status: 'paid',
-          payment_status: 'paid',
-          receipt_no: receiptNo,
-          paid_at: new Date().toISOString()
-        });
-      }
-      await saveSupabaseSnapshot('payment_proofs', proofs);
-    }
-  } catch (_e) {}
-
-  return { success: true, status: 'paid' };
-}
 
 /**
  * 12. Fetch Admin Followups
@@ -1226,18 +1106,16 @@ function getLocalTmpSnapshotPath(actionKind) {
 const SNAPSHOT_FRESH_MS = 15000; // within this window even the id check is skipped
 
 function parseSnapshotDetail(d) {
-  return (d && Array.isArray(d.items) && !d.deleted && !d.deletedEvents) ? d.items : d;
+  return (d && Array.isArray(d.items) && !d.deleted && !d.deletedEvents && !d.linked) ? d.items : d;
 }
 
-function rememberSnapshot(actionKind, data, rowId) {
-  snapshotMemoryCache.set(actionKind, { data, rowId: rowId || null, checkedAt: Date.now() });
-  const tmpFile = getLocalTmpSnapshotPath(actionKind);
-  if (tmpFile) {
-    try {
-      const fs = require('fs');
-      fs.writeFileSync(tmpFile, JSON.stringify(data));
-    } catch (_e) {}
+const pendingSnapshots = new Map();
+
+function rememberSnapshot(actionKind, json, rowId) {
+  if (snapshotMemoryCache.size >= 100 && !snapshotMemoryCache.has(actionKind)) {
+    snapshotMemoryCache.delete(snapshotMemoryCache.keys().next().value);
   }
+  snapshotMemoryCache.set(actionKind, { json, rowId, checkedAt: Date.now() });
 }
 
 async function latestSnapshotId(actionKind) {
@@ -1249,80 +1127,88 @@ async function latestSnapshotId(actionKind) {
   return rows && rows[0] ? rows[0].id : null;
 }
 
-async function getSupabaseSnapshot(actionKind, { bypassCache = false } = {}) {
-  const cached = snapshotMemoryCache.get(actionKind);
-  if (cached && !bypassCache && Date.now() - cached.checkedAt <= SNAPSHOT_FRESH_MS) {
-    return cached.data;
+async function readSnapshot(actionKind, cached) {
+  if (!isConfigured()) {
+    if (cached) return cached;
+    const file = getLocalTmpSnapshotPath(actionKind);
+    if (!file || !fs.existsSync(file)) return null;
+    const json = await fs.promises.readFile(file, 'utf8');
+    return { json, rowId: null };
   }
-
-  if (isConfigured()) {
-    try {
-      const newestId = await latestSnapshotId(actionKind);
-      if (cached && cached.rowId && newestId === cached.rowId) {
-        cached.checkedAt = Date.now();
-        return cached.data; // unchanged: no download
-      }
-      if (!newestId) {
-        // Nothing saved yet in Supabase; fall through to the local copy, if any
-      } else {
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?id=eq.${encodeURIComponent(newestId)}&select=detail`, {
-          headers: getServiceHeaders()
-        });
-        if (res.ok) {
-          const rows = await res.json();
-          if (rows && rows[0] && rows[0].detail) {
-            const data = parseSnapshotDetail(rows[0].detail);
-            rememberSnapshot(actionKind, data, newestId);
-            return data;
-          }
-        }
-      }
-    } catch (_e) {
-      if (cached) return cached.data; // Supabase unreachable: serve what we have
-    }
-  }
-
-  if (cached) return cached.data;
-  // Fallback to local /tmp file if Supabase is offline or not configured
-  const tmpFile = getLocalTmpSnapshotPath(actionKind);
-  if (tmpFile) {
-    try {
-      const fs = require('fs');
-      if (fs.existsSync(tmpFile)) {
-        const parsed = JSON.parse(fs.readFileSync(tmpFile, 'utf8'));
-        snapshotMemoryCache.set(actionKind, { data: parsed, rowId: null, checkedAt: Date.now() });
-        return parsed;
-      }
-    } catch (_e) {}
-  }
-  return null;
+  const rowId = await latestSnapshotId(actionKind);
+  if (!rowId) return null;
+  if (cached?.rowId === rowId) return cached;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?id=eq.${encodeURIComponent(rowId)}&select=detail`, {
+    headers: getServiceHeaders()
+  });
+  if (!res.ok) throw new Error('Snapshot download failed');
+  const [row] = await res.json();
+  if (row?.detail == null) throw new Error('Missing snapshot data');
+  return { json: JSON.stringify(parseSnapshotDetail(row.detail)), rowId };
 }
 
-async function saveSupabaseSnapshot(actionKind, detailData) {
-  // Remember our own write straight away, so this instance never downloads it again
-  rememberSnapshot(actionKind, detailData, null);
-  if (!isConfigured()) return true;
-  try {
-    const payload = Array.isArray(detailData) ? { items: detailData } : detailData;
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?select=id`, {
-      method: 'POST',
-      headers: {
-        ...getServiceHeaders(),
-        'Prefer': 'return=representation'
-      },
-      body: JSON.stringify({
-        action: actionKind,
-        detail: payload
-      })
+async function getSupabaseSnapshot(actionKind, { bypassCache = false, strict = false, versions } = {}) {
+  const cached = snapshotMemoryCache.get(actionKind);
+  if (cached && !bypassCache && Date.now() - cached.checkedAt <= SNAPSHOT_FRESH_MS) {
+    versions?.set(actionKind, cached.rowId);
+    return JSON.parse(cached.json);
+  }
+  let pending = pendingSnapshots.get(actionKind);
+  if (!pending) {
+    pending = readSnapshot(actionKind, cached).then(entry => {
+      if (pendingSnapshots.get(actionKind) !== pending) return snapshotMemoryCache.get(actionKind);
+      if (entry) rememberSnapshot(actionKind, entry.json, entry.rowId);
+      else snapshotMemoryCache.delete(actionKind);
+      return entry;
+    }).finally(() => {
+      if (pendingSnapshots.get(actionKind) === pending) pendingSnapshots.delete(actionKind);
     });
-    if (res.ok) {
-      // Only the new row's id comes back (select=id), not the document
-      const rows = await res.json().catch(() => []);
-      const id = Array.isArray(rows) && rows[0] ? rows[0].id : null;
-      const entry = snapshotMemoryCache.get(actionKind);
-      if (entry && id) entry.rowId = id;
+    pendingSnapshots.set(actionKind, pending);
+  }
+  try {
+    const entry = await pending;
+    versions?.set(actionKind, entry?.rowId ?? null);
+    return entry ? JSON.parse(entry.json) : null;
+  } catch (err) {
+    if (strict) throw err;
+    return cached ? JSON.parse(cached.json) : null;
+  }
+}
+
+async function saveSupabaseSnapshot(actionKind, detailData, versions) {
+  try {
+    const json = JSON.stringify(detailData);
+    let rowId = null;
+    const detail = Array.isArray(detailData) ? { items: detailData } : detailData;
+    if (isConfigured() && versions?.has(actionKind)) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/save_snapshot_if_current`, {
+        method: 'POST', headers: getServiceHeaders(),
+        body: JSON.stringify({ snapshot_key: actionKind, expected_id: versions.get(actionKind), payload: detail })
+      });
+      if (!res.ok) return false;
+      rowId = await res.json();
+      if (!rowId) return false;
+    } else if (isConfigured()) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?select=id`, {
+        method: 'POST',
+        headers: { ...getServiceHeaders(), Prefer: 'return=representation' },
+        body: JSON.stringify({ action: actionKind, detail })
+      });
+      if (!res.ok) return false;
+      const [row] = await res.json();
+      rowId = row.id;
+    } else {
+      const file = getLocalTmpSnapshotPath(actionKind);
+      if (versions?.has(actionKind) && versions.get(actionKind) !== (snapshotMemoryCache.get(actionKind)?.rowId ?? null)) return false;
+      rowId = crypto.randomUUID();
+      const temp = file + '.' + crypto.randomUUID();
+      fs.writeFileSync(temp, json);
+      fs.renameSync(temp, file);
     }
-    return res.ok;
+    versions?.set(actionKind, rowId);
+    pendingSnapshots.delete(actionKind);
+    rememberSnapshot(actionKind, json, rowId);
+    return true;
   } catch (_e) {
     return false;
   }
@@ -1404,7 +1290,7 @@ module.exports = {
   listApprovedProfiles,
   getMyLinks,
   recordPayment,
-  adminVerifyPaymentInSupabase,
+  reviewMembershipPayment,
   getPublicProfiles,
   searchMemberProfiles,
   encryptAadhaar,

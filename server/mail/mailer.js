@@ -190,6 +190,7 @@ function createMailer({ supabaseBridge }) {
     const cfg = mailConfig();
     const log = await loadLog();
     let budget = cfg.dailyLimit - sentToday(log);
+    const sentKeys = new Set(log.filter(e => ['sent', 'logged', 'queued'].includes(e.status)).map(e => e.idempotency_key));
     const records = [];
     for (const msg of messages) {
       if (!msg || !EMAIL_RE.test(String(msg.to || ''))) {
@@ -197,14 +198,16 @@ function createMailer({ supabaseBridge }) {
         continue;
       }
       // The same email (e.g. this year's birthday card) is only sent once
-      if (msg.idempotencyKey && log.concat(records).some(e => e.idempotency_key === msg.idempotencyKey && ['sent', 'logged', 'queued'].includes(e.status))) {
+      if (msg.idempotencyKey && sentKeys.has(msg.idempotencyKey)) {
         continue;
       }
       if (budget <= 0) {
+        if (queueOverLimit && msg.idempotencyKey) sentKeys.add(msg.idempotencyKey);
         records.push(record(msg, cfg, queueOverLimit ? 'queued' : 'skipped', { error: `Daily limit of ${cfg.dailyLimit} reached.` }));
         continue;
       }
       const result = await deliver(msg, cfg);
+      if (result.ok && msg.idempotencyKey) sentKeys.add(msg.idempotencyKey);
       if (result.ok) budget -= 1;
       records.push(record(msg, cfg, result.ok ? (cfg.provider === 'log' ? 'logged' : 'sent') : 'failed', result));
     }

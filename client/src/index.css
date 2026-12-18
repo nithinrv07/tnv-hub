@@ -148,6 +148,11 @@ font[style] {
     scrollbar-width: none !important; /* Firefox */
   }
 
+  @keyframes slideProgress {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
   /* Continuous Infinite Marquee Flow */
   @keyframes marqueeFlow {
     0% {

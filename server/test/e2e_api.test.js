@@ -55,6 +55,10 @@ async function run() {
     email: 'bad@example.com',
     phone: '9840112233',
     password: 'password123',
+    blood_group: 'O+', previous_experience: 'Nil',
+    id_consent: true,
+    company_area: 'Adyar',
+    pincode: '600020',
     aadhaar: '12345678901', // 11 digits
     dob: '1995-01-01',
     gender: 'Male',
@@ -78,6 +82,10 @@ async function run() {
     ...badAadhaarPayload,
     username: 'fresh_vol_' + uid,
     email: 'fresh.vol' + uid + '@example.com',
+    blood_group: 'O+', previous_experience: 'Nil',
+    id_consent: true,
+    company_area: 'Adyar',
+    pincode: '600020',
     aadhaar: '98765432' + uid.slice(0, 4), // 12 digits
     preferred_designation: 'Active Member'
   };
@@ -86,7 +94,6 @@ async function run() {
   console.log('         Profile ID:', validRes.data.user.id);
   console.log('         Status:', validRes.data.profile.status);
   console.log('         Masked Aadhaar:', validRes.data.profile.aadhaar_last4);
-  console.log('         Session Token:', validRes.data.session.access_token);
   console.log('         Email Sending: Cleanly omitted per client requirement');
   
   if (validRes.statusCode !== 201) throw new Error('Expected HTTP 201 Created');

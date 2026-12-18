@@ -77,6 +77,7 @@ async function runSubtaskTests() {
     phone: '9840888777',
     password: 'VolunteerPass2026!',
     id_consent: true,
+    company_area: 'Adyar',
     aadhaar: '987654321088',
     district_id: 3,
     district_name: 'Chennai',

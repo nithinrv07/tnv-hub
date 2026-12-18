@@ -7,6 +7,7 @@ export function saveToken(token, refreshToken) {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+    else if (token) localStorage.removeItem(REFRESH_TOKEN_KEY);
   } catch (_e) {}
 }
 

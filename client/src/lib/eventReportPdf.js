@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 
 /**
  * Compiles a comprehensive TNV Event Completion Report into a clean, print-ready A4 PDF.
@@ -6,6 +5,7 @@ import { jsPDF } from 'jspdf';
  * so long names, departments, ratings, and feedback never overflow or collide.
  */
 export async function generateEventReportPdf({ event, report }) {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

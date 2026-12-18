@@ -13,9 +13,7 @@
 const http = require('http');
 const assert = require('assert');
 
-// Port used for local test server
-const PORT = 3000;
-const BASE_URL = `http://127.0.0.1:${PORT}`;
+let BASE_URL;
 
 function post(path, body, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -314,45 +312,15 @@ async function runTest() {
   console.log('===============================================================\n');
 }
 
-// Start server child process for testing if not already running
-const { spawn } = require('child_process');
-const serverProc = spawn('node', ['server.js'], {
-  cwd: __dirname + '/..',
-  env: {
-    ...process.env,
-    PORT: PORT,
-    SUPABASE_URL: 'http://127.0.0.1:54321',
-    SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU',
-    SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0',
-    AADHAAR_ENCRYPTION_KEY: 'tnv_phase1_super_secret_encryption_key_2026'
-  }
-});
-
-let serverStarted = false;
-serverProc.stdout.on('data', data => {
-  const msg = data.toString();
-  if (msg.includes('running at') && !serverStarted) {
-    serverStarted = true;
-    setTimeout(() => {
-      runTest().then(() => {
-        serverProc.kill();
-        process.exit(0);
-      }).catch(err => {
-        console.error('Test failed:', err);
-        serverProc.kill();
-        process.exit(1);
-      });
-    }, 500);
-  }
-});
-
-serverProc.stderr.on('data', data => {
-  console.error('Server stderr:', data.toString());
-});
-
-serverProc.on('close', code => {
-  if (!serverStarted) {
-    console.error('Server failed to start, exit code:', code);
-    process.exit(1);
+const server = http.createServer(require('../server.js'));
+server.listen(0, '127.0.0.1', async () => {
+  BASE_URL = 'http://127.0.0.1:' + server.address().port;
+  try {
+    await runTest();
+  } catch (err) {
+    console.error('Test failed:', err);
+    process.exitCode = 1;
+  } finally {
+    server.close();
   }
 });

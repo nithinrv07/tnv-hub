@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
 
 /**
  * Standardized participant export columns shared identically by Excel & PDF exports.
@@ -75,7 +73,8 @@ function safeFilePrefix(evt) {
     .slice(0, 40) || 'event';
 }
 
-export function exportParticipantsAsExcel(evt, participants = []) {
+export async function exportParticipantsAsExcel(evt, participants = []) {
+  const XLSX = await import('xlsx');
   const rows = buildStandardParticipantRows(participants);
   if (rows.length === 0) return 0;
 
@@ -126,7 +125,8 @@ export function exportParticipantsAsExcel(evt, participants = []) {
   return rows.length;
 }
 
-export function exportParticipantsAsPdf(evt, participants = []) {
+export async function exportParticipantsAsPdf(evt, participants = []) {
+  const { jsPDF } = await import('jspdf');
   const rows = buildStandardParticipantRows(participants);
   if (rows.length === 0) return 0;
 

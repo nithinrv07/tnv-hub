@@ -292,7 +292,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
   };
 
   // Live roster while open: every 10 s, visible tab only
-  usePolling(() => { if (orgRosterEvt?.id) loadOrgRoster(orgRosterEvt.id, false); }, 10000, { enabled: Boolean(orgRosterEvt?.id) });
+  usePolling(() => { if (orgRosterEvt?.id) return loadOrgRoster(orgRosterEvt.id, false); }, 10000, { enabled: Boolean(orgRosterEvt?.id) });
 
   // Report modal state
   const [reportEvt, setReportEvt] = useState(null);
@@ -466,7 +466,7 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
     fetchCertificates();
     fetchAttendance();
   }, []);
-  usePolling(() => { fetchFeed(false); fetchCertificates(); }, 30000);
+  usePolling(() => Promise.all([fetchFeed(false), fetchCertificates()]), 30000);
 
   const handleJoin = async (id, title) => {
     const token = getToken();
@@ -626,11 +626,19 @@ function VolunteerEventsFeed({ userDistrict, userProfile }) {
     setGeneratingPdf(true);
     try {
       const pRes = await getEventParticipants(reportEvt.id);
-      const attendees = pRes.ok && Array.isArray(pRes.data?.participants) ? pRes.data.participants : [];
-      await generateEventReportPdf(reportEvt, {
-        overview: reportOverview || reportEvt.completion_report?.overview || reportEvt.description,
-        photos: reportPhotos
-      }, attendees);
+      if (!pRes.ok || !Array.isArray(pRes.data?.participants)) {
+        throw new Error(pRes.data?.error || 'Could not load event participants.');
+      }
+      const doc = await generateEventReportPdf({
+        event: reportEvt,
+        report: {
+          ...reportEvt.completion_report,
+          overview: reportOverview || reportEvt.completion_report?.overview || reportEvt.description,
+          photos: reportPhotos,
+          attendees: pRes.data.participants
+        }
+      });
+      doc.save('TNV_Report_' + reportEvt.id + '.pdf');
     } catch (err) {
       alert('Failed to generate PDF report: ' + err.message);
     } finally {

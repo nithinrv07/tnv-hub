@@ -32,78 +32,7 @@ function createSupportRoutes({
   rateLimitMax = 5,
   rateLimitWindowMs = 60 * 1000
 }) {
-  let inMemoryTickets = [];
-  let inMemoryAttachments = {};
-  let loaded = false;
-  let qryCounter = 1;
-  let tktCounter = 1;
-  let supCounter = 1;
   const rateBuckets = new Map();
-
-  async function ensureLoaded() {
-    try {
-      const [snap, attSnap] = await Promise.all([
-        supabaseBridge.getSupabaseSnapshot(SNAPSHOT_KEY),
-        supabaseBridge.getSupabaseSnapshot(ATTACHMENTS_KEY)
-      ]);
-      if (Array.isArray(snap)) {
-        inMemoryTickets = snap;
-      } else if (snap && Array.isArray(snap.items)) {
-        inMemoryTickets = snap.items;
-      }
-      if (attSnap && typeof attSnap === 'object' && !Array.isArray(attSnap) && attSnap.records) {
-        inMemoryAttachments = attSnap.records;
-      }
-    } catch (_e) {
-      if (!loaded) {
-        inMemoryTickets = [];
-        inMemoryAttachments = {};
-      }
-    }
-    loaded = true;
-
-    const currentYear = new Date().getFullYear();
-    inMemoryTickets.forEach(t => {
-      if (typeof t.ticket_number === 'string') {
-        const parts = t.ticket_number.split('-');
-        if (parts.length === 4 && parts[2] === String(currentYear)) {
-          const num = parseInt(parts[3], 10);
-          if (!isNaN(num)) {
-            if (parts[1] === 'QRY' && num >= qryCounter) qryCounter = num + 1;
-            if (parts[1] === 'TKT' && num >= tktCounter) tktCounter = num + 1;
-            if (parts[1] === 'SUP' && num >= supCounter) supCounter = num + 1;
-          }
-        }
-      }
-    });
-  }
-
-  async function persistTickets() {
-    try {
-      await supabaseBridge.saveSupabaseSnapshot(SNAPSHOT_KEY, { items: inMemoryTickets });
-    } catch (err) {
-      console.error('[SUPPORT] Failed to save snapshot:', err);
-    }
-  }
-
-  async function persistAttachments() {
-    try {
-      await supabaseBridge.saveSupabaseSnapshot(ATTACHMENTS_KEY, { records: inMemoryAttachments });
-    } catch (err) {
-      console.error('[SUPPORT] Failed to save attachment vault:', err);
-    }
-  }
-
-  function generateTicketNumber(type) {
-    const year = new Date().getFullYear();
-    if (type === 'visitor_query') {
-      return `TNV-QRY-${year}-${String(qryCounter++).padStart(4, '0')}`;
-    }
-    if (type === 'support_inquiry') {
-      return `TNV-SUP-${year}-${String(supCounter++).padStart(4, '0')}`;
-    }
-    return `TNV-TKT-${year}-${String(tktCounter++).padStart(4, '0')}`;
-  }
 
   function readBody(req, limitBytes = 8 * 1024 * 1024) {
     if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
@@ -174,7 +103,7 @@ function createSupportRoutes({
     }
   }
 
-  async function buildOwnedReferences(user) {
+  async function buildOwnedReferences(user, inMemoryTickets) {
     const refs = new Set();
     const add = v => {
       if (v !== undefined && v !== null && String(v).trim()) {
@@ -250,7 +179,7 @@ function createSupportRoutes({
     return counts;
   }
 
-  async function applyReplyUpdate({ ticket, rawStatus, rawReply, sendEmail, adminUser }) {
+  async function applyReplyUpdate({ persistTickets, ticket, rawStatus, rawReply, sendEmail, adminUser }) {
     const isPhase4 = ticket.type === 'support_inquiry' || TICKET_STATUSES.includes(String(rawStatus || '').trim());
     let nextStatus = ticket.status;
     let replyText = rawReply !== undefined && rawReply !== null ? sanitizeMultiLine(String(rawReply)) : (ticket.admin_reply || '');
@@ -311,7 +240,31 @@ function createSupportRoutes({
 
   async function handle(req, res, pathname, query = {}) {
     if (!pathname.startsWith('/api/support/')) return false;
-    await ensureLoaded();
+    const versions = new Map();
+    const options = { versions, strict: true, bypassCache: req.method !== 'GET' };
+    const snap = await supabaseBridge.getSupabaseSnapshot(SNAPSHOT_KEY, options);
+    const inMemoryTickets = Array.isArray(snap) ? snap : snap?.items ?? [];
+    async function attachments() {
+      const vault = await supabaseBridge.getSupabaseSnapshot(ATTACHMENTS_KEY, options);
+      return vault?.records ?? {};
+    }
+    async function persistTickets() {
+      const saved = await supabaseBridge.saveSupabaseSnapshot(SNAPSHOT_KEY, { items: inMemoryTickets }, versions);
+      if (saved === false) throw new Error('Ticket could not be saved');
+    }
+
+    function generateTicketNumber(type) {
+      const prefix = type === 'visitor_query' ? 'QRY' : type === 'support_inquiry' ? 'SUP' : 'TKT';
+      const start = 'TNV-' + prefix + '-' + new Date().getFullYear() + '-';
+      let next = 1;
+      for (const ticket of inMemoryTickets) {
+        if (ticket.ticket_number?.startsWith(start)) {
+          next = Math.max(next, (Number(ticket.ticket_number.slice(start.length)) || 0) + 1);
+        }
+      }
+      return start + String(next).padStart(4, '0');
+    }
+
 
     // =========================================================================
     // PHASE 4 UNIFIED TICKETS API (All authenticated roles + Admin Queue)
@@ -332,7 +285,7 @@ function createSupportRoutes({
         return (respond(res, 403, { ok: false, error: 'You do not have permission to access this ticket attachment.' }), true);
       }
 
-      const attRecord = inMemoryAttachments[ticket.attachment_id];
+      const attRecord = (await attachments())[ticket.attachment_id];
       if (!attRecord || !attRecord.data_base64) {
         return (respond(res, 404, { ok: false, error: 'Attachment data not found.' }), true);
       }
@@ -417,7 +370,7 @@ function createSupportRoutes({
         return (respond(res, err.status || 413, { ok: false, error: err.message }), true);
       }
 
-      const ownedReferences = await buildOwnedReferences(user);
+      const ownedReferences = await buildOwnedReferences(user, inMemoryTickets);
       const check = validateSupportTicketInput(body, { ownedReferences });
       if (!check.ok) {
         return (respond(res, check.status || 400, { ok: false, field: check.field, error: check.error }), true);
@@ -433,7 +386,8 @@ function createSupportRoutes({
       let attachmentId = null;
       if (clean.attachment) {
         attachmentId = `att_${crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : Date.now()}`;
-        inMemoryAttachments[attachmentId] = {
+        const records = await attachments();
+        records[attachmentId] = {
           id: attachmentId,
           ticket_id: ticketId,
           ticket_number: ticketNumber,
@@ -444,7 +398,8 @@ function createSupportRoutes({
           data_base64: clean.attachment.buffer.toString('base64'),
           created_at: now
         };
-        await persistAttachments();
+        const saved = await supabaseBridge.saveSupabaseSnapshot(ATTACHMENTS_KEY, { records }, versions);
+        if (saved === false) throw new Error('Attachment could not be saved');
         attachmentMeta = {
           name: clean.attachment.name,
           mime: clean.attachment.mime,
@@ -511,7 +466,7 @@ function createSupportRoutes({
 
       const body = await readBody(req);
       const outcome = await applyReplyUpdate({
-        ticket,
+        persistTickets, ticket,
         rawStatus: body.status,
         rawReply: body.admin_reply,
         sendEmail: Boolean(body.send_email),
@@ -747,7 +702,7 @@ function createSupportRoutes({
       }
 
       const outcome = await applyReplyUpdate({
-        ticket,
+        persistTickets, ticket,
         rawStatus: body.status,
         rawReply: body.admin_reply,
         sendEmail: Boolean(body.send_email),

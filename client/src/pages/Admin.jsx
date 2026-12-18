@@ -1,6 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from 'react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
+import { lazy, useEffect, useState, useMemo, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   getQueue,
@@ -29,34 +27,34 @@ import { CHENNAI_ZONES, zoneLabel } from '../data/chennaiZones.js';
 import { formatPhoneDisplay } from '../lib/phone.js';
 import { ENABLE_80G_TAX_BENEFIT } from '../lib/membershipConfig.js';
 import { sanitizeMultiLine } from '../lib/collabValidation.js';
-import AdminCollabOps from '../components/admin/AdminCollabOps.jsx';
 import SupportInquiryBox from '../components/SupportInquiryBox.jsx';
 import BirthdayWishes from '../components/admin/BirthdayWishes.jsx';
 import SendMessage from '../components/admin/SendMessage.jsx';
 import EmailStatus from '../components/admin/EmailStatus.jsx';
-import EmailManagement from '../components/admin/EmailManagement.jsx';
-import AdminVerificationQueues from '../components/admin/AdminVerificationQueues.jsx';
 import SignOutModal from '../components/SignOutModal.jsx';
 import AdminAccess from '../components/admin/AdminAccess.jsx';
 import ProgrammeMembers from '../components/admin/ProgrammeMembers.jsx';
 import { portfolioPath } from '../lib/portfolio.js';
 import Spinner from '../components/Spinner.jsx';
 import FieldWorkList from '../components/FieldWorkList.jsx';
-import EventManager from '../components/admin/EventManager.jsx';
-import TaskManager from '../components/admin/TaskManager.jsx';
-import ProjectManager from '../components/admin/ProjectManager.jsx';
-import CertificateManager from '../components/CertificateManager.jsx';
 import AdminCrowdfunding from '../components/admin/AdminCrowdfunding.jsx';
 import AdminBeneficiaries from '../components/admin/AdminBeneficiaries.jsx';
 import AdminCoordinatorDonations from '../components/admin/AdminCoordinatorDonations.jsx';
 import AdminInKindDonations from '../components/admin/AdminInKindDonations.jsx';
 import AdminAutoPay from '../components/admin/AdminAutoPay.jsx';
-import AdminSupportDesk from '../components/admin/AdminSupportDesk.jsx';
 import ModeSwitch from '../components/ModeSwitch.jsx';
 import AdminVisitorDonations from '../components/admin/AdminVisitorDonations.jsx';
 import PaymentReview, { paymentState, PAYMENT_LABEL } from '../components/admin/PaymentReview.jsx';
 import { getDonationsList } from '../lib/donationService.js';
-import Register from './Register.jsx';
+const AdminCollabOps = lazy(() => import('../components/admin/AdminCollabOps.jsx'));
+const EmailManagement = lazy(() => import('../components/admin/EmailManagement.jsx'));
+const AdminVerificationQueues = lazy(() => import('../components/admin/AdminVerificationQueues.jsx'));
+const EventManager = lazy(() => import('../components/admin/EventManager.jsx'));
+const TaskManager = lazy(() => import('../components/admin/TaskManager.jsx'));
+const ProjectManager = lazy(() => import('../components/admin/ProjectManager.jsx'));
+const CertificateManager = lazy(() => import('../components/CertificateManager.jsx'));
+const AdminSupportDesk = lazy(() => import('../components/admin/AdminSupportDesk.jsx'));
+const Register = lazy(() => import('./Register.jsx'));
 
 
 // 38 Districts of Tamil Nadu for filter
@@ -1839,21 +1837,16 @@ export default function Admin() {
       'Membership Paid': app.membership_paid ? 'Yes' : 'No',
     }));
 
-  const exportApplicantsCSV = () => {
+  const exportApplicants = async format => {
+    const XLSX = await import('xlsx');
     const worksheet = XLSX.utils.json_to_sheet(getApplicantReportData());
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Applicants');
-    XLSX.writeFile(workbook, 'applicant-report.csv', { bookType: 'csv' });
+    XLSX.writeFile(workbook, 'applicant-report.' + format);
   };
 
-  const exportApplicantsExcel = () => {
-    const worksheet = XLSX.utils.json_to_sheet(getApplicantReportData());
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Applicants');
-    XLSX.writeFile(workbook, 'applicant-report.xlsx');
-  };
-
-  const exportApplicantsPDF = () => {
+  const exportApplicantsPDF = async () => {
+    const { jsPDF } = await import('jspdf');
     const rows = getApplicantReportData();
     const pdf = new jsPDF({ orientation: 'landscape' });
     const headers = [
@@ -3260,7 +3253,7 @@ export default function Admin() {
                     <span className="mr-1 text-sm text-neutral-muted">Export the member list:</span>
                     <button
                       type="button"
-                      onClick={exportApplicantsCSV}
+                      onClick={() => exportApplicants('csv').catch(err => alert(err.message))}
                       className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
                     >
                       CSV
@@ -3268,7 +3261,7 @@ export default function Admin() {
 
                     <button
                       type="button"
-                      onClick={exportApplicantsExcel}
+                      onClick={() => exportApplicants('xlsx').catch(err => alert(err.message))}
                       className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
                     >
                       Excel
@@ -3276,7 +3269,7 @@ export default function Admin() {
 
                     <button
                       type="button"
-                      onClick={exportApplicantsPDF}
+                      onClick={() => exportApplicantsPDF().catch(err => alert(err.message))}
                       className="px-4 py-2 rounded-lg bg-neutral-100 text-neutral-800 font-semibold text-sm hover:bg-neutral-200"
                     >
                       PDF

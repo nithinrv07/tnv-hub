@@ -76,6 +76,7 @@ async function runRejectCancelTests() {
     phone: '9840777666',
     password: 'VolunteerPass2026!',
     id_consent: true,
+    company_area: 'Adyar',
     aadhaar: '987654321077',
     district_id: 3,
     district_name: 'Chennai',
