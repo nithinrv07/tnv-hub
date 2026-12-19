@@ -939,11 +939,11 @@ async function runTests() {
     attendees: validRegRes.data.attendees,
     is_temporary: true
   });
-  if (!tpl.html.includes('https://tnv-hub-client.vercel.app/')) {
-    throw new Error('Expected tnv-hub-client.vercel.app links in rendered email template');
+  if (!tpl.html.includes('https://tnv-hub-official.vercel.app/')) {
+    throw new Error('Expected tnv-hub-official.vercel.app links in rendered email template');
   }
-  if (/https:\/\/tnv-hub\.vercel\.app/i.test(tpl.html)) {
-    throw new Error('Found legacy tnv-hub.vercel.app link in rendered email template');
+  if (/https:\/\/tnv-hub(-client)?\.vercel\.app/i.test(tpl.html)) {
+    throw new Error('Found a link to an old TNV site in rendered email template');
   }
   if (/data:image\//i.test(tpl.html)) {
     throw new Error('Found data:image URI in rendered email template HTML (blocked by Gmail)');

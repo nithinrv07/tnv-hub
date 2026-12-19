@@ -1474,7 +1474,7 @@ function emailPortalBaseUrl(req) {
   if (base && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/i.test(base)) {
     return base.replace(/\/$/, '');
   }
-  return 'https://tnv-hub-client.vercel.app';
+  return 'https://tnv-hub-official.vercel.app';
 }
 
 function attachVerificationFields(publicProfile) {

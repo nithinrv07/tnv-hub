@@ -12,7 +12,7 @@ const esc = v => String(v == null ? '' : v)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 function portalUrl(path = '', baseUrl = null) {
-  const base = String(baseUrl || process.env.PORTAL_URL || 'https://tnv-hub-client.vercel.app').replace(/\/$/, '');
+  const base = String(baseUrl || process.env.PORTAL_URL || 'https://tnv-hub-official.vercel.app').replace(/\/$/, '');
   return `${base}${path}`;
 }
 
