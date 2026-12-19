@@ -234,13 +234,13 @@ function validateCollabRegistration(body = {}, districts = []) {
 
   let volunteer_strength = null;
   if (body.volunteer_strength !== undefined && body.volunteer_strength !== null && String(body.volunteer_strength).trim() !== '') {
-    const rawCount = String(body.volunteer_strength).replace(/,/g, '').trim();
+    const rawCount = String(body.volunteer_strength).trim();
     if (!/^\d+$/.test(rawCount)) {
       return { field: 'volunteer_strength', error: 'People count must be a whole number.' };
     }
     const countNum = Number(rawCount);
-    if (!Number.isSafeInteger(countNum) || countNum < 1 || countNum > 10000000) {
-      return { field: 'volunteer_strength', error: 'People count must be between 1 and 10,000,000.' };
+    if (!Number.isSafeInteger(countNum) || countNum < 0 || countNum > 10000000) {
+      return { field: 'volunteer_strength', error: 'People count must be between 0 and 10,000,000.' };
     }
     volunteer_strength = countNum;
   }

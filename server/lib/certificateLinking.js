@@ -1,4 +1,4 @@
-const { normalizePhone, sanitizeSingleLine } = require('./collabValidation');
+const { normalizePhone, validatePhoneNorm, sanitizeSingleLine } = require('./collabValidation');
 
 const CERTIFICATE_EVENT_CATEGORIES = [
   'Medical Camp',
@@ -10,22 +10,19 @@ const CERTIFICATE_EVENT_CATEGORIES = [
 
 function normalizePhoneKey(raw) {
   if (!raw) return '';
-  const norm = normalizePhone(String(raw));
-  if (norm && norm.e164) return norm.e164;
-  const digits = String(raw).replace(/\D/g, '');
-  if (!digits) return '';
-  return digits.length === 10 ? `+91${digits}` : `+${digits}`;
+  const input = String(raw).trim();
+  const norm = normalizePhone(input);
+  if (/^(\+|00)/.test(input)) {
+    const digits = input.replace(/\D/g, '').replace(/^00/, '');
+    if (norm.e164 !== `+${digits}`) return '';
+  }
+  return validatePhoneNorm(norm) ? '' : norm.e164;
 }
 
 function phonesMatchNormalized(phoneA, phoneB) {
   const a = normalizePhoneKey(phoneA);
   const b = normalizePhoneKey(phoneB);
-  if (!a || !b) return false;
-  if (a === b) return true;
-  // Handle legacy 10-digit Indian records saved without +91
-  const da = a.replace(/\D/g, '');
-  const db = b.replace(/\D/g, '');
-  return da.length >= 10 && db.length >= 10 && da.slice(-10) === db.slice(-10);
+  return Boolean(a && a === b);
 }
 
 function normalizeEventCategory(raw, titleHint = '') {

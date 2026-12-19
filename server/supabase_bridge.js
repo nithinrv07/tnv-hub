@@ -222,7 +222,8 @@ async function registerUser(payload) {
 
   try {
     // 4. Encrypt Aadhaar
-    const { aadhaar_enc, aadhaar_last4 } = encryptAadhaar(payload.aadhaar);
+    const { aadhaar_enc, aadhaar_last4 } = payload.aadhaar
+      ? encryptAadhaar(payload.aadhaar) : { aadhaar_enc: null, aadhaar_last4: null };
 
     // 5. Insert profile record
     const profileRow = {
@@ -259,7 +260,21 @@ async function registerUser(payload) {
       mode_of_work: payload.mode_of_work || null,
       pincode: payload.pincode || null,
       preferred_designation: payload.preferred_designation || null,
-      photo_path: payload.photo_path || null
+      photo_path: payload.photo_path || null,
+      participation_type: payload.participation_type || null,
+      tree_dedication: payload.tree_dedication || null,
+      volunteering_district: payload.volunteering_district || null,
+      native_same_as_volunteering: payload.native_same_as_volunteering !== false,
+      native_state: payload.native_state || null,
+      native_district: payload.native_district || null,
+      motivation: payload.motivation || null,
+      willing_to_lead: typeof payload.willing_to_lead === 'boolean' ? payload.willing_to_lead : null,
+      leadership_experience: payload.leadership_experience || null,
+      leadership_areas: Array.isArray(payload.leadership_areas) ? payload.leadership_areas : [],
+      leadership_team_size: payload.leadership_team_size || null,
+      leadership_initiative: payload.leadership_initiative || null,
+      skills: Array.isArray(payload.skills) ? payload.skills : [],
+      skill_levels: payload.skill_levels && typeof payload.skill_levels === 'object' ? payload.skill_levels : {}
     };
 
     const profileRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles`, {
@@ -307,6 +322,7 @@ async function registerUser(payload) {
       user: { id: userId, email: email, username: username },
       session: sessionData?.access_token ? {
         access_token: sessionData.access_token,
+        refresh_token: sessionData.refresh_token,
         token_type: 'bearer',
         expires_in: sessionData.expires_in || 3600
       } : null,
@@ -522,6 +538,80 @@ async function getProfileById(idOrUsername) {
   }
 }
 
+async function listVerificationProfiles() {
+  if (!isConfigured()) return null;
+  const rows = [];
+  for (let offset = 0; ; offset += 1000) {
+    const columns = 'id,role,username,full_name,email,phone,district_id,assembly_constituency,wing_to_join,status,tnv_id,membership_paid,participation_type,tree_dedication,gateway_payment_status,blocked,created_at,approved_at,volunteering_district,verification_status,verification_note,rejection_reason,verified_at,verified_by,verified_by_name,sla_due_at,payment_confirmed_at,version,updated_at';
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?select=${columns},payments(paid_at,gateway_ref,receipt_no)&payments.status=eq.paid&payments.order=paid_at.desc.nullslast&payments.limit=1&order=created_at.asc,id.asc&limit=1000&offset=${offset}`, {
+      headers: getServiceHeaders()
+    });
+    if (!res.ok) throw new Error(`Supabase verification queue failed: ${res.status} ${await res.text()}`);
+    const page = await res.json();
+    for (const { payments, ...profile } of page) {
+      const latestPayment = payments?.[0];
+      rows.push(latestPayment ? {
+        ...profile, membership_paid_at: latestPayment.paid_at,
+        gateway_ref: latestPayment.gateway_ref, receipt_no: latestPayment.receipt_no
+      } : profile);
+    }
+    if (page.length < 1000) return rows;
+  }
+}
+
+async function updateVerificationProfile(profileId, expectedVersion, fields, auditEntry) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/transition_member_verification`, {
+    method: 'POST',
+    headers: getServiceHeaders(),
+    body: JSON.stringify({ p_profile_id: profileId, p_expected_version: Number(expectedVersion), p_fields: fields, p_audit: auditEntry })
+  });
+  if (!res.ok) throw new Error(`Supabase verification update failed: ${res.status} ${await res.text()}`);
+  clearAuthProfileCache();
+  return res.json();
+}
+
+async function updateVerificationProfiles(updates, idempotencyKey) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/transition_members_verification`, {
+    method: 'POST',
+    headers: getServiceHeaders(),
+    body: JSON.stringify({ p_updates: updates, p_idempotency_key: idempotencyKey || null })
+  });
+  if (!res.ok) throw Object.assign(new Error(`Supabase bulk verification update failed: ${res.status} ${await res.text()}`), { status: res.status });
+  clearAuthProfileCache();
+  return res.json();
+}
+
+async function getVerificationBulkResult(idempotencyKey) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/verification_bulk_requests?idempotency_key=eq.${encodeURIComponent(idempotencyKey)}&select=result&limit=1`, {
+    headers: getServiceHeaders()
+  });
+  if (!res.ok) throw new Error(`Supabase bulk verification lookup failed: ${res.status} ${await res.text()}`);
+  const rows = await res.json();
+  return rows[0]?.result || null;
+}
+
+async function linkSupportingMembership(profileId, dedication) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(profileId)}`, {
+    method: 'PATCH',
+    headers: { ...getServiceHeaders(), Prefer: 'return=representation' },
+    body: JSON.stringify({ participation_type: 'membership', tree_dedication: dedication })
+  });
+  if (!res.ok) throw new Error('Unable to save supporting membership.');
+  const [profile] = await res.json();
+  if (!profile) throw new Error('Member profile not found.');
+  const { aadhaar_enc: _id, ...safeProfile } = profile;
+  return safeProfile;
+}
+
+async function getVerificationAuditLogs(targetId = '', limit = 50) {
+  const target = targetId ? `&target_user_id=eq.${encodeURIComponent(targetId)}` : '';
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/verification_audit_logs?select=*&order=timestamp.desc&limit=${Number(limit)}${target}`, {
+    headers: getServiceHeaders()
+  });
+  if (!res.ok) throw new Error(`Supabase verification audit read failed: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
 async function isProfileBlocked(profileId) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(profileId)}&select=blocked`, {
     headers: getServiceHeaders()
@@ -582,12 +672,36 @@ async function getProfileByTnvId(tnvId) {
 
 // Date of the member's latest verified membership payment (joining or renewal)
 async function getLatestPaidAt(profileId) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/payments?profile_id=eq.${encodeURIComponent(profileId)}&status=eq.paid&select=paid_at&order=paid_at.desc.nullslast&limit=1`, {
+  const payment = await getLatestMembershipPayment(profileId);
+  return payment?.paid_at || null;
+}
+
+async function getLatestMembershipPayment(profileId) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/payments?profile_id=eq.${encodeURIComponent(profileId)}&status=eq.paid&select=paid_at,receipt_no,gateway_ref&order=paid_at.desc.nullslast&limit=1`, {
     headers: getServiceHeaders()
   });
   if (!res.ok) return null;
   const rows = await res.json();
-  return (rows && rows[0] && rows[0].paid_at) || null;
+  return rows[0] || null;
+}
+
+async function recordSupportingGatewayPayment(member_id, reference, outcome) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/record_supporting_gateway_payment`, {
+    method: 'POST', headers: getServiceHeaders(),
+    body: JSON.stringify({ member_id, reference, outcome })
+  });
+  if (!res.ok) throw new Error('Gateway payment could not be saved.');
+  clearAuthProfileCache();
+  return res.json();
+}
+
+async function getTreePlantations(profileId) {
+  const target = profileId ? `&target=eq.${encodeURIComponent(profileId)}` : '';
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/audit_log?action=eq.supporting_tree_plantation&select=detail&order=at.desc${target}`, {
+    headers: getServiceHeaders()
+  });
+  if (!res.ok) throw new Error('Tree dedications could not be loaded.');
+  return (await res.json()).map(row => row.detail);
 }
 
 // Membership payment that issued this receipt number (for re-rendering its PDF)
@@ -1280,12 +1394,21 @@ module.exports = {
   updateUserPassword,
   getProfileFromToken,
   getProfileById,
+  listVerificationProfiles,
+  updateVerificationProfile,
+  updateVerificationProfiles,
+  getVerificationBulkResult,
+  linkSupportingMembership,
+  getVerificationAuditLogs,
   isProfileBlocked,
   setProfileBlocked,
   deleteMemberAccount,
   setProfileRole,
   getProfileByTnvId,
   getLatestPaidAt,
+  getLatestMembershipPayment,
+  recordSupportingGatewayPayment,
+  getTreePlantations,
   getPaymentByReceiptNo,
   listApprovedProfiles,
   getMyLinks,

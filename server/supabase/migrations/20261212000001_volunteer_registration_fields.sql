@@ -8,7 +8,7 @@ ALTER TABLE profiles ADD COLUMN IF NOT EXISTS participation_type text;
 
 DROP VIEW IF EXISTS profiles_public CASCADE;
 CREATE OR REPLACE VIEW profiles_public AS
-SELECT 
+SELECT
   p.id,
   p.full_name,
   p.username,

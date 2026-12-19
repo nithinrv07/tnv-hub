@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { getCurrentUser, saveUser } from '../lib/authService.js';
-import { saveToken } from '../lib/session.js';
+import { getToken, saveToken } from '../lib/session.js';
 import { EMPTY_PHONE, parsePhoneInput, validatePhoneValue } from '../lib/phone.js';
 import {
   STRICT_EMAIL_RE,
@@ -206,9 +206,7 @@ export default function SupportingMember() {
     setLoading(true);
     const res = await api('/api/supporting-member/register', {
       method: 'POST',
-      headers: {
-        'Idempotency-Key': idempotencyKeyRef.current
-      },
+      token: isSignedInVolunteer ? getToken() : undefined,
       body: {
         idempotency_key: idempotencyKeyRef.current,
         plan_id: SUPPORTING_MEMBERSHIP_PLAN.id,

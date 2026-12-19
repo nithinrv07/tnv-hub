@@ -62,11 +62,14 @@ function getIstDayKey(isoOrMs) {
 function normalizePaymentStatus(profile, payments = []) {
   const related = (payments || []).filter(p => p && p.profile_id === profile.id);
   const paidRec = related.find(p => p.status === 'paid');
+  if ((profile.payment_status === 'refunded' || profile.gateway_payment_status === 'refunded') && !profile.membership_paid) {
+    return { payment_status: 'refunded', paymentRecord: null };
+  }
   if (profile.membership_paid || profile.payment_status === 'paid' || paidRec) {
     return { payment_status: 'paid', paymentRecord: paidRec || null };
   }
   const latest = related[related.length - 1] || null;
-  const raw = String(profile.payment_status || (latest && latest.status) || '').trim().toLowerCase();
+  const raw = String((latest && latest.status) || profile.gateway_payment_status || profile.payment_status || '').trim().toLowerCase();
   if (raw === 'pending' || raw === 'pending_verification') {
     return { payment_status: 'pending', paymentRecord: latest };
   }
@@ -76,15 +79,15 @@ function normalizePaymentStatus(profile, payments = []) {
   if (raw === 'refunded') {
     return { payment_status: 'refunded', paymentRecord: latest };
   }
-  return { payment_status: 'not_applicable', paymentRecord: latest };
+  return { payment_status: profile.participation_type === 'membership' ? 'pending' : 'not_applicable', paymentRecord: latest };
 }
 
 function normalizeVerificationStatus(profile) {
-  const explicit = String(profile.verification_status || '').trim().toLowerCase();
-  if (VERIFICATION_STATUSES.includes(explicit)) return explicit;
   const legacy = String(profile.status || '').trim().toLowerCase();
   if (legacy === 'approved') return 'verified';
   if (legacy === 'rejected') return 'rejected';
+  const explicit = String(profile.verification_status || '').trim().toLowerCase();
+  if (VERIFICATION_STATUSES.includes(explicit)) return explicit;
   if (legacy === 'needs_info') return 'needs_info';
   return 'unverified';
 }
@@ -336,8 +339,14 @@ function queryVerificationQueue(profiles = [], payments = [], rawQuery = {}, now
   if (!parsed.valid) return parsed;
   const f = parsed.filters;
 
+  const paymentsByMember = new Map();
+  for (const payment of payments) {
+    if (!payment?.profile_id) continue;
+    if (!paymentsByMember.has(payment.profile_id)) paymentsByMember.set(payment.profile_id, []);
+    paymentsByMember.get(payment.profile_id).push(payment);
+  }
   const enriched = profiles.map(p => {
-    const derived = deriveMemberVerificationRecord(p, payments, nowMs);
+    const derived = deriveMemberVerificationRecord(p, paymentsByMember.get(p.id) || [], nowMs);
     return {
       id: p.id,
       full_name: p.full_name || p.username || 'Member',

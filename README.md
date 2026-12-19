@@ -55,6 +55,8 @@ node server/test/verify_five_requirements.test.js
 
 Apply [the payment and snapshot migration](server/supabase/migrations/20261218000001_review_membership_payment.sql) before deploying this API to an existing Supabase project. See the [audit and staging checklist](reports/tnv-hub-audit.md) for rollout checks and remaining multi-instance limitations.
 
+Apply the [verification queue migration](server/supabase/migrations/20261219000001_verification_queue.sql) after the payment migration and before deploying the API changes. Set `PAYMENT_WEBHOOK_SECRET` on deployments that receive gateway webhooks.
+
 ### 5. Production Build
 Build the client application for production deployment:
 ```bash

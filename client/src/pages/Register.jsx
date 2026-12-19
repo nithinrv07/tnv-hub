@@ -625,7 +625,7 @@ function InstitutionForm({ districts }) {
     const { confirm_password: _, custom_country: __, org_phone: ___, ...body } = form;
     const resolvedCountry = form.country === 'Other' ? sanitizeSingleLine(form.custom_country) : form.country;
     const cleanWebsite = normalizeWebsite(form.website).value;
-    const cleanCount = String(form.volunteer_strength || '').replace(/,/g, '').trim();
+    const cleanCount = String(form.volunteer_strength ?? '').trim();
 
     const res = await api('/api/collab/register', {
       method: 'POST',

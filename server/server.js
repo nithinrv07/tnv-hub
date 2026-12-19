@@ -5683,6 +5683,10 @@ async function routeRequest(req, res) {
         }
 
         const cleanMotivation = sanitizeGlobalMultiLine(body.motivation || '');
+        const submitsStepFour = Object.hasOwn(body, 'motivation');
+        if (hasFresher && submitsStepFour && !countWordsServer(cleanMotivation)) {
+          return sendJson(res, 400, { error: 'Tell us why you want to volunteer.', field: 'motivation' });
+        }
         if (cleanMotivation && countWordsServer(cleanMotivation) > 150) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Why do you want to volunteer must not exceed 150 words', field: 'motivation' }));
@@ -5759,6 +5763,11 @@ async function routeRequest(req, res) {
             }
             cleanLeadInit = initText || null;
           }
+          if (submitsStepFour) {
+            const missing = !cleanLeadExp ? 'leadership_experience' : !cleanLeadAreas.length ? 'leadership_areas'
+              : !cleanLeadSize ? 'leadership_team_size' : null;
+            if (missing) return sendJson(res, 400, { error: 'Complete the required leadership readiness fields.', field: missing });
+          }
         }
 
         // Derive work_study_status from occupation when the volunteer form omits Work / Study Status
@@ -5809,7 +5818,7 @@ async function routeRequest(req, res) {
               password: body.password,
               aadhaar: aadhaar,
               district_id: districtId,
-              address: body.address || '',
+              address: cleanAddress,
               residency: residency,
               country: body.country ? body.country.trim() : (residency === 'abroad' ? null : 'India'),
               nationality: body.nationality ? body.nationality.trim() : null,
@@ -5832,15 +5841,29 @@ async function routeRequest(req, res) {
               blood_group: body.blood_group ? body.blood_group.trim() : null,
               occupation: body.occupation ? body.occupation.trim() : null,
               assembly_constituency: body.assembly_constituency || null,
-              panchayat: body.panchayat ? body.panchayat.trim() : null,
+              panchayat: cleanPanchayat || null,
+              participation_type: body.participation_type === 'membership' ? 'membership' : 'volunteer',
+              tree_dedication: treeDedication,
               previous_experience: prevExp,
-              past_field_work: Array.isArray(body.past_field_work) ? body.past_field_work : (body.past_field_work ? [body.past_field_work] : []),
+              past_field_work: pastWorkArr,
               wing_to_join: body.wing_to_join || null,
               department: body.department || null,
               mode_of_work: body.mode_of_work || null,
-              pincode: body.pincode || null,
+              pincode: /^\d{6}$/.test(body.pincode || '') ? body.pincode : null,
               preferred_designation: body.preferred_designation || null,
-              photo_path: body.photo_path || null
+              photo_path: body.photo_path || null,
+              volunteering_district: districtObj.name,
+              native_same_as_volunteering: nativeSame,
+              native_state: cleanNativeState,
+              native_district: cleanNativeDistrict,
+              skills: cleanSkills,
+              skill_levels: cleanSkillLevels,
+              motivation: cleanMotivation || null,
+              willing_to_lead: body.willing_to_lead == null ? null : willingToLeadFlag,
+              leadership_experience: cleanLeadExp,
+              leadership_areas: cleanLeadAreas,
+              leadership_team_size: cleanLeadSize,
+              leadership_initiative: cleanLeadInit
             });
 
             if (liveResult && !liveResult.error) {
@@ -5852,6 +5875,7 @@ async function routeRequest(req, res) {
               res.writeHead(liveResult.status || 400, { 'Content-Type': 'application/json' });
               return res.end(JSON.stringify(liveResult));
             }
+            if (refuseHostedFallback(res, new Error(liveResult?.error || 'Registration write failed'), 'registration')) return;
           } catch (liveErr) {
             console.warn('Supabase registration fallback:', liveErr.message);
             if (refuseHostedFallback(res, liveErr, 'registration')) return;
@@ -6280,11 +6304,6 @@ async function routeRequest(req, res) {
     }
 
     const { aadhaar_enc: _, password: __, ...publicProfile } = user;
-    // Sign-in checks skip the photo to save egress; the profile page needs it
-    if (!publicProfile.photo_path && supabaseBridge.isConfigured()) {
-      publicProfile.photo_path = await supabaseBridge.getProfilePhoto(user.id);
-    }
-
     const userPayment = inMemoryPayments.find(p => p.profile_id === user.id && p.status === 'paid');
     if (userPayment) {
       publicProfile.membership_paid = true;
@@ -6295,6 +6314,27 @@ async function routeRequest(req, res) {
     if (extraFields && typeof extraFields === 'object') {
       const { status: _s, id: _id, updated_at: _u, ...safeExtras } = extraFields;
       Object.assign(publicProfile, safeExtras);
+    }
+    if (supabaseBridge.isConfigured()) {
+      const [stored, payment] = await Promise.all([
+        supabaseBridge.getProfileById(user.id), supabaseBridge.getLatestMembershipPayment(user.id)
+      ]);
+      if (stored) {
+        for (const field of ['photo_path', 'tree_dedication', 'volunteering_district', 'native_same_as_volunteering',
+          'native_state', 'native_district', 'skills', 'skill_levels', 'motivation', 'willing_to_lead',
+          'leadership_experience', 'leadership_areas', 'leadership_team_size', 'leadership_initiative',
+          'verification_status', 'verification_note', 'rejection_reason', 'verified_at', 'approved_at', 'version',
+          'sla_due_at', 'payment_confirmed_at', 'status', 'membership_paid', 'tnv_id']) {
+          if (stored[field] != null && (stored.volunteering_district || publicProfile[field] == null || ![
+            'skills', 'skill_levels', 'leadership_areas', 'native_same_as_volunteering'
+          ].includes(field))) {
+            publicProfile[field] = stored[field];
+          }
+        }
+        if (stored.gateway_payment_status) publicProfile.payment_status = stored.gateway_payment_status;
+      }
+      publicProfile.membership_paid_at = payment?.paid_at || null;
+      publicProfile.receipt_no = payment?.receipt_no || null;
     }
     Object.assign(publicProfile, await phase1.memberActivity(publicProfile));
 
@@ -6745,19 +6785,39 @@ async function routeRequest(req, res) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Access Refused: 403 Forbidden. Admin role required.' }));
     }
+    const hosted = supabaseBridge.isConfigured();
+    const canReview = p => p && p.role !== 'master_admin' && p.username !== 'masteradmin';
+    const scopeQueue = rows => phase1.decorateQueue(rows, adminUser, { includeActivity: false });
 
     if (req.method === 'GET' && pathname === '/api/admin/verification-queue') {
-      const applicants = inMemoryProfiles.filter(p => p.role !== 'master_admin' && p.username !== 'masteradmin');
-      const result = queryVerificationQueue(applicants, inMemoryPayments, parsedUrl.query || {});
+      let applicants = inMemoryProfiles;
+      let payments = inMemoryPayments;
+      if (hosted) {
+        try {
+          applicants = await supabaseBridge.listVerificationProfiles();
+          const proofs = await supabaseBridge.getSupabaseSnapshot('payment_proofs', { bypassCache: true, strict: true });
+          payments = (proofs?.items || proofs || []).map(p => ({
+            ...p,
+            status: p.status === 'pending_verification' ? 'pending' : p.status,
+            paid_at: p.paid_at || null
+          }));
+        } catch (err) {
+          console.error('Supabase verification queue error:', err.message);
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Verification queue is temporarily unavailable.' }));
+        }
+      }
+      const applicantsOnly = await scopeQueue(applicants.filter(canReview).map(p => ({
+        ...p, district_name: p.volunteering_district || p.district_name || DISTRICTS.find(d => d.id === Number(p.district_id))?.name || 'Tamil Nadu'
+      })));
+      const result = queryVerificationQueue(applicantsOnly, payments, parsedUrl.query || {});
       if (!result.valid) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: result.error, errors: result.errors }));
       }
-      const decorated = await phase1.decorateQueue(result.items, adminUser);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({
         ...result,
-        items: decorated,
         notifications: inMemoryAdminNotifications.slice(0, 20),
         unread_paid_notifications: inMemoryAdminNotifications.filter(n => !n.read).length
       }));
@@ -6765,7 +6825,23 @@ async function routeRequest(req, res) {
 
     if (req.method === 'GET' && pathname === '/api/admin/verification/audit-logs') {
       const targetId = String((parsedUrl.query && parsedUrl.query.target_user_id) || '').trim();
+      if (adminUser.role !== 'master_admin') {
+        if (!targetId) return sendJson(res, 403, { error: 'Choose a member to view their audit history.' });
+        const target = hosted ? await supabaseBridge.getProfileById(targetId) : inMemoryProfiles.find(p => p.id === targetId);
+        if (!canReview(target) || !(await scopeQueue([target])).length) return sendJson(res, 404, { error: 'Member profile not found.' });
+      }
       const lim = Math.min(200, Math.max(1, Number((parsedUrl.query && parsedUrl.query.limit) || 50) || 50));
+      if (supabaseBridge.isConfigured()) {
+        try {
+          const logs = await supabaseBridge.getVerificationAuditLogs(targetId, lim);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, logs }));
+        } catch (err) {
+          console.error('Supabase verification audit log error:', err.message);
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Verification audit log is temporarily unavailable.' }));
+        }
+      }
       let logs = targetId
         ? inMemoryVerificationAuditLogs.filter(l => l.target_user_id === targetId)
         : inMemoryVerificationAuditLogs;
@@ -6793,8 +6869,8 @@ async function routeRequest(req, res) {
             return res.end(JSON.stringify({ error: 'profile_id and next_status are required.' }));
           }
 
-          const target = inMemoryProfiles.find(p => p.id === profileId);
-          if (!target) {
+          const target = hosted ? await supabaseBridge.getProfileById(profileId) : inMemoryProfiles.find(p => p.id === profileId);
+          if (!canReview(target) || !(await scopeQueue([target])).length) {
             res.writeHead(404, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ error: 'Member profile not found.' }));
           }
@@ -6836,9 +6912,8 @@ async function routeRequest(req, res) {
 
           if (nextStatus === 'verified') {
             target.status = 'approved';
-            if (!target.tnv_id) target.tnv_id = generateTnvId(target.district_name);
-            target.role = body.role || target.role || 'volunteer';
-            if (body.wing_id) target.wing_id = body.wing_id;
+            if (!hosted && !target.tnv_id) target.tnv_id = generateTnvId(target.district_name);
+            target.role = target.role || 'volunteer';
             if (!target.wing_name && target.wing_to_join) target.wing_name = target.wing_to_join.split('—')[0].trim();
             target.approved_at = target.approved_at || nowIso;
             target.verified_at = nowIso;
@@ -6846,8 +6921,6 @@ async function routeRequest(req, res) {
             target.verified_by_name = adminUser.full_name || adminUser.username || 'Admin';
             if (check.reason) target.verification_note = check.reason;
             target.rejection_reason = null;
-            await notifyApproved(target);
-            await phase1.recordApproval(target.id, adminUser);
           } else if (nextStatus === 'needs_info') {
             target.status = 'pending';
             target.verification_note = check.reason;
@@ -6876,8 +6949,37 @@ async function routeRequest(req, res) {
             reason: check.reason || null,
             timestamp: nowIso
           };
-          inMemoryVerificationAuditLogs.unshift(auditEntry);
-          inMemoryAuditLogs.push({
+
+          if (supabaseBridge.isConfigured()) {
+            const persisted = await supabaseBridge.updateVerificationProfile(profileId, currentVersion, {
+              verification_status: nextStatus,
+              version: currentVersion + 1,
+              updated_at: nowIso,
+              status: target.status,
+              tnv_id: target.tnv_id,
+              role: target.role,
+              wing_id: target.wing_id || null,
+              approved_at: target.approved_at || null,
+              verified_at: target.verified_at || null,
+              verified_by: target.verified_by || null,
+              verified_by_name: target.verified_by_name || null,
+              verification_note: target.verification_note || null,
+              rejection_reason: target.rejection_reason || null
+            }, auditEntry);
+            if (!persisted) {
+              res.writeHead(409, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: 'Conflict: member verification state was updated by another admin. Please refresh and retry.' }));
+            }
+            Object.assign(target, persisted);
+            auditEntry.target_tnv_id = target.tnv_id;
+          }
+          if (nextStatus === 'verified') {
+            await notifyApproved(target);
+            await phase1.recordApproval(target.id, adminUser);
+          }
+
+          if (!hosted) inMemoryVerificationAuditLogs.unshift(auditEntry);
+          if (!hosted) inMemoryAuditLogs.push({
             id: 'audit_' + Date.now(),
             actor: adminUser.id,
             action: `verification_${nextStatus}`,
@@ -6887,11 +6989,12 @@ async function routeRequest(req, res) {
           });
 
           res.writeHead(200, { 'Content-Type': 'application/json' });
+          const { password: _password, aadhaar_enc: _aadhaarEnc, ...safeTarget } = target;
           return res.end(JSON.stringify({
             ok: true,
             member: {
-              ...target,
-              ...deriveMemberVerificationRecord(target, inMemoryPayments)
+              ...safeTarget,
+              ...deriveMemberVerificationRecord(target, supabaseBridge.isConfigured() ? [] : inMemoryPayments)
             },
             audit_entry: auditEntry
           }));
@@ -6912,7 +7015,9 @@ async function routeRequest(req, res) {
           const rawIds = Array.isArray(body.profile_ids) ? body.profile_ids : [];
           const uniqueIds = Array.from(new Set(rawIds.map(id => String(id || '').trim()).filter(Boolean)));
           const nextStatus = String(body.next_status || 'verified').trim();
-          const idemKey = String(body.idempotency_key || req.headers['idempotency-key'] || '').trim();
+          const requestKey = String(body.idempotency_key || req.headers['idempotency-key'] || '').trim();
+          if (requestKey.length > 200) return sendJson(res, 400, { error: 'Idempotency key is too long.' });
+          const idemKey = requestKey ? JSON.stringify([adminUser.id, requestKey, [...uniqueIds].sort(), nextStatus, body.reason || '']) : '';
           const versions = (body.versions && typeof body.versions === 'object') ? body.versions : {};
 
           if (!uniqueIds.length) {
@@ -6923,16 +7028,20 @@ async function routeRequest(req, res) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ error: `Bulk actions are capped at ${VERIFICATION_BULK_LIMIT} members per batch.` }));
           }
-          if (idemKey && inMemoryBulkVerificationKeys.has(idemKey)) {
+          if (nextStatus !== 'verified') return sendJson(res, 400, { error: 'Bulk actions only support verification.' });
+          const prior = idemKey && (hosted ? await supabaseBridge.getVerificationBulkResult(idemKey) : inMemoryBulkVerificationKeys.get(idemKey));
+          if (prior) {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ ...inMemoryBulkVerificationKeys.get(idemKey), idempotent: true }));
+            return res.end(JSON.stringify({ ...prior, idempotent: true }));
           }
 
           // Pre-validate all items transactionally before mutating any state
           const plans = [];
           for (const pid of uniqueIds) {
-            const target = inMemoryProfiles.find(p => p.id === pid);
-            if (!target) {
+            const target = supabaseBridge.isConfigured()
+              ? await supabaseBridge.getProfileById(pid)
+              : inMemoryProfiles.find(p => p.id === pid);
+            if (!canReview(target) || !(await scopeQueue([target])).length) {
               res.writeHead(404, { 'Content-Type': 'application/json' });
               return res.end(JSON.stringify({ error: `Member profile not found: ${pid}` }));
             }
@@ -6958,6 +7067,7 @@ async function routeRequest(req, res) {
           const nowIso = new Date().toISOString();
           const updated = [];
           const auditEntries = [];
+          const supabaseUpdates = [];
           for (const plan of plans) {
             const { target, fromStatus, reason, curVer } = plan;
             target.verification_status = nextStatus;
@@ -6965,7 +7075,7 @@ async function routeRequest(req, res) {
             target.updated_at = nowIso;
             if (nextStatus === 'verified') {
               target.status = 'approved';
-              if (!target.tnv_id) target.tnv_id = generateTnvId(target.district_name);
+              if (!hosted && !target.tnv_id) target.tnv_id = generateTnvId(target.district_name);
               target.role = target.role || 'volunteer';
               if (!target.wing_name && target.wing_to_join) target.wing_name = target.wing_to_join.split('—')[0].trim();
               target.approved_at = target.approved_at || nowIso;
@@ -6974,8 +7084,6 @@ async function routeRequest(req, res) {
               target.verified_by_name = adminUser.full_name || adminUser.username || 'Admin';
               if (reason) target.verification_note = reason;
               target.rejection_reason = null;
-              await notifyApproved(target);
-              await phase1.recordApproval(target.id, adminUser);
             } else if (nextStatus === 'needs_info') {
               target.status = 'pending';
               target.verification_note = reason;
@@ -6998,16 +7106,44 @@ async function routeRequest(req, res) {
               bulk: true,
               timestamp: nowIso
             };
-            inMemoryVerificationAuditLogs.unshift(auditEntry);
+            if (supabaseBridge.isConfigured()) {
+              supabaseUpdates.push({ profile_id: target.id, expected_version: curVer, fields: {
+                verification_status: nextStatus,
+                updated_at: nowIso,
+                status: target.status,
+                tnv_id: target.tnv_id || null,
+                role: target.role || null,
+                approved_at: target.approved_at || null,
+                verified_at: target.verified_at || null,
+                verified_by: target.verified_by || null,
+                verified_by_name: target.verified_by_name || null,
+                verification_note: target.verification_note || null,
+                rejection_reason: target.rejection_reason || null
+              }, audit: auditEntry });
+            }
+            if (!hosted) inMemoryVerificationAuditLogs.unshift(auditEntry);
             auditEntries.push(auditEntry);
             updated.push(target.id);
           }
 
+          const persisted = hosted && await supabaseBridge.updateVerificationProfiles(supabaseUpdates, idemKey);
+          if (persisted?.idempotent) return sendJson(res, 200, persisted);
+          const savedAudits = persisted?.audit_entries || auditEntries;
+          const memberIds = new Map(savedAudits.map(entry => [entry.target_user_id, entry.target_tnv_id]));
+          if (nextStatus === 'verified') {
+            for (const { target } of plans) {
+              target.tnv_id = memberIds.get(target.id);
+              await notifyApproved(target);
+              await phase1.recordApproval(target.id, adminUser);
+            }
+          }
+
           const payload = { ok: true, count: updated.length, updated_ids: updated, audit_entries: auditEntries };
-          if (idemKey) inMemoryBulkVerificationKeys.set(idemKey, payload);
+          if (idemKey && !hosted) inMemoryBulkVerificationKeys.set(idemKey, payload);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify(payload));
+          return res.end(JSON.stringify(persisted || payload));
         } catch (err) {
+          if (err.status === 409) return sendJson(res, 409, { error: 'Member verification changed. Refresh the queue and retry.' });
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Invalid bulk verification request.' }));
         }
@@ -7682,11 +7818,11 @@ async function routeRequest(req, res) {
 
         // Validate strictly 0, 0.5, 1
         for (const item of scores) {
-          const sc = parseFloat(item.score);
-          if (![0, 0.5, 1].includes(sc)) {
+          if (!item || !/^\d+$/.test(String(item.question_id)) || !['0', '0.5', '1'].includes(String(item.score))) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ error: `Invalid score ${item.score}. Must be strictly 0, 0.5, or 1.` }));
+            return res.end(JSON.stringify({ error: 'Each score needs a question ID and a score of 0, 0.5, or 1.' }));
           }
+          item.note = sanitizeGlobalMultiLine(String(item.note || ''));
         }
 
         const token = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();
@@ -7698,6 +7834,7 @@ async function routeRequest(req, res) {
               res.writeHead(200, { 'Content-Type': 'application/json' });
               return res.end(JSON.stringify(result));
             }
+            if (refuseHostedFallback(res, new Error(result?.error || 'Score write failed'), 'saveScores')) return;
           } catch (liveErr) {
             console.warn('Supabase saveScores fallback:', liveErr.message);
             if (refuseHostedFallback(res, liveErr, 'saveScores')) return;
@@ -7752,6 +7889,10 @@ async function routeRequest(req, res) {
           return res.end(JSON.stringify({ error: 'profile_id is required' }));
         }
 
+        if (/admin/i.test(String(role || '')) && user.role !== 'master_admin') {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Only the Master Admin can assign admin roles.' }));
+        }
         const assignedRole = role || 'volunteer';
         const token = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();
 
@@ -8324,6 +8465,12 @@ async function routeRequest(req, res) {
           const existingOrder = inMemorySupportingOrders.find(o => o.idempotency_key === idemKey);
           if (existingOrder) {
             const linkedProfile = inMemoryProfiles.find(p => p.id === existingOrder.profile_id);
+            const caller = await getAuthUser(req);
+            if (!linkedProfile || (caller?.id !== linkedProfile.id && (
+              String(body.email || '').trim().toLowerCase() !== linkedProfile.email || body.password !== linkedProfile.password
+            ))) {
+              return sendJson(res, 409, { error: 'This checkout key is already in use.' });
+            }
             const publicProfile = linkedProfile ? (() => { const { aadhaar_enc: _, password: __, ...rest } = linkedProfile; return rest; })() : null;
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({
@@ -8430,6 +8577,44 @@ async function routeRequest(req, res) {
         }
 
         const authUser = await getAuthUser(req);
+        if (req.headers.authorization && !authUser) return sendJson(res, 401, { error: 'Sign in again to continue.' });
+        if (authUser?.role === 'ngo') return sendJson(res, 403, { error: 'Use a member account for Supporting Membership.' });
+        if (supabaseBridge.isConfigured()) {
+          let profile;
+          let session;
+          if (authUser && !authUser.id.startsWith('usr_')) {
+            if (String(authUser.email || '').toLowerCase() !== email) {
+              return sendJson(res, 400, { field: 'email', error: 'Use the email of the account you are signed in to.' });
+            }
+            profile = await supabaseBridge.linkSupportingMembership(authUser.id, td.dedication);
+          } else {
+            if (typeof body.password !== 'string' || body.password.length < 6 || body.password !== body.confirm_password) {
+              return sendJson(res, 400, { field: 'password', error: 'Enter a matching password of at least 6 characters.' });
+            }
+            let result = await supabaseBridge.registerUser({
+              username: await generateUsername(email), email, password: body.password,
+              full_name: fullName, phone: phoneNorm.e164, address: '', district_id: districtId,
+              volunteering_district: districtObj.name, pincode: abroad ? null : pincode,
+              panchayat: cleanSmPanchayat || null, assembly_constituency: inTN ? body.assembly_constituency : null,
+              participation_type: 'membership', tree_dedication: td.dedication
+            });
+            if (result.status === 409 && result.field === 'email' && idemKey) {
+              const login = await supabaseBridge.loginUser(email, body.password);
+              if (login.profile?.participation_type === 'membership' && !login.profile.blocked) {
+                result = { profile: login.profile, session: login.session };
+              }
+            }
+            if (result.error) return sendJson(res, result.status || 400, { field: result.field, error: result.status === 500 ? 'Could not create the account. Try again shortly.' : result.error });
+            profile = result.profile;
+            session = result.session;
+            await phase1.saveRegistrationExtras(profile.id, { ...body, participation_type: 'membership', id_consent: true }, districtId);
+          }
+          return sendJson(res, 201, {
+            ok: true, order_id: profile.id, amount_inr: SUPPORTING_MEMBERSHIP_PLAN.amount_inr,
+            currency: SUPPORTING_MEMBERSHIP_PLAN.currency, plan: SUPPORTING_MEMBERSHIP_PLAN,
+            linked_existing: Boolean(authUser), profile, ...(session && { session })
+          });
+        }
         let profile = authUser && authUser.role !== 'ngo'
           ? inMemoryProfiles.find(p => p.id === authUser.id)
           : null;
@@ -8564,7 +8749,8 @@ async function routeRequest(req, res) {
     req.on('end', async () => {
       try {
         const sigHeader = String(req.headers['x-tnv-signature'] || req.headers['x-webhook-signature'] || '').trim();
-        const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET || SECRET_KEY;
+        const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET || (!supabaseBridge.isConfigured() && SECRET_KEY);
+        if (!webhookSecret) return sendJson(res, 503, { error: 'Gateway payment notifications are not configured.' });
         const expectedSig = crypto.createHmac('sha256', webhookSecret).update(bodyStr).digest('hex');
         const sigBuf = Buffer.from(sigHeader, 'utf8');
         const expBuf = Buffer.from(expectedSig, 'utf8');
@@ -8581,25 +8767,39 @@ async function routeRequest(req, res) {
           return res.end(JSON.stringify({ error: 'Payment amount or currency does not match ₹365 INR plan.' }));
         }
 
-        const profile = inMemoryProfiles.find(p => p.id === payload.profile_id);
-        if (!profile) {
-          res.writeHead(404, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: 'Member profile not found.' }));
-        }
-
         const gatewayRef = String(payload.gateway_ref || payload.payment_id || '').trim();
         if (!gatewayRef) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Gateway payment reference is required.' }));
         }
+        const outcome = payload.status || ({ 'payment.captured': 'paid', 'payment.failed': 'failed', 'payment.refunded': 'refunded' })[payload.event];
+        if (!['paid', 'failed', 'refunded'].includes(outcome)) return sendJson(res, 400, { error: 'Unsupported payment event.' });
+        if (supabaseBridge.isConfigured()) {
+          const saved = await supabaseBridge.recordSupportingGatewayPayment(payload.profile_id, gatewayRef, outcome);
+          if (saved.error) return sendJson(res, saved.status, { error: saved.error });
+          if (saved.status !== 'paid') return sendJson(res, 200, saved);
+          if (!saved.idempotent) {
+            const member = await supabaseBridge.getProfileById(payload.profile_id);
+            if (member) await notify({
+              to: member.email, toName: member.full_name,
+              ...mailTemplates.paymentVerified({ full_name: member.full_name, receipt_no: saved.receipt_no,
+                amount: MEMBERSHIP_FEE_INR, tree_dedication: member.tree_dedication }),
+              kind: 'payment', meta: { profile_id: member.id, receipt_no: saved.receipt_no }
+            });
+          }
+          return sendJson(res, 200, { ...saved, amount_inr: MEMBERSHIP_FEE_INR, currency,
+            signed_url: `/api/receipts/${saved.receipt_no}.pdf` });
+        }
+        const profile = inMemoryProfiles.find(p => p.id === payload.profile_id);
+        if (!profile) return sendJson(res, 404, { error: 'Member profile not found.' });
 
-        if (payload.status === 'failed' || payload.event === 'payment.failed') {
+        if (outcome === 'failed') {
           profile.payment_status = 'failed';
           profile.updated_at = new Date().toISOString();
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ ok: true, status: 'failed' }));
         }
-        if (payload.status === 'refunded' || payload.event === 'payment.refunded') {
+        if (outcome === 'refunded') {
           profile.payment_status = 'refunded';
           profile.membership_paid = false;
           profile.updated_at = new Date().toISOString();
@@ -8724,8 +8924,8 @@ async function routeRequest(req, res) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Admin sign-in required.' }));
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, plantations: inMemoryTreePlantations }));
+    const plantations = supabaseBridge.isConfigured() ? await supabaseBridge.getTreePlantations() : inMemoryTreePlantations;
+    return sendJson(res, 200, { ok: true, plantations });
   }
 
   if (req.method === 'GET' && pathname === '/api/my-tree-dedication') {
@@ -8734,9 +8934,11 @@ async function routeRequest(req, res) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Sign in required.' }));
     }
-    const mine = inMemoryTreePlantations.filter(t => t.profile_id === user.id);
+    const hostedProfile = supabaseBridge.isConfigured() ? await supabaseBridge.getProfileById(user.id) : null;
+    const mine = hostedProfile ? await supabaseBridge.getTreePlantations(user.id)
+      : inMemoryTreePlantations.filter(t => t.profile_id === user.id);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, dedication: user.tree_dedication || null, plantations: mine }));
+    return res.end(JSON.stringify({ ok: true, dedication: hostedProfile?.tree_dedication || user.tree_dedication || null, plantations: mine }));
   }
 
   // --- Production Client Static Files & SPA Fallback ---

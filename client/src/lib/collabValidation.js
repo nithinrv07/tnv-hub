@@ -163,11 +163,11 @@ export function validateCollabField(name, { form, logo, authorityPersons, pocs, 
     return res.ok ? '' : res.error;
   }
   if (name === 'volunteer_strength') {
-    const raw = String(form.volunteer_strength || '').replace(/,/g, '').trim();
+    const raw = String(form.volunteer_strength ?? '').trim();
     if (!raw) return '';
     if (!/^\d+$/.test(raw)) return 'Enter a whole number (digits only).';
     const n = Number(raw);
-    if (!Number.isSafeInteger(n) || n < 1 || n > 10000000) return 'Enter a whole number between 1 and 10,000,000.';
+    if (!Number.isSafeInteger(n) || n < 0 || n > 10000000) return 'Enter a whole number between 0 and 10,000,000.';
     return '';
   }
 

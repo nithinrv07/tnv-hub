@@ -112,6 +112,7 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const bulkRequestKey = useRef('');
 
   // Single transition modal (Request Info, Reject, or Master Admin Revert)
   const [actionModal, setActionModal] = useState(null); // { row, nextStatus, title, requireReason, confirmLabel }
@@ -124,9 +125,13 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
+  const latestQueueRequest = useRef(0);
 
   const loadQueue = useCallback(async (overrideTab = primaryTab) => {
+    const request = ++latestQueueRequest.current;
     if (dateFrom && dateTo && dateFrom > dateTo) {
+      setLoading(false);
       setErrorMsg('Start date cannot be after end date.');
       return;
     }
@@ -147,19 +152,26 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
         limit,
         offset
       });
+      if (request !== latestQueueRequest.current) return;
       if (!res.ok) {
         setErrorMsg(res.data?.error || res.error || 'Could not load verification queue.');
       } else {
         const payload = res.data || {};
+        if (offset > 0 && offset >= payload.total) {
+          setOffset(Math.max(0, Math.floor((payload.total - 1) / limit) * limit));
+          return;
+        }
         setData(payload);
+        setSelectedIds(ids => ids.filter(id => payload.items?.some(row => row.id === id &&
+          ['unverified', 'needs_info'].includes(row.verification_status))));
         if (!overrideTab && payload.active_tab) {
           setPrimaryTab(payload.active_tab);
         }
       }
     } catch (_e) {
-      setErrorMsg('Network error loading verification queue.');
+      if (request === latestQueueRequest.current) setErrorMsg('Network error loading verification queue.');
     } finally {
-      setLoading(false);
+      if (request === latestQueueRequest.current) setLoading(false);
     }
   }, [primaryTab, subTab, search, district, wing, slaState, paymentIssueFilter, dateFrom, dateTo, sort, limit, offset]);
 
@@ -314,11 +326,10 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
         const match = items.find(r => r.id === id);
         if (match) versions[id] = match.version;
       }
-      const idemKey = `bulk_${Date.now()}_${selectedIds.join('_').slice(0, 32)}`;
       const res = await bulkVerifyMembers({
         profile_ids: selectedIds,
         next_status: 'verified',
-        idempotency_key: idemKey,
+        idempotency_key: bulkRequestKey.current,
         versions
       });
       if (!res.ok) {
@@ -340,9 +351,14 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
   const openAuditDrawer = async (targetUserId = '') => {
     setAuditOpen(true);
     setAuditLoading(true);
+    setAuditLogs([]);
+    setAuditError('');
     try {
       const res = await getVerificationAuditLogs({ target_user_id: targetUserId, limit: 60 });
       if (res.ok) setAuditLogs(res.data?.logs || []);
+      else setAuditError(res.data?.error || 'Could not load verification audit history.');
+    } catch {
+      setAuditError('Could not load verification audit history.');
     } finally {
       setAuditLoading(false);
     }
@@ -457,13 +473,13 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
           })}
         </div>
 
-        <button
+        {isMasterAdmin && <button
           type="button"
-          onClick={() => openAuditDrawer('')}
+          onClick={() => openAuditDrawer()}
           className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-700 hover:bg-neutral-50"
         >
           Audit Log
-        </button>
+        </button>}
       </div>
 
       {/* Secondary Sub-Tabs */}
@@ -623,7 +639,7 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
             <button type="button" onClick={() => setSelectedIds([])} className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700">
               Clear
             </button>
-            <button type="button" onClick={() => setBulkModalOpen(true)} className="rounded-lg bg-brand-green px-3.5 py-1.5 text-xs font-bold text-white hover:bg-brand-green-dark">
+            <button type="button" onClick={() => { bulkRequestKey.current = crypto.randomUUID(); setBulkModalOpen(true); }} className="rounded-lg bg-brand-green px-3.5 py-1.5 text-xs font-bold text-white hover:bg-brand-green-dark">
               Bulk Verify ({selectedIds.length})
             </button>
           </div>
@@ -786,6 +802,12 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
                             View Profile
                           </button>
                         )}
+                        {!isMasterAdmin && (
+                          <button type="button" onClick={() => openAuditDrawer(row.id)}
+                            className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[0.6875rem] font-semibold text-neutral-700">
+                            Audit history
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -912,6 +934,8 @@ export default function AdminVerificationQueues({ currentUser, onOpenProfile, on
             <div className="mt-3 overflow-y-auto space-y-2">
               {auditLoading ? (
                 <p className="py-8 text-center text-xs text-neutral-500">Loading audit logs...</p>
+              ) : auditError ? (
+                <p role="alert" className="py-8 text-center text-xs text-rose-700">{auditError}</p>
               ) : auditLogs.length === 0 ? (
                 <p className="py-8 text-center text-xs text-neutral-500">No verification transitions logged yet.</p>
               ) : (

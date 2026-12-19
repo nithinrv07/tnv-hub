@@ -335,7 +335,8 @@ function createPhase1({ writing = false, supabaseBridge, getAuthUser, sendJson, 
     if (body.ngo_id) {
       const list = await loadCollabList();
       const key = String(body.ngo_id).trim();
-      const ngo = list.find(x => x.id === key || (x.org_code && x.org_code.toUpperCase() === key.toUpperCase()));
+      const ngo = list.find(x => x.status !== 'rejected' &&
+        (x.id === key || (x.org_code && x.org_code.toUpperCase() === key.toUpperCase())));
       if (ngo) {
         record.ngo_id = ngo.id;
         record.ngo_name = ngo.organisation_name;
@@ -396,15 +397,17 @@ function createPhase1({ writing = false, supabaseBridge, getAuthUser, sendJson, 
 
   // Adds the extras to the admin queue, and narrows it to the districts a
   // district admin was given access to
-  async function decorateQueue(queue, user) {
+  async function decorateQueue(queue, user, { includeActivity = true } = {}) {
     if (!Array.isArray(queue)) return queue;
     let extras = {};
     let access = {};
     try {
       [extras, access] = await Promise.all([loadMap(KEYS.extras), loadMap(KEYS.access)]);
-    } catch (_e) {}
+    } catch (err) {
+      if (!includeActivity) throw err;
+    }
     let list = queue.map(row => (row && extras[row.id] ? { ...row, ...extras[row.id], updated_at: row.updated_at } : row));
-    try {
+    if (includeActivity) try {
       await Promise.all([events.sync(), tasks && tasks.sync ? tasks.sync() : Promise.resolve()]);
       const attendance = await loadList(KEYS.attendance);
       list = list.map(row => (row ? { ...row, ...activityStatus(row, attendance) } : row));
@@ -1046,6 +1049,7 @@ function createPhase1({ writing = false, supabaseBridge, getAuthUser, sendJson, 
         }
         const allTasks = tasks ? tasks.list() : [];
         const allEvents = events ? events.list() : [];
+        const eventsById = new Map(allEvents.map(event => [event.id, event]));
         const allRegs = events ? events.registrations() : [];
         const todayIst = todayIST();
         const contactAccessGranted = Boolean(org.contact_access_granted);
@@ -1061,7 +1065,7 @@ function createPhase1({ writing = false, supabaseBridge, getAuthUser, sendJson, 
               (pEmail && (r.volunteer_email || '').toLowerCase() === pEmail) ||
               (pPhone && String(r.volunteer_phone || '').replace(/\D/g, '') === pPhone);
             if (!matches) return sum;
-            const e = allEvents.find(ev => ev.id === r.event_id);
+            const e = eventsById.get(r.event_id);
             if (!e) return sum;
             const endDate = String(e.end_date || e.start_date || '').slice(0, 10);
             const isCompleted = e.status === 'Completed' || (Boolean(endDate) && todayIst > endDate && e.status !== 'Pending Approval');

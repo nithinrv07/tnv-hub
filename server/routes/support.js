@@ -33,6 +33,7 @@ function createSupportRoutes({
   rateLimitWindowMs = 60 * 1000
 }) {
   const rateBuckets = new Map();
+  let nextRateCleanup = 0;
 
   function readBody(req, limitBytes = 8 * 1024 * 1024) {
     if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
@@ -85,6 +86,12 @@ function createSupportRoutes({
 
   function isRateLimited(userId, ip) {
     const now = Date.now();
+    if (now >= nextRateCleanup) {
+      for (const [key, hits] of rateBuckets) {
+        if (!hits.length || now - hits[hits.length - 1] >= rateLimitWindowMs) rateBuckets.delete(key);
+      }
+      nextRateCleanup = now + rateLimitWindowMs;
+    }
     const userTimestamps = (rateBuckets.get(`u:${userId}`) || []).filter(ts => now - ts < rateLimitWindowMs);
     rateBuckets.set(`u:${userId}`, userTimestamps);
     if (userTimestamps.length >= rateLimitMax) return true;
